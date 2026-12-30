@@ -1,3 +1,4 @@
 # Unified diffs must retain the leading context marker and upstream whitespace.
 arbede-*.patch -text whitespace=-space-before-tab,-blank-at-eol
 java.patch -text whitespace=-space-before-tab,-blank-at-eol
+project.patch -text whitespace=-space-before-tab,-blank-at-eol

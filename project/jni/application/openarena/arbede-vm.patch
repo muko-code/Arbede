@@ -64,7 +64,7 @@ index 3ddc6cd..2763dbe 100644
  	trap_R_DrawStretchPic( x, y, w, h, 0, 0, 2.5, 2, detail );
  	//Com_Printf( "Loading screen: frame %d coords %f %f %f %f\n", cg.stereoFrame, x, y, w, h );
 diff --git a/code/cgame/cg_local.h b/code/cgame/cg_local.h
-index 8a6b83a..4111a80 100644
+index 8a6b83a..61ea4fa 100644
 --- a/code/cgame/cg_local.h
 +++ b/code/cgame/cg_local.h
 @@ -1257,4 +1257,5 @@ extern	vmCvar_t		cg_ignore;
@@ -73,8 +73,14 @@ index 8a6b83a..4111a80 100644
 +extern	vmCvar_t		cg_fovAspectAdjust;
  extern	vmCvar_t		cg_zoomFov;
  extern	vmCvar_t		cg_zoomFovMinor;
+@@ -1340,4 +1341,5 @@ extern	vmCvar_t		cl_timeNudge;
+ extern	vmCvar_t		cg_alwaysWeaponBar;
+ extern	vmCvar_t		cg_hitsound;
++extern	vmCvar_t		cg_hitBeep;
+ extern  vmCvar_t                cg_voip_teamonly;
+ extern  vmCvar_t                cg_voteflags;
 diff --git a/code/cgame/cg_main.c b/code/cgame/cg_main.c
-index 36c4894..5735d84 100644
+index 36c4894..22312bf 100644
 --- a/code/cgame/cg_main.c
 +++ b/code/cgame/cg_main.c
 @@ -143,4 +143,5 @@ vmCvar_t	cg_ignore;
@@ -83,19 +89,40 @@ index 36c4894..5735d84 100644
 +vmCvar_t	cg_fovAspectAdjust;
  vmCvar_t	cg_zoomFov;
  vmCvar_t	cg_zoomFovMinor;
-@@ -304,4 +305,5 @@ static cvarTable_t cvarTable[] = { // bk001129
+@@ -231,4 +232,5 @@ vmCvar_t	cl_timeNudge;
+ vmCvar_t	cg_alwaysWeaponBar;
+ vmCvar_t	cg_hitsound;
++vmCvar_t	cg_hitBeep;
+ vmCvar_t        cg_voip_teamonly;
+ vmCvar_t        cg_voteflags;
+@@ -304,4 +306,5 @@ static cvarTable_t cvarTable[] = { // bk001129
  	{ &cg_zoomFovMinor, "cg_zoomFovMinor", "45", CVAR_ARCHIVE },
  	{ &cg_fov, "cg_fov", "90", CVAR_ARCHIVE },
 +	{ &cg_fovAspectAdjust, "cg_fovAspectAdjust", "1", CVAR_ARCHIVE },
  	{ &cg_viewsize, "cg_viewsize", "100", CVAR_ARCHIVE },
  	{ &cg_shadows, "cg_shadows", "1", CVAR_ARCHIVE  },
-@@ -489,5 +491,5 @@ static cvarTable_t cvarTable[] = { // bk001129
+@@ -376,4 +379,5 @@ static cvarTable_t cvarTable[] = { // bk001129
+ 	{ &cg_blood, "com_blood", "1", CVAR_ARCHIVE },
+ 	{ &cg_alwaysWeaponBar, "cg_alwaysWeaponBar", "1", CVAR_ARCHIVE},	//Elimination
++	{ &cg_hitBeep, "cg_hitBeep", "1", 0 },
+         { &cg_hitsound, "cg_hitsound", "0", CVAR_ARCHIVE},
+         { &cg_voip_teamonly, "cg_voipTeamOnly", "1", CVAR_ARCHIVE},
+@@ -489,5 +493,5 @@ static cvarTable_t cvarTable[] = { // bk001129
  	{ &cg_touchscreenControls, "cg_touchscreenControls", "0", CVAR_ARCHIVE },
  	{ &cg_cameraRotateButton, "cg_cameraRotateButton", "1", CVAR_ARCHIVE },
 -	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "1", CVAR_ARCHIVE },
 +	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "0", CVAR_ARCHIVE },
  	{ &cg_cameraSideShift, "cg_cameraSideShift", "-30", CVAR_ARCHIVE },
  	{ &r_cardboardStereo, "r_cardboardStereo", "0", CVAR_ARCHIVE },
+@@ -868,8 +872,6 @@ static void CG_RegisterSounds( void ) {
+         };
+ 
+-#ifdef MISSIONPACK
+ 	cgs.media.hitSoundHighArmor = trap_S_RegisterSound( "sound/feedback/hithi.wav", qfalse );
+ 	cgs.media.hitSoundLowArmor = trap_S_RegisterSound( "sound/feedback/hitlo.wav", qfalse );
+-#endif
+ 
+ 	cgs.media.impressiveSound = trap_S_RegisterSound( "sound/feedback/impressive.wav", qtrue );
 @@ -2152,4 +2154,9 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
  	cgs.screenXScale = cgs.glconfig.vidWidth / 640.0;
  	cgs.screenYScale = cgs.glconfig.vidHeight / 480.0;
@@ -106,6 +133,32 @@ index 36c4894..5735d84 100644
 +		cgs.screenYScale = cgs.screenXScale;
  
  	// get the gamestate from the client system
+diff --git a/code/cgame/cg_playerstate.c b/code/cgame/cg_playerstate.c
+index 6b16635..2bebbba 100644
+--- a/code/cgame/cg_playerstate.c
++++ b/code/cgame/cg_playerstate.c
+@@ -322,5 +322,5 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
+ 
+ 	// hit changes
+-	if ( ps->persistant[PERS_HITS] > ops->persistant[PERS_HITS] ) {
++	if ( cg_hitBeep.integer && ps->persistant[PERS_HITS] > ops->persistant[PERS_HITS] ) {
+ 		armor  = ps->persistant[PERS_ATTACKEE_ARMOR] & 0xff;
+ 		health = ps->persistant[PERS_ATTACKEE_ARMOR] >> 8;
+@@ -334,7 +334,12 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
+ 		}
+ #else
+-		trap_S_StartLocalSound( cgs.media.hitSound, CHAN_LOCAL_SOUND );
++		sfx = cgs.media.hitSound;
++		if ( cg_hitBeep.integer == 2 && ps->persistant[PERS_LAST_DAMAGE] > 0 ) {
++			if ( ps->persistant[PERS_LAST_DAMAGE] >= 75 ) sfx = cgs.media.hitSoundHighArmor;
++			else if ( ps->persistant[PERS_LAST_DAMAGE] < 25 ) sfx = cgs.media.hitSoundLowArmor;
++		}
++		trap_S_StartLocalSound( sfx, CHAN_LOCAL_SOUND );
+ #endif
+-	} else if ( ps->persistant[PERS_HITS] < ops->persistant[PERS_HITS] ) {
++	} else if ( cg_hitBeep.integer && ps->persistant[PERS_HITS] < ops->persistant[PERS_HITS] ) {
+ 		trap_S_StartLocalSound( cgs.media.hitTeamSound, CHAN_LOCAL_SOUND );
+ 	}
 diff --git a/code/cgame/cg_view.c b/code/cgame/cg_view.c
 index 204e9b7..db4e3ad 100644
 --- a/code/cgame/cg_view.c
@@ -175,8 +228,72 @@ index 204e9b7..db4e3ad 100644
 +	return inwater;
  }
  
+diff --git a/code/game/bg_public.h b/code/game/bg_public.h
+index 867629c..1c77689 100644
+--- a/code/game/bg_public.h
++++ b/code/game/bg_public.h
+@@ -261,5 +261,6 @@ typedef enum {
+ 	PERS_ASSIST_COUNT,				// assist awards
+ 	PERS_GAUNTLET_FRAG_COUNT,		// kills with the guantlet
+-	PERS_CAPTURES					// captures
++	PERS_CAPTURES,					// captures
++	PERS_LAST_DAMAGE				// final unused slot in persistant[16]
+ } persEnum_t;
+ 
+diff --git a/code/game/g_bot.c b/code/game/g_bot.c
+index d91e463..fdcc8f8 100644
+--- a/code/game/g_bot.c
++++ b/code/game/g_bot.c
+@@ -405,4 +405,22 @@ void G_CheckMinimumPlayers( void ) {
+ 
+ 	if (level.intermissiontime) return;
++	// Launcher matches specify a total including the host, not a quota per team.
++	if (trap_Cvar_VariableIntegerValue("arbede_match")) {
++		if (checkminimumplayers_time > level.time - 400) return;
++		checkminimumplayers_time = level.time;
++		trap_Cvar_Update(&bot_minplayers);
++		minplayers = bot_minplayers.integer;
++		if (minplayers <= 0 || !trap_AAS_Initialized()) return;
++		if (minplayers > g_maxclients.integer) minplayers = g_maxclients.integer;
++		humanplayers = G_CountHumanPlayers(-1);
++		if (!humanplayers) return;
++		botplayers = G_CountBotPlayers(-1);
++		if (humanplayers + botplayers < minplayers) {
++			G_AddRandomBot(g_gametype.integer >= GT_TEAM && !g_ffa_gt ? PickTeam(-1) : TEAM_FREE);
++		} else if (botplayers && humanplayers + botplayers > minplayers) {
++			G_RemoveRandomBot(-1);
++		}
++		return;
++	}
+ 	//only check once each 10 seconds
+ 	if (checkminimumplayers_time > level.time - 10000) {
+diff --git a/code/game/g_combat.c b/code/game/g_combat.c
+index 7fbe61f..69e39d1 100644
+--- a/code/game/g_combat.c
++++ b/code/game/g_combat.c
+@@ -1211,4 +1211,5 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
+ 		} else {
+ 			attacker->client->ps.persistant[PERS_HITS]++;
++			attacker->client->ps.persistant[PERS_LAST_DAMAGE] = damage;
+ 		}
+ 		attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
+diff --git a/code/game/g_spawn.c b/code/game/g_spawn.c
+index 772e7fa..4da3cbb 100644
+--- a/code/game/g_spawn.c
++++ b/code/game/g_spawn.c
+@@ -628,6 +628,8 @@ void SP_worldspawn( void ) {
+ 	trap_SetConfigstring( CS_MOTD, g_motd.string );		// message of the day
+ 
+-	G_SpawnString( "gravity", "800", &s );
+-	trap_Cvar_Set( "g_gravity", s );
++	if (!trap_Cvar_VariableIntegerValue("arbede_match")) {
++		G_SpawnString( "gravity", "800", &s );
++		trap_Cvar_Set( "g_gravity", s );
++	}
+ 
+ 	G_SpawnString( "enableDust", "0", &s );
 diff --git a/code/q3_ui/ui_atoms.c b/code/q3_ui/ui_atoms.c
-index 985f4a3..ede7998 100644
+index 985f4a3..68b8980 100644
 --- a/code/q3_ui/ui_atoms.c
 +++ b/code/q3_ui/ui_atoms.c
 @@ -881,18 +881,11 @@ void UI_MouseEvent( int dx, int dy )
@@ -203,7 +320,30 @@ index 985f4a3..ede7998 100644
 -	//Com_Printf("UI_MouseEvent: %d %d\n", uis.cursorx, uis.cursory);
  
  	// region test the active menu items
-@@ -1098,19 +1091,10 @@ void UI_Init( void ) {
+@@ -1009,4 +1002,22 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ 	Menu_Cache();
+ 
++	if ( !Q_stricmp(cmd, "arbede_career") ) {
++		int level = UI_GetCurrentGame();
++		const char *arena = level < 0 ? NULL : UI_GetArenaInfoByNumber(level);
++		if ( arena ) {
++			UI_SPArena_Start(arena);
++		} else {
++			UI_SPLevelMenu_f();
++		}
++		return qtrue;
++	}
++
++	if ( !Q_stricmp(cmd, "arbede_servers") ) {
++		trap_Key_SetCatcher(KEYCATCH_UI);
++		uis.menusp = 0;
++		UI_ArenaServersMenu();
++		return qtrue;
++	}
++
+ 	if ( Q_stricmp (cmd, "levelselect") == 0 ) {
+ 		UI_SPLevelMenu_f();
+@@ -1098,19 +1109,10 @@ void UI_Init( void ) {
  	uis.xscale = uis.glconfig.vidWidth * (1.0/640.0);
  	uis.yscale = uis.glconfig.vidHeight * (1.0/480.0);
 -	uis.xbias = 0;
@@ -227,7 +367,7 @@ index 985f4a3..ede7998 100644
 +	uis.ybias = (uis.glconfig.vidHeight - SCREEN_HEIGHT * uis.yscale) * 0.5f;
  
  	// initialize the menu system
-@@ -1175,5 +1159,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
+@@ -1175,5 +1177,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
  
  void UI_DrawBackgroundPic( qhandle_t hShader ) {
 -	trap_R_DrawStretchPic( 0.0, 0.0, uis.glconfig.vidWidth, uis.glconfig.vidHeight, 0, 0, 1, 1, hShader );
@@ -239,7 +379,7 @@ index 985f4a3..ede7998 100644
 +		SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale, 0, 0, 1, 1, hShader );
  }
  
-@@ -1230,5 +1219,6 @@ void UI_Refresh( int realtime )
+@@ -1230,5 +1237,6 @@ void UI_Refresh( int realtime )
  {
  	int i;
 -	float oldXscale, oldYscale, halfScreenBias;
@@ -247,7 +387,7 @@ index 985f4a3..ede7998 100644
 +	float oldXbias, oldYbias;
  	uis.frametime = realtime - uis.realtime;
  	uis.realtime  = realtime;
-@@ -1240,6 +1230,6 @@ void UI_Refresh( int realtime )
+@@ -1240,6 +1248,6 @@ void UI_Refresh( int realtime )
  	UI_UpdateCvars();
  
 -	uis.xbias = 0;
@@ -256,7 +396,7 @@ index 985f4a3..ede7998 100644
 +	oldYbias = uis.ybias;
  	oldXscale = uis.xscale;
  	oldYscale = uis.yscale;
-@@ -1283,6 +1273,6 @@ void UI_Refresh( int realtime )
+@@ -1283,6 +1291,6 @@ void UI_Refresh( int realtime )
  		uis.xbias = halfScreenBias;
  	}
 -	uis.xbias = 0;
@@ -294,6 +434,18 @@ index 4bad1a9..2365cb7 100644
 +	s_controls.firstperson.curvalue  = !Controls_GetCvarDefault( "cg_thirdPersonConfigOptionInSettings" );
  	s_controls.thirdpersonrange.curvalue  = Controls_GetCvarDefault( "cg_thirdPersonRange" );
  	s_controls.camerasideshift.curvalue  = Controls_GetCvarDefault( "cg_cameraSideShift" );
+diff --git a/code/q3_ui/ui_ingame.c b/code/q3_ui/ui_ingame.c
+index 6a50512..867c8a7 100644
+--- a/code/q3_ui/ui_ingame.c
++++ b/code/q3_ui/ui_ingame.c
+@@ -121,5 +121,6 @@ void InGame_Event( void *ptr, int notification ) {
+ 
+ 	case ID_LEAVEARENA:
+-		trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" );
++		trap_Cmd_ExecuteText( EXEC_APPEND,
++			trap_Cvar_VariableValue("arbede_launcher") ? "quit\n" : "disconnect\n" );
+ 		break;
+ 
 diff --git a/code/q3_ui/ui_local.h b/code/q3_ui/ui_local.h
 index f65a5ca..d1b88f9 100644
 --- a/code/q3_ui/ui_local.h
