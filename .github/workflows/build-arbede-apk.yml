@@ -60,6 +60,26 @@ jobs:
           sh -e ./BuildVM.sh
           unzip -tq AndroidData/pak7-android.pk3 'vm/*.qvm'
 
+      - name: Provide OpenSSL cross-tool names for all Android ABIs
+        run: |
+          ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          compat=$(mktemp -d "$RUNNER_TEMP/openssl-bin.XXXXXXXX")
+          # openssl/config.patch uses API 21 suffixes. GNU ARM tools also use arm-.
+          targets=(armv7a-linux-androideabi arm-linux-androideabi aarch64-linux-android
+                   i686-linux-android x86_64-linux-android)
+          for tool in ar ranlib strip nm objcopy objdump readelf; do
+            src="$ndk_bin/llvm-$tool"
+            if [[ ! -x "$src" ]]; then
+              echo "::error::Missing NDK tool: $src"
+              exit 1
+            fi
+            for target in "${targets[@]}"; do
+              ln -s "$src" "$compat/$target-$tool"
+              ln -s "$src" "$compat/${target}21-$tool"
+            done
+          done
+          echo "$compat" >> "$GITHUB_PATH"
+
       - name: Apply Arbede settings and build OpenArena
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > project/local.properties
