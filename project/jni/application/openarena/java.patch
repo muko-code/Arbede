@@ -1,0 +1,224 @@
+--- a/MainActivity.java
++++ b/MainActivity.java
+@@ -605,7 +605,6 @@
+ 			}
+ 		}
+-		_isPaused = true;
+ 		if( mGLView != null )
+-			mGLView.onPause();
++			mGLView.releaseInputs();
+ 		//if( _ad.getView() != null )
+ 		//	_ad.getView().onPause();
+@@ -619,6 +618,4 @@
+ 		{
+ 			DimSystemStatusBar.dim(_videoLayout, getWindow());
+-			//DimSystemStatusBar.dim(mGLView, getWindow());
+-			mGLView.onResume();
+ 		}
+ 		else
+@@ -636,5 +633,4 @@
+ 		//if( _ad.getView() != null )
+ 		//	_ad.getView().onResume();
+-		_isPaused = false;
+ 		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
+ 		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
+@@ -646,13 +642,11 @@
+ 	public void onWindowFocusChanged (boolean hasFocus) {
+ 		super.onWindowFocusChanged(hasFocus);
+-		Log.i("SDL", "libSDL: onWindowFocusChanged: " + hasFocus + " - sending onPause/onResume");
+-		if (hasFocus == false)
+-		{
+-			onPause();
+-		}
++		// A screenshot or system panel can take focus while the game stays visible.
++		if( mGLView == null || _isPaused )
++			return;
++		if( hasFocus )
++			DimSystemStatusBar.dim(_videoLayout, getWindow());
+ 		else
+-		{
+-			onResume();
+-		}
++			mGLView.releaseInputs();
+ 	}
+ 
+@@ -732,4 +726,7 @@
+ 	protected void onStart() {
+ 		super.onStart();
++		_isPaused = false;
++		if( mGLView != null )
++			mGLView.onResume();
+ 		cloudSave.onStart();
+ 	}
+@@ -737,6 +734,12 @@
+ 	@Override
+ 	protected void onStop() {
+-		super.onStart();
++		_isPaused = true;
++		if( mGLView != null )
++		{
++			mGLView.releaseInputs();
++			mGLView.onPause();
++		}
+ 		cloudSave.onStop();
++		super.onStop();
+ 	}
+ 
+@@ -1620,5 +1623,5 @@
+ 	public static boolean ApplicationLibraryLoaded = false;
+ 
+-	boolean _isPaused = false;
++	volatile boolean _isPaused = false;
+ 	private InputMethodManager _inputManager = null;
+ 
+--- a/Video.java
++++ b/Video.java
+@@ -128,4 +128,5 @@
+ 	private static class SingleTouchInput extends DifferentTouchInput
+ 	{
++		private boolean down;
+ 		private static class Holder
+ 		{
+@@ -141,7 +142,13 @@
+ 			int action = -1;
+ 			if( event.getAction() == MotionEvent.ACTION_DOWN )
++			{
++				down = true;
+ 				action = Mouse.SDL_FINGER_DOWN;
+-			if( event.getAction() == MotionEvent.ACTION_UP )
++			}
++			if( down && (event.getAction() == MotionEvent.ACTION_UP || event.getAction() == MotionEvent.ACTION_CANCEL) )
++			{
++				down = false;
+ 				action = Mouse.SDL_FINGER_UP;
++			}
+ 			if( event.getAction() == MotionEvent.ACTION_MOVE )
+ 				action = Mouse.SDL_FINGER_MOVE;
+@@ -156,5 +163,5 @@
+ 		public static final int TOUCH_EVENTS_MAX = 16; // Max multitouch pointers
+ 
+-		private class touchEvent
++		private static class touchEvent
+ 		{
+ 			public boolean down = false;
+@@ -165,9 +172,9 @@
+ 		}
+ 		
+-		protected touchEvent touchEvents[];
++		// Auto-detection can switch handlers in the middle of a gesture.
++		protected static final touchEvent[] touchEvents = new touchEvent[TOUCH_EVENTS_MAX];
+ 		
+-		MultiTouchInput()
++		static
+ 		{
+-			touchEvents = new touchEvent[TOUCH_EVENTS_MAX];
+ 			for( int i = 0; i < TOUCH_EVENTS_MAX; i++ )
+ 				touchEvents[i] = new touchEvent();
+@@ -231,5 +238,5 @@
+ 				int pointerReleased = -1;
+ 				if( (event.getAction() & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_POINTER_UP )
+-					pointerReleased = (event.getAction() & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
++					pointerReleased = event.getPointerId(event.getActionIndex());
+ 
+ 				for( int id = 0; id < TOUCH_EVENTS_MAX; id++ )
+@@ -253,6 +260,8 @@
+ 					else
+ 					{
+-						if( pointerReleased == id && touchEvents[pointerReleased].down )
++						if( pointerReleased == id )
+ 						{
++							if( !touchEvents[id].down )
++								continue;
+ 							action = Mouse.SDL_FINGER_UP;
+ 							touchEvents[id].down = false;
+@@ -290,4 +299,9 @@
+ 		public void process(final MotionEvent event)
+ 		{
++			if( event.getActionMasked() == MotionEvent.ACTION_CANCEL )
++			{
++				super.process(event);
++				return;
++			}
+ 			int hwMouseEvent =  ((event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE || Globals.ForceHardwareMouse) ? Mouse.MOUSE_HW_INPUT_MOUSE :
+ 								((event.getSource() & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) ? Mouse.MOUSE_HW_INPUT_STYLUS :
+@@ -349,5 +363,5 @@
+ 		{
+ 			//Log.i("SDL", "Got motion event, type " + (int)(event.getAction()) + " X " + (int)event.getX() + " Y " + (int)event.getY() + " buttons " + buttonState + " source " + event.getSource());
+-			int buttonStateNew = event.getButtonState();
++			int buttonStateNew = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState();
+ 			if( buttonStateNew != buttonState )
+ 			{
+@@ -1002,4 +1016,29 @@
+ class DemoGLSurfaceView extends GLSurfaceView_SDL {
+ 
++	private final android.util.SparseIntArray pressedKeys = new android.util.SparseIntArray();
++	private boolean mouseBackDown;
++	private boolean waitForDown;
++
++	// UI thread only. Repeated focus, pause and stop callbacks must be harmless.
++	void releaseInputs() {
++		waitForDown = true;
++		long now = android.os.SystemClock.uptimeMillis();
++		MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
++		try {
++			DifferentTouchInput.touchInput.process(cancel);
++		} finally {
++			cancel.recycle();
++		}
++		for( int i = 0; i < pressedKeys.size(); ++i ) {
++			int id = pressedKeys.keyAt(i);
++			nativeKey(id & 0xffff, 0, pressedKeys.valueAt(i), id >>> 16);
++		}
++		pressedKeys.clear();
++		if( mouseBackDown ) {
++			nativeMouseButtonsPressed(2, 0);
++			mouseBackDown = false;
++		}
++	}
++
+ 	public DemoGLSurfaceView(MainActivity context) {
+ 		super(context);
+@@ -1029,4 +1068,5 @@
+ 			{
+ 				// Stupid Samsung and stupid Acer remaps right mouse button to BACK key
++				mouseBackDown = true;
+ 				nativeMouseButtonsPressed(2, 1);
+ 				return true;
+@@ -1038,6 +1078,9 @@
+ 		}
+ 
+-		if( nativeKey( keyCode, 1, event.getUnicodeChar(), DifferentTouchInput.processGamepadDeviceId(event.getDevice()) ) == 0 )
++		int gamepad = DifferentTouchInput.processGamepadDeviceId(event.getDevice());
++		int unicode = event.getUnicodeChar();
++		if( nativeKey(keyCode, 1, unicode, gamepad) == 0 )
+ 			return super.onKeyDown(keyCode, event);
++		pressedKeys.put((gamepad << 16) | keyCode, unicode);
+ 
+ 		return true;
+@@ -1060,4 +1103,5 @@
+ 			{
+ 				// Stupid Samsung and stupid Acer remaps right mouse button to BACK key
++				mouseBackDown = false;
+ 				nativeMouseButtonsPressed(2, 0);
+ 				return true;
+@@ -1070,5 +1114,7 @@
+ 		}
+ 
+-		if( nativeKey( keyCode, 0, event.getUnicodeChar(), DifferentTouchInput.processGamepadDeviceId(event.getDevice()) ) == 0 )
++		int gamepad = DifferentTouchInput.processGamepadDeviceId(event.getDevice());
++		pressedKeys.delete((gamepad << 16) | keyCode);
++		if( nativeKey(keyCode, 0, event.getUnicodeChar(), gamepad) == 0 )
+ 			return super.onKeyUp(keyCode, event);
+ 
+@@ -1119,4 +1165,11 @@
+ 				event.offsetLocation(-getX(), -getY());
+ 		}
++		// Ignore late moves from a canceled gesture instead of synthesizing new downs.
++		if( event.getActionMasked() == MotionEvent.ACTION_DOWN )
++			waitForDown = false;
++		else if( waitForDown && event.getActionMasked() != MotionEvent.ACTION_HOVER_MOVE )
++			return true;
++		if( event.getActionMasked() == MotionEvent.ACTION_CANCEL )
++			waitForDown = true;
+ 		DifferentTouchInput.touchInput.process(event);
+ 		return true;

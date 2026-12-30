@@ -57,8 +57,13 @@ jobs:
           # Use the bundled parser instead of Make's implicit yacc rule.
           MAKEFLAGS: -r
         run: |
+          git -C vm apply --whitespace=error ../arbede-vm.patch
+          git -C engine apply --whitespace=error ../arbede-engine.patch
           sh -e ./BuildVM.sh
-          unzip -tq AndroidData/pak7-android.pk3 'vm/*.qvm'
+          for module in cgame ui qagame; do
+            unzip -p AndroidData/pak7-android.pk3 "vm/$module.qvm" |
+              cmp - "vm/build/release-linux-$(uname -m)/baseq3/vm/$module.qvm"
+          done
 
       - name: Provide OpenSSL cross-tool names for all Android ABIs
         run: |
@@ -121,6 +126,8 @@ jobs:
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
           grep -Fx "application-label:'Arbede'" <<< "$badging"
           unzip -tq Arbede.apk assets/pak7-android.pk3 lib/arm64-v8a/libapplication.so
+          unzip -p Arbede.apk assets/pak7-android.pk3 |
+            cmp - project/jni/application/openarena/AndroidData/pak7-android.pk3
 
       - uses: actions/upload-artifact@v7
         with:
