@@ -1,12 +1,54 @@
-diff --git a/project/AndroidManifestTemplate.xml b/project/AndroidManifestTemplate.xml
-index 7956ad1..37b9de5 100644
 --- a/project/AndroidManifest.xml
 +++ b/project/AndroidManifest.xml
-@@ -28,6 +28,7 @@
- 				<action android:name="com.sec.android.airview.HOVER" /> <!-- Stupid Samsung requires their own intent for finger-hover events -->
+@@ -6,4 +6,5 @@
+ 	  android:installLocation="auto"
+ >
++	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+ 	<application android:label="@string/app_name"
+ 				 android:icon="@drawable/icon"
+@@ -15,10 +16,17 @@
+ 	>
+ 		<activity android:name="MainActivity"
++				  android:exported="false"
++				  android:process=":game"
++				  android:screenOrientation="sensorLandscape"
++				  android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
++				  android:windowSoftInputMode="stateUnchanged|adjustResize" />
++		<activity android:name="LauncherActivity"
++				  android:screenOrientation="sensorLandscape"
+ 				  android:label="@string/app_name"
+ 				  android:alwaysRetainTaskState="true"
+-				  android:launchMode="singleTask"
++				  android:launchMode="singleTop"
+ 				  android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+ 				  android:windowSoftInputMode="stateUnchanged|adjustResize"
+-				  android:theme="@style/AppTheme"
++				  android:theme="@style/ArbedeTheme"
+ 				  android:exported="true"
+ 		>
+@@ -30,4 +38,5 @@
  				<category android:name="android.intent.category.LEANBACK_LAUNCHER" /> <!-- Android TV requires this -->
  				<category android:name="tv.ouya.intent.category.GAME" /> <!-- For that one user who still got an OUYA in his living room and won't throw it away just because someone else decides that it's dead -->
 +				<category android:name="com.google.intent.category.CARDBOARD" /> <!-- Cardboard VR -->
  			</intent-filter>
  		</activity>
- 		<meta-data android:name="com.sec.android.support.multiwindow" android:value="true" /> <!-- Samsung's multiwindow -->
+@@ -36,9 +45,9 @@
+ 				  android:label="@string/app_name"
+ 				  android:alwaysRetainTaskState="true"
+-				  android:launchMode="singleTask"
++				  android:launchMode="singleTop"
+ 				  android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
+ 				  android:windowSoftInputMode="stateUnspecified"
+ 				  android:process=":RestartMainActivity"
+-				  android:exported="true"
++				  android:exported="false"
+ 		/>
+ 		<service android:name=".DummyService"
+--- a/project/app/build.gradle
++++ b/project/app/build.gradle
+@@ -4,4 +4,5 @@
+ 
+ android {
++    sourceSets.main.res.srcDir '../jni/application/openarena/res'
+     namespace 'com.mukocode.arbede'
+     compileSdk 37

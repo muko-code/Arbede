@@ -1,6 +1,21 @@
 --- a/MainActivity.java
 +++ b/MainActivity.java
-@@ -605,7 +605,6 @@
+@@ -127,4 +127,5 @@
+ 		// We need to load Globals.DrawInDisplayCutout option to correctly set fullscreen mode, it can only be done from onCreate()
+ 		Settings.LoadConfig(this);
++		Globals.StartupMenuButtonTimeout = 0;
+ 		DimSystemStatusBar.dim(null, getWindow());
+ 
+@@ -260,4 +261,8 @@
+ 						{
+ 							Settings.ProcessConfig(Parent);
++							if (!Settings.settingsChanged && ArbedeBridge.settings(Parent)) {
++								Parent.setUpStatusLabel();
++								SettingsMenu.showConfig(Parent, false);
++							}
+ 							setScreenOrientation();
+ 							DimSystemStatusBar.dim(_videoLayout, getWindow());
+@@ -605,7 +610,6 @@
  			}
  		}
 -		_isPaused = true;
@@ -9,20 +24,20 @@
 +			mGLView.releaseInputs();
  		//if( _ad.getView() != null )
  		//	_ad.getView().onPause();
-@@ -619,6 +618,4 @@
+@@ -619,6 +623,4 @@
  		{
  			DimSystemStatusBar.dim(_videoLayout, getWindow());
 -			//DimSystemStatusBar.dim(mGLView, getWindow());
 -			mGLView.onResume();
  		}
  		else
-@@ -636,5 +633,4 @@
+@@ -636,5 +638,4 @@
  		//if( _ad.getView() != null )
  		//	_ad.getView().onResume();
 -		_isPaused = false;
  		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
  		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
-@@ -646,13 +642,11 @@
+@@ -646,13 +647,11 @@
  	public void onWindowFocusChanged (boolean hasFocus) {
  		super.onWindowFocusChanged(hasFocus);
 -		Log.i("SDL", "libSDL: onWindowFocusChanged: " + hasFocus + " - sending onPause/onResume");
@@ -42,7 +57,15 @@
 +			mGLView.releaseInputs();
  	}
  
-@@ -732,4 +726,7 @@
+@@ -723,4 +722,7 @@
+ 			mGLView.exitApp();
+ 		super.onDestroy();
++		// Closing the SDL settings or a download needs no native shutdown delay.
++		if (mGLView == null)
++			System.exit(0);
+ 		try{
+ 			Thread.sleep(2000); // The event is sent asynchronously, allow app to save it's state, and call exit() itself.
+@@ -732,4 +734,7 @@
  	protected void onStart() {
  		super.onStart();
 +		_isPaused = false;
@@ -50,7 +73,7 @@
 +			mGLView.onResume();
  		cloudSave.onStart();
  	}
-@@ -737,6 +734,12 @@
+@@ -737,6 +742,12 @@
  	@Override
  	protected void onStop() {
 -		super.onStart();
@@ -64,7 +87,7 @@
 +		super.onStop();
  	}
  
-@@ -1620,5 +1623,5 @@
+@@ -1620,5 +1631,5 @@
  	public static boolean ApplicationLibraryLoaded = false;
  
 -	boolean _isPaused = false;
@@ -148,6 +171,13 @@
 +			int buttonStateNew = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState();
  			if( buttonStateNew != buttonState )
  			{
+@@ -722,5 +736,5 @@
+ 			Thread.currentThread().setPriority( (Thread.NORM_PRIORITY + Thread.MIN_PRIORITY) / 2 ); // Lower than normal
+ 		// Calls main() and never returns, hehe - we'll call eglSwapBuffers() from native code
+-		String commandline = Globals.CommandLine;
++		String commandline = ArbedeBridge.commandLine;
+ 		if( context.getIntent() != null && context.getIntent().getScheme() != null &&
+ 			context.getIntent().getScheme().compareTo(android.content.ContentResolver.SCHEME_FILE) == 0 &&
 @@ -1002,4 +1016,29 @@
  class DemoGLSurfaceView extends GLSurfaceView_SDL {
  
@@ -222,3 +252,80 @@
 +			waitForDown = true;
  		DifferentTouchInput.touchInput.process(event);
  		return true;
+--- a/SettingsMenu.java
++++ b/SettingsMenu.java
+@@ -163,5 +163,5 @@
+ 		}
+ 
+-		if(!firstStart)
++		if(!firstStart || ArbedeBridge.settings(p))
+ 			new MainMenu().run(p);
+ 		else
+@@ -190,5 +190,8 @@
+ 		{
+ 			Settings.Save(p);
+-			p.startDownloader();
++			if (ArbedeBridge.settings(p))
++				p.finish();
++			else
++				p.startDownloader();
+ 		}
+ 		else
+--- a/RestartMainActivity.java
++++ b/RestartMainActivity.java
+@@ -132,6 +132,7 @@
+ 				String restartParams = getIntent().getStringExtra(SDL_RESTART_PARAMS);
+ 				intent.putExtra(SDL_RESTART_PARAMS, restartParams == null ? "" : restartParams);
+-				intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
++				intent.putExtras(getIntent());
+ 				RestartMainActivity.this.startActivity(intent);
++				finish();
+ 				try{
+ 					Thread.sleep(1000);
+--- a/Settings.java
++++ b/Settings.java
+@@ -565,4 +565,5 @@
+ 
+ 		Intent intent = new Intent(p, RestartMainActivity.class);
++		intent.putExtras(p.getIntent());
+ 		p.startActivity(intent);
+ 		System.exit(0);
+--- a/DataDownloader.java
++++ b/DataDownloader.java
+@@ -194,4 +194,6 @@
+ 	{
+ 		String [] downloadFiles = Globals.DataDownloadUrl;
++		// Both base data and the APK's QVM pack are required, including on upgrades.
++		Globals.OptionalDataDownload = new boolean[] { true, true };
+ 		int total = 0;
+ 		int count = 0;
+@@ -222,4 +224,5 @@
+ 							Settings.Save(Parent);
+ 							Intent intent = new Intent(Parent, RestartMainActivity.class);
++							intent.putExtras(Parent.getIntent());
+ 							Parent.startActivity(intent);
+ 							System.exit(0);
+@@ -231,4 +234,6 @@
+ 			}
+ 		}
++		if (!ArbedeBridge.prepare(Parent, new File(outFilesDir)))
++			return;
+ 		DownloadComplete = true;
+ 		initParent();
+@@ -257,7 +262,7 @@
+ 		if( checkFile != null )
+ 		{
+-			try {
++			try (InputStream flag = checkFile) {
+ 				byte b[] = new byte[ Globals.DataDownloadUrl[downloadIndex].getBytes("UTF-8").length + 1 ];
+-				int readed = checkFile.read(b);
++				int readed = flag.read(b);
+ 				String compare = "";
+ 				if( readed > 0 )
+@@ -272,5 +277,5 @@
+ 				}
+ 				//Log.i("SDL", "Matched: " + String.valueOf(matched));
+-				if( ! matched )
++				if (!matched || !ArbedeBridge.cached(Parent, new File(outFilesDir), downloadIndex))
+ 					throw new IOException();
+ 				Status.setText( res.getString(R.string.download_unneeded) );
