@@ -51,6 +51,11 @@ jobs:
 
       - name: Package OpenArena game logic
         working-directory: project/jni/application/openarena
+        env:
+          # Legacy LCC uses constexpr as a function name, reserved since C23.
+          CC: gcc -std=gnu17
+          # Use the bundled parser instead of Make's implicit yacc rule.
+          MAKEFLAGS: -r
         run: |
           sh -e ./BuildVM.sh
           unzip -tq AndroidData/pak7-android.pk3 'vm/*.qvm'
