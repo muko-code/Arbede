@@ -1,33 +1,23 @@
 package com.mukocode.arbede;
 
-import android.os.Bundle;
-import android.util.AtomicFile;
-import android.util.Log;
-import android.widget.Toast;
-
 import java.io.DataInputStream;
 import java.io.File;
 import java.io.FileInputStream;
-import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
-/** Runs only in :game, after SDL has chosen its data directory. */
 final class ArbedeBridge {
-    static volatile String commandLine = "SDL_app";
+    static final String COMMAND_LINE = "SDL_app +set cg_thirdPerson 0 +set cg_thirdPersonConfigOptionInSettings 0"
+            + " +set cg_fovAspectAdjust 1 +set r_mode -2 +set r_customPixelAspect 1 +set r_fullscreen 1"
+            + " +set net_enabled 3 +echo Arbede";
 
     static void libraryFailure(MainActivity game, UnsatisfiedLinkError error) {
         CrashReport.install(game.getFilesDir()).save(Thread.currentThread(), error);
         game.runOnUiThread(game::finish);
-    }
-
-    static boolean settings(MainActivity game) {
-        return GameOptions.SDL.equals(game.getIntent().getStringExtra("route"));
     }
 
     // Keep installed data on its original app volume, even if free space has changed.
@@ -83,36 +73,6 @@ final class ArbedeBridge {
                 for (int i = 0; i < count; i++) if (a[i] != b[i]) return false;
             }
             return installed.read() == -1;
-        }
-    }
-
-    static boolean prepare(MainActivity game, File root) {
-        String route = game.getIntent().getStringExtra("route");
-        Bundle options = game.getIntent().getBundleExtra("options");
-        try {
-            LaunchConfig launch = new LaunchConfig(route == null ? GameOptions.CLASSIC : route,
-                    key -> options == null ? null : options.getString(key));
-            if (!launch.script().isEmpty()) {
-                AtomicFile config = new AtomicFile(new File(root, "baseoa/arbede_launch.cfg"));
-                FileOutputStream out = config.startWrite();
-                try {
-                    out.write(launch.script().getBytes(StandardCharsets.UTF_8));
-                    config.finishWrite(out);
-                } catch (IOException e) {
-                    config.failWrite(out);
-                    throw e;
-                }
-            }
-            commandLine = launch.arguments();
-            return true;
-        } catch (IOException | IllegalArgumentException | SecurityException e) {
-            Log.e("Arbede", "Launch configuration failed", e);
-            game.runOnUiThread(() -> {
-                Toast.makeText(game, "Başlangıç ayarları hazırlanamadı. Depolama alanını ve ayarları kontrol edin.",
-                        Toast.LENGTH_LONG).show();
-                game.finish();
-            });
-            return false;
         }
     }
 }

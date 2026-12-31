@@ -256,33 +256,6 @@ index 867629c..1c77689 100644
 +	PERS_LAST_DAMAGE				// final unused slot in persistant[16]
  } persEnum_t;
  
-diff --git a/code/game/g_bot.c b/code/game/g_bot.c
-index d91e463..fdcc8f8 100644
---- a/code/game/g_bot.c
-+++ b/code/game/g_bot.c
-@@ -405,4 +405,22 @@ void G_CheckMinimumPlayers( void ) {
- 
- 	if (level.intermissiontime) return;
-+	// Launcher matches specify a total including the host, not a quota per team.
-+	if (trap_Cvar_VariableIntegerValue("arbede_match")) {
-+		if (checkminimumplayers_time > level.time - 400) return;
-+		checkminimumplayers_time = level.time;
-+		trap_Cvar_Update(&bot_minplayers);
-+		minplayers = bot_minplayers.integer;
-+		if (minplayers <= 0 || !trap_AAS_Initialized()) return;
-+		if (minplayers > g_maxclients.integer) minplayers = g_maxclients.integer;
-+		humanplayers = G_CountHumanPlayers(-1);
-+		if (!humanplayers) return;
-+		botplayers = G_CountBotPlayers(-1);
-+		if (humanplayers + botplayers < minplayers) {
-+			G_AddRandomBot(g_gametype.integer >= GT_TEAM && !g_ffa_gt ? PickTeam(-1) : TEAM_FREE);
-+		} else if (botplayers && humanplayers + botplayers > minplayers) {
-+			G_RemoveRandomBot(-1);
-+		}
-+		return;
-+	}
- 	//only check once each 10 seconds
- 	if (checkminimumplayers_time > level.time - 10000) {
 diff --git a/code/game/g_combat.c b/code/game/g_combat.c
 index 7fbe61f..69e39d1 100644
 --- a/code/game/g_combat.c
@@ -293,23 +266,7 @@ index 7fbe61f..69e39d1 100644
 +			attacker->client->ps.persistant[PERS_LAST_DAMAGE] = damage;
  		}
  		attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
-diff --git a/code/game/g_spawn.c b/code/game/g_spawn.c
-index 772e7fa..4da3cbb 100644
---- a/code/game/g_spawn.c
-+++ b/code/game/g_spawn.c
-@@ -628,6 +628,8 @@ void SP_worldspawn( void ) {
- 	trap_SetConfigstring( CS_MOTD, g_motd.string );		// message of the day
- 
--	G_SpawnString( "gravity", "800", &s );
--	trap_Cvar_Set( "g_gravity", s );
-+	if (!trap_Cvar_VariableIntegerValue("arbede_match")) {
-+		G_SpawnString( "gravity", "800", &s );
-+		trap_Cvar_Set( "g_gravity", s );
-+	}
- 
- 	G_SpawnString( "enableDust", "0", &s );
 diff --git a/code/q3_ui/ui_atoms.c b/code/q3_ui/ui_atoms.c
-index 985f4a3..68b8980 100644
 --- a/code/q3_ui/ui_atoms.c
 +++ b/code/q3_ui/ui_atoms.c
 @@ -881,18 +881,11 @@ void UI_MouseEvent( int dx, int dy )
@@ -336,30 +293,7 @@ index 985f4a3..68b8980 100644
 -	//Com_Printf("UI_MouseEvent: %d %d\n", uis.cursorx, uis.cursory);
  
  	// region test the active menu items
-@@ -1009,4 +1002,22 @@ qboolean UI_ConsoleCommand( int realTime ) {
- 	Menu_Cache();
- 
-+	if ( !Q_stricmp(cmd, "arbede_career") ) {
-+		int level = UI_GetCurrentGame();
-+		const char *arena = level < 0 ? NULL : UI_GetArenaInfoByNumber(level);
-+		if ( arena ) {
-+			UI_SPArena_Start(arena);
-+		} else {
-+			UI_SPLevelMenu_f();
-+		}
-+		return qtrue;
-+	}
-+
-+	if ( !Q_stricmp(cmd, "arbede_servers") ) {
-+		trap_Key_SetCatcher(KEYCATCH_UI);
-+		uis.menusp = 0;
-+		UI_ArenaServersMenu();
-+		return qtrue;
-+	}
-+
- 	if ( Q_stricmp (cmd, "levelselect") == 0 ) {
- 		UI_SPLevelMenu_f();
-@@ -1098,19 +1109,10 @@ void UI_Init( void ) {
+@@ -1098,19 +1091,10 @@ void UI_Init( void ) {
  	uis.xscale = uis.glconfig.vidWidth * (1.0/640.0);
  	uis.yscale = uis.glconfig.vidHeight * (1.0/480.0);
 -	uis.xbias = 0;
@@ -383,7 +317,7 @@ index 985f4a3..68b8980 100644
 +	uis.ybias = (uis.glconfig.vidHeight - SCREEN_HEIGHT * uis.yscale) * 0.5f;
  
  	// initialize the menu system
-@@ -1175,5 +1177,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
+@@ -1175,5 +1159,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
  
  void UI_DrawBackgroundPic( qhandle_t hShader ) {
 -	trap_R_DrawStretchPic( 0.0, 0.0, uis.glconfig.vidWidth, uis.glconfig.vidHeight, 0, 0, 1, 1, hShader );
@@ -395,7 +329,7 @@ index 985f4a3..68b8980 100644
 +		SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale, 0, 0, 1, 1, hShader );
  }
  
-@@ -1230,5 +1237,6 @@ void UI_Refresh( int realtime )
+@@ -1230,5 +1219,6 @@ void UI_Refresh( int realtime )
  {
  	int i;
 -	float oldXscale, oldYscale, halfScreenBias;
@@ -403,7 +337,7 @@ index 985f4a3..68b8980 100644
 +	float oldXbias, oldYbias;
  	uis.frametime = realtime - uis.realtime;
  	uis.realtime  = realtime;
-@@ -1240,6 +1248,6 @@ void UI_Refresh( int realtime )
+@@ -1240,6 +1230,6 @@ void UI_Refresh( int realtime )
  	UI_UpdateCvars();
  
 -	uis.xbias = 0;
@@ -412,7 +346,7 @@ index 985f4a3..68b8980 100644
 +	oldYbias = uis.ybias;
  	oldXscale = uis.xscale;
  	oldYscale = uis.yscale;
-@@ -1283,6 +1291,6 @@ void UI_Refresh( int realtime )
+@@ -1283,6 +1273,6 @@ void UI_Refresh( int realtime )
  		uis.xbias = halfScreenBias;
  	}
 -	uis.xbias = 0;
@@ -450,36 +384,100 @@ index 4bad1a9..2365cb7 100644
 +	s_controls.firstperson.curvalue  = !Controls_GetCvarDefault( "cg_thirdPersonConfigOptionInSettings" );
  	s_controls.thirdpersonrange.curvalue  = Controls_GetCvarDefault( "cg_thirdPersonRange" );
  	s_controls.camerasideshift.curvalue  = Controls_GetCvarDefault( "cg_cameraSideShift" );
-diff --git a/code/q3_ui/ui_ingame.c b/code/q3_ui/ui_ingame.c
-index 6a50512..867c8a7 100644
---- a/code/q3_ui/ui_ingame.c
-+++ b/code/q3_ui/ui_ingame.c
-@@ -121,5 +121,6 @@ void InGame_Event( void *ptr, int notification ) {
- 
- 	case ID_LEAVEARENA:
--		trap_Cmd_ExecuteText( EXEC_APPEND, "disconnect\n" );
-+		trap_Cmd_ExecuteText( EXEC_APPEND,
-+			trap_Cvar_VariableValue("arbede_launcher") ? "quit\n" : "disconnect\n" );
- 		break;
- 
 diff --git a/code/q3_ui/ui_local.h b/code/q3_ui/ui_local.h
-index f65a5ca..d1b88f9 100644
 --- a/code/q3_ui/ui_local.h
 +++ b/code/q3_ui/ui_local.h
-@@ -671,4 +671,5 @@ extern void			UI_Refresh( int realtime );
+@@ -205,4 +205,6 @@
+ 	qboolean	fullscreen;
+ 	qboolean	showlogo;
++	int arbedePage;
+ } menuframework_s;
++enum { ARBEDE_MAIN = 1, ARBEDE_PAUSE, ARBEDE_SUBMENU };
+ 
+@@ -671,4 +673,5 @@ extern void			UI_Refresh( int realtime );
  extern qboolean		UI_ConsoleCommand( int realTime );
  extern float		UI_ClampCvar( float min, float max, float value );
 +extern void			UI_DrawBackgroundPic( qhandle_t hShader );
  extern void			UI_DrawNamedPic( float x, float y, float width, float height, const char *picname );
  extern void			UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ); 
 diff --git a/code/q3_ui/ui_main.c b/code/q3_ui/ui_main.c
-index c709fcc..c5a2413 100644
 --- a/code/q3_ui/ui_main.c
 +++ b/code/q3_ui/ui_main.c
-@@ -300,5 +300,5 @@ static cvarTable_t		cvarTable[] = {
+@@ -42,5 +42,15 @@
+ */
+ intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4, int arg5, int arg6, int arg7, int arg8, int arg9, int arg10, int arg11  ) {
++	static qhandle_t arena;
++	int page = uis.activemenu ? uis.activemenu->arbedePage : 0;
+ 	switch ( command ) {
++	case 100: // Local Android root selection, dispatched by SCR_DrawScreenField.
++		if ( page != ARBEDE_MAIN ) return 0;
++		UI_UpdateCvars();
++		if ( arg0 == 1 ) UI_SPLevelMenu();
++		if ( arg0 == 2 ) UI_ArenaServersMenu();
++		if ( arg0 == 3 ) UI_GraphicsOptionsMenu();
++		return 0;
++
+ 	case UI_GETAPIVERSION:
+ 		return UI_API_VERSION;
+@@ -48,4 +58,5 @@
+ 	case UI_INIT:
+ 		UI_Init();
++		arena = trap_R_RegisterShaderNoMip( "levelshots/oa_dm1.tga" );
+ 		return 0;
+ 
+@@ -55,14 +66,28 @@
+ 
+ 	case UI_KEY_EVENT:
++		if ( page ) {
++			if ( arg1 && arg0 == K_ESCAPE ) {
++				if ( page == ARBEDE_PAUSE ) UI_ForceMenuOff();
++				else trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
++			}
++			return 0;
++		}
+ 		UI_KeyEvent( arg0, arg1 );
+ 		return 0;
+ 
+ 	case UI_MOUSE_EVENT:
+-		UI_MouseEvent( arg0, arg1 );
++		if ( !page ) UI_MouseEvent( arg0, arg1 );
+ 		return 0;
+ 
+ 	case UI_REFRESH:
++		if ( page ) {
++			if ( page == ARBEDE_MAIN ) {
++				trap_R_SetColor( NULL );
++				UI_DrawBackgroundPic( arena ? arena : uis.menuBackNoLogoShader );
++			}
++			return page;
++		}
+ 		UI_Refresh( arg0 );
+-		return 0;
++		return ARBEDE_SUBMENU;
+ 
+ 	case UI_IS_FULLSCREEN:
+@@ -300,5 +325,5 @@ static cvarTable_t		cvarTable[] = {
  	{ &cg_drawFPS, "cg_drawFPS", "0", CVAR_ARCHIVE  },
  	{ &cg_lagometer, "cg_lagometer", "0", CVAR_ARCHIVE },
 -	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "1", CVAR_ARCHIVE },
 +	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "0", CVAR_ARCHIVE },
  	{ &cg_fov, "cg_fov", "90", CVAR_ARCHIVE },
  	{ &cg_thirdPersonRange, "cg_thirdPersonRange", "120", CVAR_ARCHIVE },
+diff --git a/code/q3_ui/ui_menu.c b/code/q3_ui/ui_menu.c
+--- a/code/q3_ui/ui_menu.c
++++ b/code/q3_ui/ui_menu.c
+@@ -367,4 +367,5 @@
+ 	}
+ 
++	s_main.menu.arbedePage = ARBEDE_MAIN;
+ 	s_main.menu.draw = Main_MenuDraw;
+ 	s_main.menu.fullscreen = qtrue;
+diff --git a/code/q3_ui/ui_ingame.c b/code/q3_ui/ui_ingame.c
+--- a/code/q3_ui/ui_ingame.c
++++ b/code/q3_ui/ui_ingame.c
+@@ -376,4 +376,5 @@
+ 
+ 	InGame_MenuInit();
++	s_ingame.menu.arbedePage = ARBEDE_PAUSE;
+ 	UI_PushMenu( &s_ingame.menu );
+ }

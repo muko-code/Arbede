@@ -1,18 +1,98 @@
 --- a/MainActivity.java
 +++ b/MainActivity.java
-@@ -51,4 +51,5 @@
- import android.content.pm.PackageInfo;
- import android.content.pm.PackageManager;
-+import android.os.Handler;
- import android.os.SystemClock;
- import java.util.concurrent.Semaphore;
-@@ -88,4 +89,5 @@
+@@ -33,12 +33,7 @@
+ import android.widget.TextView;
+ import android.widget.EditText;
+-import android.widget.Button;
+ import android.widget.ImageView;
+-import android.widget.LinearLayout;
+ import android.widget.FrameLayout;
+ import android.widget.RelativeLayout;
+-import androidx.constraintlayout.widget.ConstraintLayout;
+-import androidx.constraintlayout.widget.ConstraintSet;
+-import android.graphics.drawable.Drawable;
+ import android.content.res.Configuration;
+ import android.content.pm.ApplicationInfo;
+@@ -88,75 +83,10 @@
  		// We need to load Globals.DrawInDisplayCutout option to correctly set fullscreen mode, it can only be done from onCreate()
  		Settings.LoadConfig(this);
-+		Globals.StartupMenuButtonTimeout = 0;
- 
- 		Log.i("SDL", "libSDL: Creating startup screen");
-@@ -210,6 +212,11 @@
+-
+-		Log.i("SDL", "libSDL: Creating startup screen");
+-		Display display = getWindowManager().getDefaultDisplay();
+-		int height = display.getHeight();
+-		_layout = new ConstraintLayout(this);
+-		_layout.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+-
+-		_layout2 = new LinearLayout(this);
+-		_layout2.setId(View.generateViewId());
+-		_layout2.setLayoutParams(new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0));
+ 		loadingDialog = new ProgressDialog(this);
+ 		loadingDialog.setMessage(getString(R.string.accessing_network));
+-
+-		final Semaphore loadedLibraries = new Semaphore(0);
+-
+-		if( Globals.StartupMenuButtonTimeout > 0 )
+-		{
+-			_btn = new Button(this);
+-			_btn.setEnabled(false);
+-			_btn.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+-			_btn.setText(getResources().getString(R.string.device_change_cfg));
+-			class onClickListener implements View.OnClickListener
+-			{
+-					public MainActivity p;
+-					onClickListener( MainActivity _p ) { p = _p; }
+-					public void onClick(View v)
+-					{
+-						setUpStatusLabel();
+-						Log.i("SDL", "libSDL: User clicked change phone config button");
+-						loadedLibraries.acquireUninterruptibly();
+-						setScreenOrientation();
+-						SettingsMenu.showConfig(p, false);
+-					}
+-			};
+-			_btn.setOnClickListener(new onClickListener(this));
+-
+-			_layout2.addView(_btn);
+-		}
+-
+-
+-		ImageView img = new ImageView(this);
+-
+-		img.setScaleType(ImageView.ScaleType.FIT_CENTER /* FIT_XY */ );
+-		try
+-		{
+-			img.setImageDrawable(Drawable.createFromStream(getAssets().open("logo.png"), "logo.png"));
+-		}
+-		catch(Exception e)
+-		{
+-			img.setImageResource(R.drawable.publisherlogo);
+-		}
+-		img.setId(View.generateViewId());
+-		img.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0));
+-
+-		_layout.addView(img);
+-		_layout.addView(_layout2);
+-
+-		ConstraintSet set = new ConstraintSet();
+-		set.clone(_layout);
+-
+-		int[] chainIds = { img.getId(), _layout2.getId() }; // the ids you set on your views above
+-		float[] weights = { 8, 2 };
+-		set.createVerticalChain(ConstraintSet.PARENT_ID, ConstraintSet.TOP,
+-															ConstraintSet.PARENT_ID, ConstraintSet.BOTTOM,
+-															chainIds, weights, ConstraintSet.CHAIN_SPREAD);
+-
+-		set.applyTo(_layout);
+-
+ 		_videoLayout = new FrameLayout(this);
+-		_videoLayout.addView(_layout);
+-
++		startup = new StartupView(this);
++		_tv = startup.status;
++		_videoLayout.addView(startup);
+ 		_ad = new Advertisement(this);
+ 		if( _ad.getView() != null )
+@@ -210,6 +140,11 @@
  				{
  					Log.i("SDL", "libSDL: Loading libraries");
 -					p.LoadLibraries();
@@ -26,39 +106,116 @@
 +					}
  					Log.i("SDL", "libSDL: Loading settings");
  					final Semaphore loaded = new Semaphore(0);
-@@ -220,4 +227,8 @@
- 						{
- 							Settings.ProcessConfig(Parent);
-+							if (!Settings.settingsChanged && ArbedeBridge.settings(Parent)) {
-+								Parent.setUpStatusLabel();
-+								SettingsMenu.showConfig(Parent, false);
-+							}
- 							setScreenOrientation();
+@@ -223,12 +158,4 @@
  							DimSystemStatusBar.dim(_videoLayout, getWindow());
-@@ -237,6 +248,12 @@
+ 							loaded.release();
+-							loadedLibraries.release();
+-							if( _btn != null )
+-							{
+-								_btn.setEnabled(true);
+-								_btn.setFocusable(true);
+-								_btn.setFocusableInTouchMode(true);
+-								_btn.requestFocus();
+-							}
+ 						}
+ 					}
+@@ -237,25 +164,17 @@
  					p.runOnUiThread(cb);
  					loaded.acquireUninterruptibly();
 -					if(!Globals.CompatibilityHacksStaticInit)
 -						LoadApplicationLibrary();
-+					if (ArbedeBridge.settings(p)) return;
+-				}
+-
+-				if( !Settings.settingsChanged )
+-				{
+-					if( Globals.StartupMenuButtonTimeout > 0 )
+-					{
+-						Log.i("SDL", "libSDL: " + String.valueOf(Globals.StartupMenuButtonTimeout) + "-msec timeout in startup screen");
+-						try {
+-							Thread.sleep(Globals.StartupMenuButtonTimeout);
+-						} catch( InterruptedException e ) {};
+-					}
+-					if( Settings.settingsChanged )
 +					try {
 +						if (!Globals.CompatibilityHacksStaticInit)
 +							LoadApplicationLibrary();
 +					} catch (UnsatisfiedLinkError error) {
 +						ArbedeBridge.libraryFailure(p, error);
-+						return;
+ 						return;
+-					Log.i("SDL", "libSDL: Timeout reached in startup screen, process with downloader");
+-					p.startDownloader();
 +					}
  				}
++
++				if (!Settings.settingsChanged) p.startDownloader();
+ 			}
+ 		};
+-		(new Thread(new Callback(this))).start();
++		startup.afterCrashReport(() -> new Thread(new Callback(this)).start());
+ 		if (Globals.CreateService && DummyService.notificationsAllowed(this))
+ 		{
+@@ -305,26 +224,9 @@
+ 	}
  
-@@ -473,4 +490,7 @@
+-	public void setUpStatusLabel()
+-	{
+-		MainActivity Parent = this; // Too lazy to rename
+-		if( Parent._btn != null )
+-		{
+-			Parent._layout2.removeView(Parent._btn);
+-			Parent._btn = null;
+-		}
+-		if( Parent._tv == null )
+-		{
+-			//Get the display so we can know the screen size
+-			Display display = getWindowManager().getDefaultDisplay();
+-			int width = display.getWidth();
+-			int height = display.getHeight();
+-			Parent._tv = new TextView(Parent);
+-			Parent._tv.setMaxLines(2); // To show some long texts on smaller devices
+-			Parent._tv.setMinLines(2); // Otherwise the background picture is getting resized at random, which does not look good
+-			Parent._tv.setText(R.string.init);
+-			// Padding is a good idea because if the display device is a TV the edges might be cut off
+-			Parent._tv.setPadding((int)(width * 0.1), (int)(height * 0.1), (int)(width * 0.1), 0);
+-			Parent._layout2.addView(Parent._tv);
+-		}
++	void gameReady() {
++		if (startup == null) return;
++		StartupView splash = startup;
++		startup = null;
++		splash.animate().alpha(0).setDuration(240).withEndAction(() -> _videoLayout.removeView(splash));
+ 	}
+ 
+@@ -337,5 +239,4 @@
+ 			public void run()
+ 			{
+-				setUpStatusLabel();
+ 				Log.i("SDL", "libSDL: Starting downloader");
+ 				if( Parent.downloader == null )
+@@ -389,10 +290,8 @@
+ 		sdlInited = true;
+ 		DimSystemStatusBar.dim(_videoLayout, getWindow());
+-		_videoLayout.removeView(_layout);
++		_videoLayout.removeView(startup);
++		startup.status.setText("");
+ 		if( _ad.getView() != null )
+ 			_videoLayout.removeView(_ad.getView());
+-		_layout = null;
+-		_layout2 = null;
+-		_btn = null;
+ 		_tv = null;
+ 		_inputManager = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+@@ -473,4 +372,9 @@
  			_videoLayout.addView(mGLView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
  		}
 +		mGLView.touch.setResumed(resumed);
 +		_videoLayout.addView(mGLView.touch, new FrameLayout.LayoutParams(
 +				FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
++		_videoLayout.addView(mGLView.touch.menu);
++		_videoLayout.addView(startup);
  		mGLView.captureMouse(true);
  		if( Globals.HideSystemMousePointer && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N )
-@@ -505,7 +525,8 @@
+@@ -505,7 +409,8 @@
  			}
  		}
 -		_isPaused = true;
@@ -70,7 +227,7 @@
 +		}
  		super.onPause();
  	}
-@@ -518,6 +539,6 @@
+@@ -518,6 +423,6 @@
  		if( mGLView != null )
  		{
 +			mGLView.touch.setResumed(true);
@@ -78,13 +235,13 @@
 -			mGLView.onResume();
  		}
  		else
-@@ -533,5 +554,4 @@
+@@ -533,5 +438,4 @@
  			}
  		}
 -		_isPaused = false;
  		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
  		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
-@@ -543,6 +563,11 @@
+@@ -543,6 +447,11 @@
  	public void onWindowFocusChanged (boolean hasFocus) {
  		super.onWindowFocusChanged(hasFocus);
 -		if (hasFocus && mGLView != null && !_isPaused)
@@ -97,7 +254,25 @@
 +			mGLView.releaseInputs();
  	}
  
-@@ -604,4 +629,7 @@
+@@ -578,9 +487,16 @@
+ 		if (keyboardWithoutTextInputShown || _screenKeyboard instanceof EditText)
+ 			hideScreenKeyboard();
+-		else if (mGLView != null)
++		else if (mGLView != null && !mGLView.touch.menu.back())
+ 			mGLView.deliverBackKey();
+ 	}
+ 
+ 	@Override
++	public boolean dispatchKeyEvent(KeyEvent event) {
++		if (mGLView != null && !isScreenKeyboardShown() && mGLView.touch.menu.key(event))
++			return true;
++		return super.dispatchKeyEvent(event);
++	}
++
++	@Override
+ 	protected void onDestroy()
+ 	{
+@@ -604,4 +520,7 @@
  	protected void onStart() {
  		super.onStart();
 +		_isPaused = false;
@@ -105,7 +280,7 @@
 +			mGLView.onResume();
  		cloudSave.onStart();
  	}
-@@ -610,4 +638,10 @@
+@@ -610,4 +529,10 @@
  	protected void onStop() {
  		if (mAudioThread != null) mAudioThread.foreground(false);
 +		_isPaused = true;
@@ -116,7 +291,31 @@
 +		}
  		cloudSave.onStop();
  		super.onStop();
-@@ -1266,5 +1300,5 @@
+@@ -1100,5 +1025,4 @@
+ 			public void run()
+ 			{
+-				Parent.setUpStatusLabel();
+ 				if(Parent._tv != null)
+ 					Parent._tv.setText(text);
+@@ -1220,4 +1144,8 @@
+ 	public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults)
+ 	{
++		if (requestCode == ArenaMenu.LAN_REQUEST) {
++			if (mGLView != null) mGLView.touch.menu.networkResult();
++			return;
++		}
+ 		if (permissions.length == 0 || grantResults.length == 0)
+ 		{
+@@ -1252,7 +1180,5 @@
+ 
+ 	private TextView _tv = null;
+-	private Button _btn = null;
+-	private ConstraintLayout _layout = null;
+-	private LinearLayout _layout2 = null;
++	private StartupView startup;
+ 	private Advertisement _ad = null;
+ 	public CloudSave cloudSave = null;
+@@ -1266,5 +1192,5 @@
  	public static volatile boolean ApplicationLibraryLoaded = false;
  
 -	boolean _isPaused = false;
@@ -214,26 +413,34 @@
 +			int buttonStateNew = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState();
  			if( buttonStateNew != buttonState )
  			{
-@@ -682,5 +693,5 @@
+@@ -682,13 +693,6 @@
  			Thread.currentThread().setPriority( (Thread.NORM_PRIORITY + Thread.MIN_PRIORITY) / 2 ); // Lower than normal
  		// Calls main() and never returns, hehe - we'll call eglSwapBuffers() from native code
 -		String commandline = Globals.CommandLine;
-+		String commandline = ArbedeBridge.commandLine;
- 		if( context.getIntent() != null && context.getIntent().getScheme() != null &&
- 			context.getIntent().getScheme().compareTo(android.content.ContentResolver.SCHEME_FILE) == 0 &&
-@@ -698,4 +709,5 @@
+-		if( context.getIntent() != null && context.getIntent().getScheme() != null &&
+-			context.getIntent().getScheme().compareTo(android.content.ContentResolver.SCHEME_FILE) == 0 &&
+-			context.getIntent().getData() != null && context.getIntent().getData().getPath() != null )
+-		{
+-			commandline += " " + context.getIntent().getData().getPath();
+-		}
+ 		nativeInit( Globals.DataDir,
+-					commandline,
++					ArbedeBridge.COMMAND_LINE,
+ 					( (Globals.SwVideoMode && Globals.MultiThreadedVideo) || Globals.CompatibilityHacksVideo ) ? 1 : 0,
+ 					0 );
+@@ -698,4 +702,5 @@
  	public int swapBuffers() // Called from native code
  	{
 +		context.mGLView.touch.frame();
  		if( ! super.SwapBuffers() && Globals.NonBlockingSwapBuffers )
  		{
-@@ -705,5 +717,4 @@
+@@ -705,5 +710,4 @@
  		if(mGlContextLost) {
  			mGlContextLost = false;
 -			DemoGLSurfaceView.SetupTouchscreenKeyboardGraphics(context); // Reload on-screen buttons graphics
  			super.SwapBuffers();
  		}
-@@ -961,8 +972,36 @@
+@@ -961,8 +965,36 @@
  
  class DemoGLSurfaceView extends GLSurfaceView_SDL {
 +	final TouchOverlay touch;
@@ -270,13 +477,13 @@
 +		touch = new TouchOverlay(context);
  		setEGLConfigChooser(Globals.VideoDepthBpp, Globals.NeedDepthBuffer, Globals.NeedStencilBuffer, Globals.NeedGles2, Globals.NeedGles3);
  		mRenderer = new DemoRenderer(context);
-@@ -989,4 +1028,5 @@
+@@ -989,4 +1021,5 @@
  			{
  				// Stupid Samsung and stupid Acer remaps right mouse button to BACK key
 +				mouseBackDown = true;
  				nativeMouseButtonsPressed(2, 1);
  				return true;
-@@ -998,6 +1038,9 @@
+@@ -998,6 +1031,9 @@
  		}
  
 -		if( nativeKey( keyCode, 1, event.getUnicodeChar(), DifferentTouchInput.processGamepadDeviceId(event.getDevice()) ) == 0 )
@@ -287,13 +494,13 @@
 +		pressedKeys.put((gamepad << 16) | keyCode, unicode);
  
  		return true;
-@@ -1020,4 +1063,5 @@
+@@ -1020,4 +1056,5 @@
  			{
  				// Stupid Samsung and stupid Acer remaps right mouse button to BACK key
 +				mouseBackDown = false;
  				nativeMouseButtonsPressed(2, 0);
  				return true;
-@@ -1030,5 +1074,7 @@
+@@ -1030,5 +1067,7 @@
  		}
  
 -		if( nativeKey( keyCode, 0, event.getUnicodeChar(), DifferentTouchInput.processGamepadDeviceId(event.getDevice()) ) == 0 )
@@ -302,7 +509,7 @@
 +		if( nativeKey(keyCode, 0, event.getUnicodeChar(), gamepad) == 0 )
  			return super.onKeyUp(keyCode, event);
  
-@@ -1071,4 +1117,8 @@
+@@ -1071,4 +1110,8 @@
  			return true;
  		}
 +		if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
@@ -311,7 +518,7 @@
 +		}
  		if( android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.ICE_CREAM_SANDWICH )
  		{
-@@ -1076,4 +1126,11 @@
+@@ -1076,4 +1119,11 @@
  				event.offsetLocation(-getX(), -getY());
  		}
 +		// Ignore late moves from a canceled gesture instead of synthesizing new downs.
@@ -323,7 +530,7 @@
 +			waitForDown = true;
  		DifferentTouchInput.touchInput.process(event);
  		return true;
-@@ -1195,61 +1252,4 @@
+@@ -1195,61 +1245,4 @@
  		}
  	}
 -
@@ -387,24 +594,7 @@
  	DemoRenderer mRenderer;
 --- a/SettingsMenu.java
 +++ b/SettingsMenu.java
-@@ -163,5 +163,5 @@
- 		}
- 
--		if(!firstStart)
-+		if(!firstStart || ArbedeBridge.settings(p))
- 			new MainMenu().run(p);
- 		else
-@@ -190,5 +190,8 @@
- 		{
- 			Settings.Save(p);
--			p.startDownloader();
-+			if (ArbedeBridge.settings(p))
-+				p.finish();
-+			else
-+				p.startDownloader();
- 		}
- 		else
-@@ -242,9 +245,7 @@
+@@ -242,9 +242,7 @@
  				new SettingsMenuMisc.DownloadConfig(),
  				new SettingsMenuMisc.OptionalDownloadConfig(false),
 -				new SettingsMenuKeyboard.KeyboardConfigMainMenu(),
@@ -414,17 +604,6 @@
 -				new SettingsMenuKeyboard.ScreenGesturesConfig(),
  				new SettingsMenuMisc.VideoSettingsConfig(),
  				new SettingsMenuMisc.CommandlineConfig(),
---- a/RestartMainActivity.java
-+++ b/RestartMainActivity.java
-@@ -132,6 +132,7 @@
- 				String restartParams = getIntent().getStringExtra(SDL_RESTART_PARAMS);
- 				intent.putExtra(SDL_RESTART_PARAMS, restartParams == null ? "" : restartParams);
--				intent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK);
-+				intent.putExtras(getIntent());
- 				RestartMainActivity.this.startActivity(intent);
-+				finish();
- 				try{
- 					Thread.sleep(1000);
 --- a/Settings.java
 +++ b/Settings.java
 @@ -47,5 +47,4 @@
@@ -587,7 +766,7 @@
 -		}
  		if( Globals.ResetSdlConfigForThisVersion && settingsAppVersion != 0 )
  		{
-@@ -420,46 +361,4 @@
+@@ -420,49 +361,6 @@
  		}
  		
 -		if( Globals.DataDir.length() == 0 )
@@ -634,13 +813,10 @@
 -
  		Log.i("SDL", "libSDL: Settings.Load(): loading settings failed, running config dialog");
  		p.setScreenOrientation();
-@@ -525,4 +424,5 @@
- 
- 		Intent intent = new Intent(p, RestartMainActivity.class);
-+		intent.putExtras(p.getIntent());
- 		p.startActivity(intent);
- 		System.exit(0);
-@@ -583,43 +483,6 @@
+-		p.setUpStatusLabel();
+ 		if( checkRamSize(p) )
+ 			SettingsMenu.showConfig(p, true);
+@@ -583,43 +481,6 @@
  			nativeSetMultitouchUsed();
  		nativeSetAccelerometerSettings(Globals.AccelerometerSensitivity, Globals.AccelerometerCenterPos);
 -		if( Globals.UseTouchscreenKeyboard )
@@ -684,19 +860,19 @@
 -		nativeSetMultitouchGestureSensitivity(Globals.MultitouchGestureSensitivity);
  		if( Globals.TouchscreenCalibration[2] > Globals.TouchscreenCalibration[0] )
  			nativeSetTouchscreenCalibration(Globals.TouchscreenCalibration[0], Globals.TouchscreenCalibration[1],
-@@ -638,5 +501,4 @@
+@@ -638,5 +499,4 @@
  		nativeSetEnv( "APPDIR", p.getFilesDir().getAbsolutePath() );
  		nativeSetEnv( "SECURE_STORAGE_DIR", p.getFilesDir().getAbsolutePath() );
 -		nativeSetEnv( "LIBDIR", p.getApplicationInfo().nativeLibraryDir );
  		nativeSetEnv( "DATADIR", Globals.DataDir );
  		nativeSetEnv( "UNSECURE_STORAGE_DIR", Globals.DataDir );
-@@ -928,5 +790,4 @@
+@@ -928,5 +788,4 @@
  	private static native void nativeSetAccelerometerUsed();
  	private static native void nativeSetMultitouchUsed();
 -	private static native void nativeSetTouchscreenKeyboardUsed();
  	private static native void nativeSetVideoLinearFilter();
  	private static native void nativeSetVideoDepth(int bpp, int gles2, int gles3);
-@@ -934,17 +795,7 @@
+@@ -934,17 +793,7 @@
  	private static native void nativeSetVideoMultithreaded();
  	private static native void nativeSetVideoForceSoftwareMode();
 -	public static native void  nativeSetupScreenKeyboard(int size, int drawsize, int theme, int transparency, int floatingScreenJoystick, int buttonAmount);
@@ -723,20 +899,7 @@
 +		Globals.OptionalDataDownload = new boolean[] { true, true };
  		int total = 0;
  		int count = 0;
-@@ -197,4 +199,5 @@
- 							Settings.Save(Parent);
- 							Intent intent = new Intent(Parent, RestartMainActivity.class);
-+							intent.putExtras(Parent.getIntent());
- 							Parent.startActivity(intent);
- 							System.exit(0);
-@@ -206,4 +209,6 @@
- 			}
- 		}
-+		if (!ArbedeBridge.prepare(Parent, new File(outFilesDir)))
-+			return;
- 		DownloadComplete = true;
- 		initParent();
-@@ -232,7 +237,7 @@
+@@ -232,7 +234,7 @@
  		if( checkFile != null )
  		{
 -			try {
@@ -746,21 +909,21 @@
 +				int readed = flag.read(b);
  				String compare = "";
  				if( readed > 0 )
-@@ -247,5 +252,5 @@
+@@ -247,5 +249,5 @@
  				}
  				//Log.i("SDL", "Matched: " + String.valueOf(matched));
 -				if( ! matched )
 +				if (!matched || !ArbedeBridge.cached(Parent, new File(outFilesDir), downloadIndex))
  					throw new IOException();
  				Status.setText( res.getString(R.string.download_unneeded) );
-@@ -400,5 +405,5 @@
+@@ -400,5 +402,5 @@
  			Log.i("SDL", "Mounting OBB file: " + url);
  			StorageManager sm = (StorageManager) Parent.getSystemService(Context.STORAGE_SERVICE);
 -			if( !sm.mountObb(url, null, new OnObbStateChangeListener()
 +			if( sm == null || !sm.mountObb(url, null, new OnObbStateChangeListener()
  					{
  						public void onObbStateChange(String path, int state)
-@@ -559,5 +564,5 @@
+@@ -559,5 +561,5 @@
  				} catch( SecurityException e ) { };
  
 -				if( partialDownloadLen > 0 )
