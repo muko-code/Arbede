@@ -144,6 +144,16 @@ jobs:
         run: |
           apksigner verify --verbose Arbede.apk
           zipalign -c -P 16 4 Arbede.apk
+          aapt2=$(find "$ANDROID_HOME/build-tools" -mindepth 2 -maxdepth 2 -name aapt2 -executable | sort -V | tail -1)
+          test -x "$aapt2"
+          sdk=$("$aapt2" dump badging Arbede.apk)
+          target=$(sed -n "s/^targetSdkVersion:'\\([0-9]*\\)'$/\\1/p" <<< "$sdk")
+          [[ "$target" =~ ^[0-9]+$ && "$target" -ge 36 ]]
+          permissions=$("$aapt2" dump permissions Arbede.apk)
+          grep -F "uses-permission: name='android.permission.ACCESS_LOCAL_NETWORK'" <<< "$permissions"
+          tree=$("$aapt2" dump xmltree --file AndroidManifest.xml Arbede.apk)
+          grep -Eq 'android:appCategory(\(0x[0-9a-fA-F]+\))?=(0x0+|0)([[:space:]]|$)' <<< "$tree"
+          echo "::notice::Verified targetSdk $target, ACCESS_LOCAL_NETWORK and game category with $aapt2"
           badging=$(aapt dump badging Arbede.apk)
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
           grep -Fx "application-label:'Arbede'" <<< "$badging"

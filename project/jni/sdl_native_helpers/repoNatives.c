@@ -6,7 +6,6 @@
 #include <math.h>
 #include <string.h> // for memset()
 #include <stdlib.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include "jniwrapperstuff.h"
@@ -27,16 +26,6 @@ JAVA_EXPORT_NAME(Settings_nativeSetEnv) ( JNIEnv*  env, jobject thiz, jstring j_
     setenv(name, value, 1);
     (*env)->ReleaseStringUTFChars(env, j_name, name);
     (*env)->ReleaseStringUTFChars(env, j_value, value);
-}
-
-JNIEXPORT jint JNICALL
-JAVA_EXPORT_NAME(Settings_nativeChmod) ( JNIEnv*  env, jobject thiz, jstring j_name, jint mode )
-{
-    jboolean iscopy;
-    const char *name = (*env)->GetStringUTFChars(env, j_name, &iscopy);
-    int ret = chmod(name, mode);
-    (*env)->ReleaseStringUTFChars(env, j_name, name);
-    return (ret == 0);
 }
 
 JNIEXPORT void JNICALL

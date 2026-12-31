@@ -12,6 +12,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Enumeration;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -27,6 +28,30 @@ final class ArbedeBridge {
 
     static boolean settings(MainActivity game) {
         return GameOptions.SDL.equals(game.getIntent().getStringExtra("route"));
+    }
+
+    // Keep installed data on its original app volume, even if free space has changed.
+    static void selectStorage(MainActivity game) {
+        File internal = game.getFilesDir();
+        ArrayList<File> roots = new ArrayList<>();
+        roots.add(internal);
+        for (File dir : game.getExternalFilesDirs(null))
+            if (dir != null && dir.canWrite()) roots.add(dir);
+        File best = internal;
+        File installed = null;
+        for (File root : roots) {
+            if (root.getAbsolutePath().equals(Globals.DataDir)) {
+                installed = root;
+                break;
+            }
+            if (installed == null && new File(root, DataDownloader.DOWNLOAD_FLAG_FILENAME + "0.flag").isFile())
+                installed = root;
+            if (Globals.DownloadToSdcard && root.getUsableSpace() >= best.getUsableSpace())
+                best = root;
+        }
+        if (installed != null) best = installed;
+        Globals.DataDir = best.getAbsolutePath();
+        Globals.DownloadToSdcard = !best.equals(internal);
     }
 
     static boolean cached(MainActivity game, File root, int index) throws IOException {

@@ -397,6 +397,21 @@ int SDL_ANDROID_ResumeAudioPlayback(void)
 #define JAVA_EXPORT_NAME1(name,package) JAVA_EXPORT_NAME2(name,package)
 #define JAVA_EXPORT_NAME(name) JAVA_EXPORT_NAME1(name,SDL_JAVA_PACKAGE_PATH)
 
+// OpenAL owns a separate AudioTrack. Share the focus gate without calling
+// Java from its mixer thread or waiting for an audio write on the UI thread.
+static int playbackAllowed = 1;
+
+int SDL_ANDROID_PlaybackAllowed(void)
+{
+	return __atomic_load_n(&playbackAllowed, __ATOMIC_ACQUIRE);
+}
+
+JNIEXPORT void JNICALL JAVA_EXPORT_NAME(AudioThread_nativeAllowPlayback)
+    (JNIEnv *env, jclass type, jboolean allowed)
+{
+	__atomic_store_n(&playbackAllowed, allowed, __ATOMIC_RELEASE);
+}
+
 JNIEXPORT jint JNICALL JAVA_EXPORT_NAME(AudioThread_nativeAudioInitJavaCallbacks) (JNIEnv * jniEnv, jobject thiz)
 {
 	jclass JavaAudioThreadClass = NULL;
