@@ -1,0 +1,2 @@
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:discard="@raw/dualshock,@raw/gba,@raw/keen,@raw/n64,@raw/psx,@raw/retro,@raw/simpletheme,@raw/snes,@raw/sun,@raw/ultimatedroid" />

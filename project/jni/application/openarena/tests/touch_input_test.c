@@ -1,0 +1,138 @@
+// Minimal engine types for exercising the actual JNI buffer without Android.
+#include <assert.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+enum { PITCH, YAW, CA_ACTIVE, UI_SET_ACTIVE_MENU, UIMENU_INGAME };
+enum { BUTTON_ATTACK = 1, BUTTON_WALKING = 16 };
+typedef struct { signed char rightmove, forwardmove, upmove; int buttons; } usercmd_t;
+static struct { int state, demoplaying; } clc;
+static struct { float viewangles[2]; } cl;
+static int catcher;
+static int Key_GetCatcher(void) { return catcher; }
+static int ClampChar(int n) { return n > 127 ? 127 : n < -127 ? -127 : n; }
+
+static int cgvm = 1, uivm = 2, zoom, scores, weapons, menus;
+static void Cmd_ExecuteString(const char *text) {
+    if (!strcmp(text, "+zoom")) ++zoom;
+    else if (!strcmp(text, "-zoom")) --zoom;
+    else if (!strcmp(text, "+scores")) ++scores;
+    else if (!strcmp(text, "-scores")) --scores;
+    else if (!strcmp(text, "weapnext")) ++weapons;
+    else if (!strcmp(text, "weapprev")) --weapons;
+    else assert(0);
+}
+
+static void VM_Call(int vm, int op, int menu);
+#include "../arbede_input.h"
+
+static void VM_Call(int vm, int op, int menu) {
+    assert(vm == uivm && op == UI_SET_ACTIVE_MENU && menu == UIMENU_INGAME);
+    ++menus;
+    catcher = 1;
+    CL_UpdateTouchMode();
+}
+
+static int mode(void) {
+    CL_UpdateTouchMode();
+    return Java_com_mukocode_arbede_TouchOverlay_generation(NULL, NULL);
+}
+
+static void drag(int generation) {
+    Java_com_mukocode_arbede_TouchOverlay_submit(NULL, NULL, generation, .6f, .8f, -8, 4, 0);
+}
+
+static usercmd_t frame(void) {
+    CL_TouchActions();
+    usercmd_t cmd = {0};
+    CL_TouchMove(&cmd);
+    return cmd;
+}
+
+static void stationary(void) {
+    usercmd_t cmd = frame();
+    assert(!cmd.forwardmove && !cmd.rightmove && !cmd.upmove && !cmd.buttons);
+    assert(!zoom && !scores);
+    assert(cl.viewangles[YAW] == -16 && cl.viewangles[PITCH] == 8);
+}
+
+static void press(int game, unsigned mask) {
+    Java_com_mukocode_arbede_TouchOverlay_submit(NULL, NULL, game, 0, 0, 0, 0, mask);
+}
+
+static void actions(void) {
+    int game = mode();
+    unsigned held = TOUCH_FIRE | TOUCH_ZOOM | TOUCH_SCORES;
+    press(game, held | TOUCH_JUMP | TOUCH_NEXT);
+    usercmd_t cmd = frame();
+    assert((cmd.buttons & BUTTON_ATTACK) && cmd.upmove == 127 && zoom == 1 && scores == 1);
+    cmd = frame();
+    assert(cmd.upmove == 127 && weapons == 1 && zoom == 1 && scores == 1);
+    press(game, held | TOUCH_CROUCH | TOUCH_PREV);
+    assert(frame().upmove == -127 && weapons == 0);
+    press(game, TOUCH_LEFT_FIRE);
+    assert((frame().buttons & BUTTON_ATTACK) && !zoom && !scores);
+    press(game, 0);
+    stationary();
+
+    // A shot and a jump shorter than the command interval still get one frame.
+    press(game, TOUCH_JUMP | TOUCH_FIRE);
+    press(game, 0);
+    cmd = frame();
+    assert(cmd.upmove == 127 && (cmd.buttons & BUTTON_ATTACK));
+    stationary();
+
+    press(game, held | TOUCH_CROUCH);
+    frame();
+    Java_com_mukocode_arbede_TouchOverlay_clear(NULL, NULL);
+    stationary();
+    press(game, held | TOUCH_JUMP);
+    frame();
+    catcher = 1;
+    assert(!(mode() & 1));
+    stationary();
+    catcher = 0;
+    game = mode();
+    press(game, held | TOUCH_JUMP);
+    frame();
+    press(game, TOUCH_PAUSE);
+    stationary();
+    assert(menus == 1 && !(mode() & 1));
+    stationary();
+    assert(menus == 1);
+    catcher = 0;
+}
+
+int main(void) {
+    assert(!(mode() & 1));
+    clc.state = CA_ACTIVE;
+    int game = mode();
+    assert(game & 1);
+    drag(game);
+    drag(game);
+    usercmd_t cmd = frame();
+    assert(cmd.rightmove == 95 && cmd.forwardmove == 127);
+    assert(frame().forwardmove == 127);
+    assert(cl.viewangles[YAW] == -16 && cl.viewangles[PITCH] == 8);
+
+    drag(game);
+    Java_com_mukocode_arbede_TouchOverlay_clear(NULL, NULL);
+    stationary();
+    drag(game);
+    catcher = 1;
+    assert(!(mode() & 1));
+    stationary();
+    catcher = 0;
+    int resumed = mode();
+    assert((resumed & 1) && resumed != game);
+    drag(game); // Late submit from the previous menu generation.
+    stationary();
+    drag(resumed);
+    clc.state = 0;
+    assert(!(mode() & 1));
+    stationary();
+    clc.state = CA_ACTIVE;
+    actions();
+    puts("Native touch bridge and HUD actions passed");
+}
