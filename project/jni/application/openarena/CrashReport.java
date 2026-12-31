@@ -8,7 +8,7 @@ import java.io.IOException;
 import java.io.PrintWriter;
 import java.nio.charset.StandardCharsets;
 
-/** One private report shared by the launcher and the separate SDL process. */
+/** Private Java crash report retained until acknowledged on the next launch. */
 final class CrashReport implements Thread.UncaughtExceptionHandler {
     private static final int DISPLAY_LIMIT = 96 * 1024;
     private static CrashReport instance;

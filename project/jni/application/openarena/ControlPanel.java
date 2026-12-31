@@ -46,9 +46,10 @@ final class ControlPanel extends FrameLayout {
     private Button selection;
     private SeekBar size, opacity;
 
-    static Dialog show(Activity host, Runnable done) {
+    static Dialog show(Activity host, boolean editor, Runnable done) {
         Dialog dialog = new Dialog(host, R.style.ArbedeTheme);
         ControlPanel panel = new ControlPanel(host, dialog::dismiss);
+        if (editor) panel.edit();
         dialog.setContentView(panel);
         dialog.setOnDismissListener(ignored -> done.run());
         Window window = dialog.getWindow();

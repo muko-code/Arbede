@@ -788,10 +788,15 @@ index 3a0fdcf..59cf1f0 100644
 -	}
  }
 diff --git a/code/client/cl_scrn.c b/code/client/cl_scrn.c
-index 6acd927..1ff8e38 100644
 --- a/code/client/cl_scrn.c
 +++ b/code/client/cl_scrn.c
-@@ -457,18 +457,4 @@ void SCR_DrawDebugGraph (void)
+@@ -23,4 +23,5 @@
+ 
+ #include "client.h"
++#include "../../../arbede_menu.h"
+ 
+ qboolean	scr_initialized;		// ready to draw
+@@ -457,18 +458,4 @@ void SCR_DrawDebugGraph (void)
  //=============================================================================
  
 -void SCR_DrawTouchscreenAttackButton (void)
@@ -810,13 +815,28 @@ index 6acd927..1ff8e38 100644
 -
  /*
  ==================
-@@ -571,5 +557,4 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
+@@ -498,4 +485,5 @@
+ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
+ 	qboolean uiFullscreen;
++	int page = 0;
+ 
+ 	re.BeginFrame( stereoFrame );
+@@ -561,6 +549,7 @@
+ 	// the menu draws next
+ 	if ( Key_GetCatcher( ) & KEYCATCH_UI && uivm ) {
+-		VM_Call( uivm, UI_REFRESH, cls.realtime );
++		page = VM_Call( uivm, UI_REFRESH, cls.realtime );
+ 	}
++	Arbede_MenuFrame( page );
+ 
+ 	// console draws next
+@@ -571,5 +560,4 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
  		SCR_DrawDebugGraph ();
  	}
 -	SCR_DrawTouchscreenAttackButton ();
  }
  
-@@ -584,4 +569,5 @@ text to the screen.
+@@ -584,4 +572,5 @@ text to the screen.
  void SCR_UpdateScreen( void ) {
  	static int	recursive;
 +	CL_UpdateTouchMode();

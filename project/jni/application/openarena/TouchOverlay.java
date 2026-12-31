@@ -10,11 +10,16 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
-/** Passive overlay. The GL surface remains the sole Android touch target. */
+/** Gameplay axes and legacy SDL input. ArenaMenu owns the two root screens. */
 final class TouchOverlay extends View implements Runnable, GyroAim.Source, SensorEventListener {
     private static native int generation();
     private static native void submit(int generation, float x, float y, float yaw, float pitch, int buttons);
     private static native void clear();
+    private static native int menuPage();
+    static native void choose(int page, int action);
+
+    final ArenaMenu menu;
+    private volatile int enginePage;
 
     private final MainActivity activity;
     private final HudInsets bounds = new HudInsets();
@@ -32,6 +37,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     TouchOverlay(MainActivity context) {
         super(context);
         activity = context;
+        menu = new ArenaMenu(activity, this);
         sensors = context.getSystemService(SensorManager.class);
         sensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
         axes = loadControls();
@@ -43,17 +49,19 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         return new TouchAxes(ControlConfig.load(activity.getSharedPreferences(ControlConfig.PREFS, 0)));
     }
 
-    void openControls() {
-        if (axes.editing() || !resumed || !hasWindowFocus() || activity.isFinishing()) return;
+    boolean openControls(boolean editor) {
+        if (axes.editing() || !resumed || !hasWindowFocus() || activity.isFinishing()) return false;
         axes.setEditing(true);
         reset();
-        panel = ControlPanel.show(activity, () -> {
+        panel = ControlPanel.show(activity, editor, () -> {
+            menu.dialogClosed();
             panel = null;
             axes = loadControls();
             configure(getRootWindowInsets());
             updateGyro();
             invalidate();
         });
+        return true;
     }
 
     void setResumed(boolean value) {
@@ -97,14 +105,18 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     // Render thread: notify the UI even when the user's fingers are stationary.
     void frame() {
-        if (generation() != mode) post(this);
+        if (generation() != mode || menuPage() != enginePage) post(this);
     }
 
     @Override public void run() {
         int next = generation();
-        if (next != mode) {
+        int page = menuPage();
+        if (next != mode || enginePage != page) {
             mode = next;
+            enginePage = page;
             reset();
+            menu.sync(page, (mode & 1) != 0);
+            if (page != 0 || (mode & 1) != 0) activity.gameReady();
         }
     }
 
@@ -142,6 +154,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     void handle(MotionEvent event) {
         if (!MainActivity.ApplicationLibraryLoaded || axes.editing() || !resumed || !hasWindowFocus()) return;
         run();
+        if (menu.getVisibility() == VISIBLE) return;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
             reset();
@@ -159,7 +172,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_POINTER_DOWN:
                     if (axes.hit(ControlConfig.GEAR, event.getX(index), event.getY(index))) {
-                        openControls();
+                        openControls(false);
                         return;
                     }
                     axes.down(event.getPointerId(index), event.getX(index), event.getY(index));

@@ -65,15 +65,17 @@ jobs:
             sudo apt-get install -y imagemagick
           fi
 
-      - name: Test launcher, arena catalog and touch input
+      - name: Test menus, startup, arena catalog and touch input
         working-directory: project/jni/application/openarena
         run: |
           classes=$(mktemp -d)
-          javac --release 11 -d "$classes" GameOptions.java ArenaCatalog.java LaunchConfig.java CrashReport.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/LauncherTest.java tests/TouchAxesTest.java
-          java -ea -cp "$classes" com.mukocode.arbede.LauncherTest
+          javac --release 11 -d "$classes" MenuState.java ArenaCatalog.java CrashReport.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
+          java -ea -cp "$classes" com.mukocode.arbede.StartupTest
           java -ea -cp "$classes" com.mukocode.arbede.TouchAxesTest
           gcc -std=c11 -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/touch_input_test.c -lm -o "$classes/touch_input_test"
           "$classes/touch_input_test"
+          gcc -std=c11 -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/menu_test.c -o "$classes/menu_test"
+          "$classes/menu_test"
 
       - name: Package OpenArena game logic
         working-directory: project/jni/application/openarena
@@ -165,6 +167,7 @@ jobs:
           badging=$(aapt dump badging Arbede.apk)
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
           grep -Fx "application-label:'Arbede'" <<< "$badging"
+          grep -F "launchable-activity: name='com.mukocode.arbede.MainActivity'" <<< "$badging"
           # Resolve the actual launcher resources, including paths renamed by AAPT.
           # Compare decoded pixels since PNG compression can change during packaging.
           icons=project/jni/application/openarena/res

@@ -296,6 +296,29 @@ public final class TouchAxesTest {
         @Override public void stop() { stops++; }
     }
 
+    private static void pause() {
+        TouchAxes a = screen(1);
+        Sensor sensor = new Sensor();
+        GyroAim gyro = new GyroAim(sensor);
+        a.config.gyroMode = ALWAYS;
+        gyro.update(a, true, true, true);
+        press(a, 1, STICK);
+        press(a, 2, FIRE);
+        press(a, 3, CROUCH);
+        press(a, 4, ZOOM);
+        a.move(1, a.x[STICK] + 40, a.y[STICK]);
+        a.move(2, 410, 100);
+        assert a.moveX > 0 && a.yawDelta != 0;
+        press(a, 5, PAUSE);
+        gyro.update(a, true, true, true);
+        assert a.buttons == 1 << PAUSE && sensor.stops == 1;
+        a.reset();
+        gyro.update(a, false, true, true);
+        a.move(2, 500, 170);
+        neutral(a);
+        assert !gyro.sample(a, 1000000, 1, 1, 1);
+    }
+
     private static void gyroscopeAndEditor() {
         TouchAxes a = screen(1);
         Sensor sensor = new Sensor();
@@ -380,6 +403,7 @@ public final class TouchAxesTest {
         safeLayouts();
         layoutAndPresets();
         camera();
+        pause();
         gyroscopeAndEditor();
         System.out.println("HUD controls and preferences passed");
     }

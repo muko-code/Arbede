@@ -1,9 +1,9 @@
 <resources>
     <style name="ArbedeTheme" parent="android:style/Theme.Material.NoActionBar">
-        <item name="android:colorAccent">#FF6A2B</item>
-        <item name="android:windowBackground">#111317</item>
+        <item name="android:colorAccent">#E88A2E</item>
+        <item name="android:windowBackground">#121418</item>
         <item name="android:windowFullscreen">true</item>
         <item name="android:fontFamily">sans</item>
-        <item name="android:navigationBarColor">#111317</item>
+        <item name="android:navigationBarColor">#121418</item>
     </style>
 </resources>
