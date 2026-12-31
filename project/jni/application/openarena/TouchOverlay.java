@@ -16,7 +16,13 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private static native void submit(int generation, float x, float y, float yaw, float pitch, int buttons);
     private static native void clear();
     private static native int menuPage();
-    static native void choose(int page, int action);
+    private static native int choose(int page, int action, byte[] data);
+    private static native void safeTop(int top);
+    static native byte[] reply(int serial);
+
+    int send(int action, String data) {
+        return choose(enginePage, action, data == null ? null : data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    }
 
     final ArenaMenu menu;
     private volatile int enginePage;
@@ -49,11 +55,15 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         return new TouchAxes(ControlConfig.load(activity.getSharedPreferences(ControlConfig.PREFS, 0)));
     }
 
-    boolean openControls(boolean editor) {
+    void closePanel() {
+        if (panel != null) panel.dismiss();
+    }
+
+    boolean openPanel(MenuState state) {
         if (axes.editing() || !resumed || !hasWindowFocus() || activity.isFinishing()) return false;
         axes.setEditing(true);
         reset();
-        panel = ControlPanel.show(activity, editor, () -> {
+        panel = TacticalPanel.show(activity, this, state, () -> {
             menu.dialogClosed();
             panel = null;
             axes = loadControls();
@@ -115,6 +125,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
             mode = next;
             enginePage = page;
             reset();
+            configure(getRootWindowInsets());
             menu.sync(page, (mode & 1) != 0);
             if (page != 0 || (mode & 1) != 0) activity.gameReady();
         }
@@ -172,7 +183,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_POINTER_DOWN:
                     if (axes.hit(ControlConfig.GEAR, event.getX(index), event.getY(index))) {
-                        openControls(false);
+                        menu.open(MenuState.CONTROLS);
                         return;
                     }
                     axes.down(event.getPointerId(index), event.getX(index), event.getY(index));
@@ -211,6 +222,8 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private void configure(WindowInsets insets) {
         bounds.update(insets);
         if (bounds.layout(this, axes)) reset();
+        if (MainActivity.ApplicationLibraryLoaded && getHeight() > 0)
+            safeTop(axes.notificationTop(getHeight()));
     }
 
     @Override protected void onDraw(Canvas canvas) {

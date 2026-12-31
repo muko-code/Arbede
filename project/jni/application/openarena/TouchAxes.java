@@ -87,6 +87,16 @@ final class TouchAxes {
         reset();
     }
 
+    int notificationTop(float height) {
+        float edge = top;
+        for (int i = 0; i < y.length; i++) {
+            if (i == PAUSE || i == SCORES || i == GEAR) {
+                if (y[i] < height * .33f) edge = Math.max(edge, y[i] + radius[i]);
+            }
+        }
+        return (int)Math.ceil(edge * 480 / height) + 6;
+    }
+
     boolean pressed(int control) { return owner[control] >= 0; }
 
     boolean hit(int i, float px, float py) {

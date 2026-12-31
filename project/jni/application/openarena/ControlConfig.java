@@ -44,6 +44,15 @@ final class ControlConfig {
         preset(false);
     }
 
+    void copyLayout(ControlConfig source) {
+        leftFireEnabled = source.leftFireEnabled;
+        for (int i = 0; i < slots.length; i++) {
+            Slot s = source.slots[i];
+            slots[i] = new Slot(s.x, s.y, s.radiusDp, s.opacity);
+            slots[i].scale = s.scale;
+        }
+    }
+
     void preset(boolean claw) {
         leftFireEnabled = claw;
         slots[GEAR] = new Slot(.225f, .092f, 18, .72f);

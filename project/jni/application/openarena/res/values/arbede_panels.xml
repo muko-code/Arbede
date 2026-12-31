@@ -1,0 +1,77 @@
+<resources>
+    <string name="arb_room">ÖZEL ODA</string>
+    <string name="arb_host">Yerel ağ odası kur</string>
+    <string name="arb_hostname">Oda adı</string>
+    <string name="arb_default_room">Arbede</string>
+    <string name="arb_reading_maps">Haritalar taranıyor…</string>
+    <string name="arb_no_maps">Bu seçimde harita bulunamadı.</string>
+    <string name="arb_filter">Harita filtresi</string>
+    <string name="arb_mode">Oyun modu</string>
+    <string name="arb_bots">Bot sayısı</string>
+    <string name="arb_skill">Bot zorluğu</string>
+    <string name="arb_score">Skor sınırı</string>
+    <string name="arb_minutes">Süre (dk)</string>
+    <string name="arb_unlimited">Sınırsız</string>
+    <string name="arb_start_match">MAÇI BAŞLAT</string>
+    <string name="arb_lan">YEREL AĞ ODALARI</string>
+    <string name="arb_refresh">Yenile</string>
+    <string name="arb_connect">Doğrudan bağlan</string>
+    <string name="arb_address">IP adresi ve bağlantı noktası</string>
+    <string name="arb_address_hint">192.168.1.10:27960</string>
+    <string name="arb_scanning">Ağdaki odalar aranıyor…</string>
+    <string name="arb_no_servers">Oda bulunamadı. Aynı ağa bağlı olduğunuzdan emin olup yenileyin.</string>
+    <string name="arb_join">Katıl</string>
+    <string name="arb_no_permission">Oda aramak veya kurmak için yerel ağ izni gerekli. İnternet üzerinden doğrudan bağlanabilirsiniz.</string>
+    <string name="arb_invalid_ip">Geçerli bir IP adresi ve bağlantı noktası girin. Örnek: 192.168.1.10:27960</string>
+    <string name="arb_invalid_name">Ad için 1–24 karakter kullanın. Harf, rakam, boşluk, nokta, kısa çizgi ve alt çizgi geçerlidir.</string>
+    <string name="arb_engine_busy">Oyun yanıt vermedi. Tekrar deneyin.</string>
+    <string name="arb_previous">Önceki seçenek</string>
+    <string name="arb_next">Sonraki seçenek</string>
+    <string name="arb_center">AYARLAR MERKEZİ</string>
+    <string name="arb_reading_settings">Ayarlar okunuyor…</string>
+    <string name="arb_apply">Uygula</string>
+    <string name="arb_restart_video">Uygula ve görüntüyü yeniden başlat</string>
+    <string name="arb_lighting">Aydınlatma</string>
+    <string name="arb_bloom">Işık parlaması</string>
+    <string name="arb_flares">Işık hüzmeleri</string>
+    <string name="arb_fps">Kare hızını göster (FPS)</string>
+    <string name="arb_geometry">Geometri ayrıntısı</string>
+    <string name="arb_texture">Doku ayrıntısı</string>
+    <string name="arb_texture_filter">Doku filtresi</string>
+    <string name="arb_aniso">Anizotropik filtre</string>
+    <string name="arb_fov">Görüş açısı</string>
+    <string name="arb_volume">Ana ses</string>
+    <string name="arb_music">Müzik sesi</string>
+    <string name="arb_effects">Ses efektleri</string>
+    <string name="arb_percent">%%%1$d</string>
+    <string name="arb_degrees">%1$d°</string>
+    <string name="arb_open_editor">HUD düzenleyiciyi aç</string>
+    <string name="arb_cancel">İptal</string>
+    <string name="arb_save">Kaydet</string>
+    <string name="arb_player">Oyuncu adı</string>
+    <string name="arb_character">Karakter</string>
+    <string name="arb_reading_models">Karakterler taranıyor…</string>
+    <string name="arb_rate">Veri hızı</string>
+    <string name="arb_download">Sunucudan harita indir</string>
+    <string name="arb_delag">Gecikme dengeleme</string>
+    <string-array name="arb_modes">
+        <item>Herkes Tek</item><item>Takım Ölüm Maçı</item><item>Bayrak Kapmaca</item><item>Turnuva</item>
+    </string-array>
+    <string-array name="arb_filters">
+        <item>Tümü</item><item>Herkes Tek</item><item>Takım Ölüm Maçı</item><item>Bayrak Kapmaca</item><item>Turnuva</item>
+    </string-array>
+    <string-array name="arb_skills">
+        <item>Çok Kolay</item><item>Kolay</item><item>Orta</item><item>Zor</item><item>Kâbus</item>
+    </string-array>
+    <integer-array name="arb_limits">
+        <item>0</item><item>3</item><item>5</item><item>10</item><item>15</item><item>20</item><item>25</item><item>30</item><item>50</item><item>60</item>
+    </integer-array>
+    <string-array name="arb_tabs">
+        <item>Grafik ve Ekran</item><item>Ses</item><item>Kontroller ve HUD</item><item>Oyuncu ve Ağ</item>
+    </string-array>
+    <string-array name="arb_lighting"><item>Işık haritası</item><item>Köşe aydınlatması</item></string-array>
+    <string-array name="arb_texture_filter"><item>İki doğrusal</item><item>Üç doğrusal</item></string-array>
+    <string-array name="arb_detail"><item>Yüksek</item><item>Orta</item><item>Düşük</item></string-array>
+    <string-array name="arb_aniso"><item>Kapalı</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
+    <string-array name="arb_rates"><item>10 kB/sn</item><item>25 kB/sn</item><item>50 kB/sn</item></string-array>
+</resources>

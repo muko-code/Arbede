@@ -1,0 +1,33 @@
+<resources>
+    <string name="arb_camera">KAMERA</string>
+    <string name="arb_sensitivity_x">X hassasiyeti</string>
+    <string name="arb_sensitivity_y">Y hassasiyeti</string>
+    <string name="arb_invert_y">Y eksenini ters çevir</string>
+    <string name="arb_accel">Hız ivmesi  ·  Kapalıyken sabit hız</string>
+    <string name="arb_gain">İvme çarpanı</string>
+    <string name="arb_zoom">Yakınlaştırma çarpanı</string>
+    <string name="arb_movement">HAREKET VE ATEŞ</string>
+    <string name="arb_floating">Sınırlı hareketli hareket kolu  ·  Kapalıyken sabit</string>
+    <string name="arb_deadzone">İç ölü bölge</string>
+    <string name="arb_left_fire">Sol ateş düğmesi</string>
+    <string name="arb_gyro">JİROSKOP</string>
+    <string name="arb_missing_gyro">Bu cihazda jiroskop bulunamadı.</string>
+    <string name="arb_gyro_x">Jiroskop X</string>
+    <string name="arb_gyro_y">Jiroskop Y</string>
+    <string name="arb_invert_gx">Jiroskop X eksenini ters çevir</string>
+    <string name="arb_invert_gy">Jiroskop Y eksenini ters çevir</string>
+    <string name="arb_toolbar">Araç çubuğunu taşı</string>
+    <string name="arb_standard">2 Parmak · Standart</string>
+    <string name="arb_claw">4 Parmak · Pençe</string>
+    <string name="arb_defaults">Varsayılana Sıfırla</string>
+    <string name="arb_size">Boyut</string>
+    <string name="arb_opacity">Şeffaflık</string>
+    <string-array name="arb_control_names">
+        <item>Sağ ateş</item><item>Zıplama</item><item>Çömelme</item><item>Yakınlaştırma</item>
+        <item>Skor</item><item>Önceki silah</item><item>Sonraki silah</item><item>Duraklatma</item>
+        <item>Sol ateş</item><item>Hareket kolu</item><item>Ayarlar</item>
+    </string-array>
+    <string-array name="arb_gyro_modes">
+        <item>Kapalı</item><item>Her zaman açık</item><item>Sadece ateş veya yakınlaştırma sırasında</item>
+    </string-array>
+</resources>

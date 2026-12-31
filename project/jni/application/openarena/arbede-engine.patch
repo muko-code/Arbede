@@ -618,7 +618,7 @@ index 7ce809b..bd224f6 100644
  }
  
 diff --git a/code/client/cl_main.c b/code/client/cl_main.c
-index 3a0fdcf..59cf1f0 100644
+index 3a0fdcf..a705090 100644
 --- a/code/client/cl_main.c
 +++ b/code/client/cl_main.c
 @@ -25,7 +25,5 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -648,27 +648,28 @@ index 3a0fdcf..59cf1f0 100644
 -cvar_t	*cg_cameraRotateButton;
  cvar_t	*in_swapGamepadSticks;
  cvar_t	*r_cardboardStereo;
-@@ -131,7 +121,4 @@ cvar_t	*cg_crosshairSize;
+@@ -130,8 +120,4 @@ cvar_t	*cg_crosshairSize;
+ 
  cvar_t	*cl_touchscreenVmCallbacks;
- cvar_t	*cg_weaponBarActiveWidth;
+-cvar_t	*cg_weaponBarActiveWidth;
 -cvar_t	*cg_weaponBarActiveWeapons;
 -cvar_t	*cg_weaponBarAtBottom;
 -cvar_t	*cg_holdingUsableItem;
  cvar_t	*cg_thirdPerson;
  
-@@ -3379,5 +3366,4 @@ void CL_InitRenderer( void ) {
+@@ -3379,5 +3365,4 @@ void CL_InitRenderer( void ) {
  	cls.whiteShader = re.RegisterShader( "white" );
  	cls.consoleShader = re.RegisterShader( "console" );
 -	cls.touchscreenAttackButton = re.RegisterShader( "gfx/2d/overlay-fire-button" );
  	g_console_field_width = cls.glconfig.vidWidth / SMALLCHAR_WIDTH - 2;
  	g_consoleField.widthInChars = g_console_field_width;
-@@ -3739,5 +3725,4 @@ void CL_Init( void ) {
+@@ -3739,5 +3724,4 @@ void CL_Init( void ) {
  	cl_yawspeed = Cvar_Get ("cl_yawspeed", "140", CVAR_CHEAT);
  	cl_pitchspeed = Cvar_Get ("cl_pitchspeed", "140", CVAR_CHEAT);
 -	cl_pitchAutoCenter = Cvar_Get ("cl_pitchAutoCenter", (getenv("OUYA") != NULL) ? "0" : "1", 0);
  	cl_anglespeedkey = Cvar_Get ("cl_anglespeedkey", "1.5", 0);
  
-@@ -3796,26 +3781,18 @@ void CL_Init( void ) {
+@@ -3796,26 +3780,17 @@ void CL_Init( void ) {
  	j_up =           Cvar_Get ("j_up",           "1", CVAR_ARCHIVE);
  
 -	j_androidJoystickJumpTime = Cvar_Get ("j_androidJoystickJumpTime", "300", CVAR_ARCHIVE);
@@ -681,13 +682,14 @@ index 3a0fdcf..59cf1f0 100644
  	in_gyroscopeAxesSwap = Cvar_Get ("in_gyroscopeAxesSwap", "0", CVAR_ARCHIVE);
 -	in_swipeAngle = Cvar_Get ("in_swipeAngle", "180", CVAR_ARCHIVE);
 -	in_swipeSensitivity = Cvar_Get ("in_swipeSensitivity", "25", CVAR_ARCHIVE);
- 	r_cardboardStereo = Cvar_Get ("r_cardboardStereo", getenv("CARDBOARD_VR") ? "1" : "0", 0);
+-	r_cardboardStereo = Cvar_Get ("r_cardboardStereo", getenv("CARDBOARD_VR") ? "1" : "0", 0);
++	r_cardboardStereo = Cvar_Get ("r_cardboardStereo", "0", CVAR_ROM);
  
 +	// Saved floating-crosshair mode would override the direct camera in cgame.
 +	Cvar_Get("cg_touchscreenControls", "0", CVAR_ROM);
 +	Cvar_Set("cg_touchscreenControls", "0");
  	cl_touchscreenVmCallbacks = Cvar_Get ("cl_touchscreenVmCallbacks", "0", 0);
- 	cg_weaponBarActiveWidth = Cvar_Get ("cg_weaponBarActiveWidth", "0", 0);
+-	cg_weaponBarActiveWidth = Cvar_Get ("cg_weaponBarActiveWidth", "0", 0);
 -	cg_weaponBarActiveWeapons = Cvar_Get ("cg_weaponBarActiveWeapons", "", 0);
 -	cg_weaponBarAtBottom = Cvar_Get ("cg_weaponBarAtBottom", "0", CVAR_ARCHIVE);
 -	cg_touchscreenControls = Cvar_Get ("cg_touchscreenControls", "0", CVAR_ARCHIVE);
@@ -698,7 +700,13 @@ index 3a0fdcf..59cf1f0 100644
 -	in_swipeFreeStickyEdges = Cvar_Get ("in_swipeFreeStickyEdges", "1", CVAR_ARCHIVE);
  	in_swapGamepadSticks = Cvar_Get ("in_swapGamepadSticks", "0", CVAR_ARCHIVE);
  	cg_thirdPerson = Cvar_Get ("cg_thirdPerson", "0", 0);
-@@ -5004,40 +4981,4 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
+@@ -4199,4 +4174,5 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
+ 	cls.localServers[i].g_needpass = 0;
+ 	cls.localServers[i].country[0] = '\0';
++	CL_SetServerInfo(&cls.localServers[i], infoString, -1);
+ 									 
+ 	Q_strncpyz( info, MSG_ReadString( msg ), MAX_INFO_STRING );
+@@ -5004,40 +4980,4 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
  }
  
 -static SDL_Thread * upnpThread = NULL;
@@ -739,7 +747,7 @@ index 3a0fdcf..59cf1f0 100644
 -
  void CL_DetermineNatType_f( void ) {
  	static int timeout = 0;
-@@ -5048,7 +4989,4 @@ void CL_DetermineNatType_f( void ) {
+@@ -5048,7 +4988,4 @@ void CL_DetermineNatType_f( void ) {
  	if (cl_natType->integer == NAT_TYPE_PROCESSING_INIT)
  	{
 -		if (!upnpThread) {
@@ -747,7 +755,7 @@ index 3a0fdcf..59cf1f0 100644
 -		}
  		Cvar_SetValue( "cl_natType", NAT_TYPE_PROCESSING_GETMYADDR );
  		timeout = cls.realtime;
-@@ -5152,7 +5090,6 @@ void CL_DetermineNatType_f( void ) {
+@@ -5152,7 +5089,6 @@ void CL_DetermineNatType_f( void ) {
  			if (retries >= NAT_MASTER_RETRIES || (cl_publicAddressPreservedByNAT->integer <= -2 && retries >= 3)) // Two ping with two replies are enough
  			{
 -				Com_Printf( "CL_DetermineNatType_f: Error: masterserver %s did not return our address, checking UPnP\n", Cvar_VariableString(MASTER1_CVAR) );
@@ -757,7 +765,7 @@ index 3a0fdcf..59cf1f0 100644
 +				Cvar_SetValue( "cl_natType", NAT_TYPE_BAD );
  				return;
  			}
-@@ -5175,29 +5112,3 @@ void CL_DetermineNatType_f( void ) {
+@@ -5175,29 +5111,3 @@ void CL_DetermineNatType_f( void ) {
  		}
  	}
 -
@@ -843,7 +851,7 @@ diff --git a/code/client/cl_scrn.c b/code/client/cl_scrn.c
  
  	if ( !scr_initialized ) {
 diff --git a/code/client/client.h b/code/client/client.h
-index c8469ca..0cba624 100644
+index c8469ca..4748082 100644
 --- a/code/client/client.h
 +++ b/code/client/client.h
 @@ -114,5 +114,4 @@ typedef struct {
@@ -864,7 +872,7 @@ index c8469ca..0cba624 100644
 -extern	cvar_t	*cl_pitchAutoCenter;
  extern	cvar_t	*cl_run;
  extern	cvar_t	*cl_anglespeedkey;
-@@ -424,25 +421,14 @@ extern	cvar_t	*j_up_axis;
+@@ -424,25 +421,13 @@ extern	cvar_t	*j_up_axis;
  
  // Android-specific
 -extern	cvar_t	*j_androidJoystickJumpTime;
@@ -884,18 +892,24 @@ index c8469ca..0cba624 100644
  extern	cvar_t	*in_swapGamepadSticks;
  // Some part of game state needed for touchscreen input handling
  extern	cvar_t	*cl_touchscreenVmCallbacks;
- extern	cvar_t	*cg_weaponBarActiveWidth;
+-extern	cvar_t	*cg_weaponBarActiveWidth;
 -extern	cvar_t	*cg_weaponBarActiveWeapons;
 -extern	cvar_t	*cg_weaponBarAtBottom;
 -extern	cvar_t	*cg_holdingUsableItem;
  extern	cvar_t	*cg_thirdPerson;
  extern	cvar_t	*cg_crosshairSize;
-@@ -554,4 +540,5 @@ void CL_InitInput(void);
+@@ -554,4 +539,5 @@ void CL_InitInput(void);
  void CL_ShutdownInput(void);
  void CL_SendCmd (void);
 +void CL_UpdateTouchMode(void);
  void CL_ClearState (void);
  void CL_ReadPackets (void);
+@@ -635,4 +621,5 @@ void	SCR_DrawNamedPic( float x, float y, float width, float height, const char *
+ 
+ void	SCR_DrawBigString( int x, int y, const char *s, float alpha, qboolean noColorEscape );			// draws a string with embedded color control characters with fade
++void SCR_DrawStringExt(int x, int y, float size, const char *string, float *color, qboolean forceColor, qboolean noColorEscape);
+ void	SCR_DrawBigStringColor( int x, int y, const char *s, vec4_t color, qboolean noColorEscape );	// ignores embedded color control characters
+ void	SCR_DrawSmallStringExt( int x, int y, const char *string, float *setColor, qboolean forceColor, qboolean noColorEscape );
 diff --git a/code/null/null_client.c b/code/null/null_client.c
 index 00566ae..51aed98 100644
 --- a/code/null/null_client.c
@@ -1358,3 +1372,191 @@ diff --git a/code/renderer/tr_sky.c b/code/renderer/tr_sky.c
 +		qglDisableClientState( GL_COLOR_ARRAY );
 +#endif
  		qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
+diff --git a/code/client/cl_console.c b/code/client/cl_console.c
+index c65980b..edb7662 100644
+--- a/code/client/cl_console.c
++++ b/code/client/cl_console.c
+@@ -612,4 +612,6 @@ Draws the last few lines of output transparently over the game top
+ ================
+ */
++#include "../../../arbede_hud.h"
++
+ void Con_DrawNotify (void)
+ {
+@@ -620,77 +622,63 @@ void Con_DrawNotify (void)
+ 	int		skip;
+ 	int		currentColor;
+-	int		count;
+-	int		xOffset = 20;
+-	int		screenSide;
+-
+-	for (screenSide = 0; screenSide <= r_cardboardStereo->integer; screenSide++, xOffset = SCREEN_WIDTH / 2) {
+-		currentColor = 7;
+-		re.SetColor( g_color_table[currentColor] );
++	currentColor = 7;
++	v = Cvar_VariableIntegerValue("arbede_hudTop");
++	for (i= con.current-NUM_CON_TIMES+1 ; i<=con.current ; i++)
++	{
++		if (i < 0)
++			continue;
++		time = con.times[i % NUM_CON_TIMES];
++		if (time == 0)
++			continue;
++		time = cls.realtime - time;
++		if (time > con_notifytime->value*1000)
++			continue;
++		text = con.text + (i % con.totallines)*con.linewidth;
++		if( i < con.current-ARBEDE_LINES+1 )
++			continue;
+ 
+-		v = cg_weaponBarActiveWidth->integer ? 60 : 0;
+-		if (r_cardboardStereo && r_cardboardStereo->integer) {
+-			v += 20;
++		if (cl.snap.ps.pm_type != PM_INTERMISSION && Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
++			continue;
+ 		}
+-		count = cg_weaponBarActiveWidth->integer ? NUM_CON_TIMES - 2 : NUM_CON_TIMES; // Actual amount of lines to print
+-		for (i= con.current-NUM_CON_TIMES+1 ; i<=con.current ; i++)
+-		{
+-			if (i < 0)
+-				continue;
+-			time = con.times[i % NUM_CON_TIMES];
+-			if (time == 0)
+-				continue;
+-			time = cls.realtime - time;
+-			if (time > con_notifytime->value*1000)
+-				continue;
+-			text = con.text + (i % con.totallines)*con.linewidth;
+-			if( i < con.current-count+1 )
+-				continue;
+ 
+-			if (cl.snap.ps.pm_type != PM_INTERMISSION && Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
++		for (x = 0 ; x < con.linewidth && x < 40 ; x++) {
++			char buf[2];
++			if ( ( text[x] & 0xff ) == ' ' ) {
+ 				continue;
+ 			}
+-
+-			for (x = 0 ; x < con.linewidth ; x++) {
+-				char buf[2];
+-				if ( ( text[x] & 0xff ) == ' ' ) {
+-					continue;
+-				}
+-				if ( ( (text[x]>>8) % NUMBER_OF_COLORS ) != currentColor ) {
+-					currentColor = (text[x]>>8) % NUMBER_OF_COLORS;
+-					re.SetColor( g_color_table[currentColor] );
+-				}
+-				buf[0] = text[x] & 0xff;
+-				buf[1] = 0;
+-				SCR_DrawBigStringColor( xOffset + con.xadjust + (x+1)*BIGCHAR_WIDTH, v, buf, g_color_table[currentColor], qtrue );
++			if ( ( (text[x]>>8) % NUMBER_OF_COLORS ) != currentColor ) {
++				currentColor = (text[x]>>8) % NUMBER_OF_COLORS;
++				re.SetColor( g_color_table[currentColor] );
+ 			}
+-
+-			v += BIGCHAR_HEIGHT;
++			buf[0] = text[x] & 0xff;
++			buf[1] = 0;
++			SCR_DrawStringExt( 16 + x * ARBEDE_TEXT, v, ARBEDE_TEXT, buf, g_color_table[currentColor], qtrue, qtrue );
+ 		}
+ 
+-		re.SetColor( NULL );
+-
+-		if (Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
+-			return;
+-		}
++		v += ARBEDE_STEP;
++	}
+ 
+-		// draw the chat line
+-		if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
+-		{
+-			if (chat_team)
+-			{
+-				SCR_DrawBigString (8, v, "say_team:", 1.0f, qfalse );
+-				skip = 10;
+-			}
+-			else
+-			{
+-				SCR_DrawBigString (8, v, "say:", 1.0f, qfalse );
+-				skip = 5;
+-			}
++	re.SetColor( NULL );
+ 
+-			Field_BigDraw( &chatField, skip * BIGCHAR_WIDTH, v,
+-				SCREEN_WIDTH - ( skip + 1 ) * BIGCHAR_WIDTH, qtrue, qtrue );
++	if (Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
++		return;
++	}
+ 
+-			v += BIGCHAR_HEIGHT;
++	// draw the chat line
++	if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
++	{
++		if (chat_team)
++		{
++			SCR_DrawBigString (8, v, "say_team:", 1.0f, qfalse );
++			skip = 10;
+ 		}
++		else
++		{
++			SCR_DrawBigString (8, v, "say:", 1.0f, qfalse );
++			skip = 5;
++		}
++
++		Field_BigDraw( &chatField, skip * BIGCHAR_WIDTH, v,
++			SCREEN_WIDTH - ( skip + 1 ) * BIGCHAR_WIDTH, qtrue, qtrue );
+ 	}
+ 
+diff --git a/code/client/snd_openal.c b/code/client/snd_openal.c
+index 9d4d99c..73a6812 100644
+--- a/code/client/snd_openal.c
++++ b/code/client/snd_openal.c
+@@ -33,4 +33,5 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ cvar_t *s_alPrecache;
+ cvar_t *s_alGain;
++static cvar_t *s_effectsVolume;
+ cvar_t *s_alSources;
+ cvar_t *s_alDopplerFactor;
+@@ -772,5 +773,5 @@ static void S_AL_SrcSetup(srcHandle_t src, sfxHandle_t sfx, alSrcPriority_t prio
+ 	curSource->isTracking = qfalse;
+ 	curSource->isStream = qfalse;
+-	curSource->curGain = s_alGain->value * s_volume->value;
++	curSource->curGain = s_alGain->value * s_volume->value * s_effectsVolume->value;
+ 	curSource->scaleGain = curSource->curGain;
+ 	curSource->local = local;
+@@ -1422,6 +1423,6 @@ void S_AL_SrcUpdate( void )
+ 
+ 		// Update source parameters
+-		if((s_alGain->modified) || (s_volume->modified))
+-			curSource->curGain = s_alGain->value * s_volume->value;
++		if((s_alGain->modified) || s_volume->modified || s_effectsVolume->modified)
++			curSource->curGain = s_alGain->value * s_volume->value * s_effectsVolume->value;
+ 		if((s_alRolloff->modified) && (!curSource->local))
+ 			qalSourcef(curSource->alSource, AL_ROLLOFF_FACTOR, s_alRolloff->value);
+@@ -2063,5 +2064,5 @@ void S_AL_StartBackgroundTrack( const char *intro, const char *loop )
+ 
+ 	// Set the initial gain property
+-	S_AL_Gain(musicSource, s_alGain->value * s_musicVolume->value);
++	S_AL_Gain(musicSource, s_alGain->value * s_volume->value * s_musicVolume->value);
+ 	
+ 	// Start playing
+@@ -2106,5 +2107,5 @@ void S_AL_MusicUpdate( void )
+ 
+ 	// Set the gain property
+-	S_AL_Gain(musicSource, s_alGain->value * s_musicVolume->value);
++	S_AL_Gain(musicSource, s_alGain->value * s_volume->value * s_musicVolume->value);
+ }
+ 
+@@ -2230,4 +2231,5 @@ void S_AL_Update( void )
+ 	s_alGain->modified = qfalse;
+ 	s_volume->modified = qfalse;
++	s_effectsVolume->modified = qfalse;
+ 	s_musicVolume->modified = qfalse;
+ 	s_alMinDistance->modified = qfalse;
+@@ -2415,4 +2417,5 @@ qboolean S_AL_Init( soundInterface_t *si )
+ 	// New console variables
+ 	s_alPrecache = Cvar_Get( "s_alPrecache", "1", CVAR_ARCHIVE );
++	s_effectsVolume = Cvar_Get("s_effectsVolume", "1", CVAR_ARCHIVE);
+ 	s_alGain = Cvar_Get( "s_alGain", "1.0", CVAR_ARCHIVE );
+ 	s_alSources = Cvar_Get( "s_alSources", "96", CVAR_ARCHIVE );
