@@ -5,13 +5,16 @@ import static com.mukocode.arbede.ControlConfig.*;
 
 // One owner per control. MotionEvent indices never survive an event.
 final class TouchAxes {
-    private static final float DEAD = .09f, FULL = .88f, DEGREES_PER_DP = .4f;
-    private static final int LOOK = STICK + 1;
+    private static final float FULL = .88f, DEGREES_PER_DP = .4f;
+    private static final int LOOK = GEAR + 1;
     private final int[] owner = new int[LOOK + 1];
     private final float[] lastX = new float[LOOK + 1], lastY = new float[LOOK + 1];
+    private final long[] lastTime = new long[LOOK + 1];
+    long eventTime;
+    private boolean editing;
     final ControlConfig config;
     final float[] x, y, radius;
-    private float left, right, top, bottom, split, moveRight, moveTop, homeX, homeY;
+    private float left, right, top, bottom, split, moveLeft, moveRight, moveTop, moveBottom, homeX, homeY;
     private float density;
     float moveX, moveY, yawDelta, pitchDelta;
     int buttons;
@@ -44,53 +47,84 @@ final class TouchAxes {
     void placeControls() {
         float w = Math.max(0, right - left), h = Math.max(0, bottom - top);
         split = left + w * .5f;
-        moveRight = left + w * .42f;
-        moveTop = top + h * .38f;
+        // The bounded region follows a relocated stick. Default is the lower left 42% × 62%.
+        moveLeft = left + w * clamp(config.slots[STICK].x - .21f, 0, .58f);
+        moveTop = top + h * clamp(config.slots[STICK].y - .31f, 0, .38f);
+        moveRight = moveLeft + w * .42f;
+        moveBottom = moveTop + h * .62f;
         float unit = Math.min(density, Math.min(w / 640, h / 360));
         for (int i = 0; i < x.length; i++) {
             Slot slot = config.slots[i];
+            float minX = i == STICK ? moveLeft : left;
+            float maxY = i == STICK ? moveBottom : bottom;
             float maxX = i == STICK ? moveRight : right;
             float minY = i == STICK ? moveTop : top;
-            float limit = Math.min(maxX - left, bottom - minY) * .48f;
+            float limit = Math.min(maxX - minX, maxY - minY) * .48f;
             radius[i] = Math.max(0, Math.min(slot.radiusDp * slot.scale * unit, limit));
             float edge = radius[i] + 2 * unit;
-            x[i] = clamp(left + slot.x * w, left + edge, maxX - edge);
-            y[i] = clamp(top + slot.y * h, minY + edge, bottom - edge);
+            x[i] = clamp(left + slot.x * w, minX + edge, maxX - edge);
+            y[i] = clamp(top + slot.y * h, minY + edge, maxY - edge);
         }
         homeX = x[STICK];
         homeY = y[STICK];
         reset();
     }
 
+    void relocate(int control, float px, float py) {
+        if (right <= left || bottom <= top) return;
+        Slot slot = config.slots[control];
+        slot.x = clamp((px - left) / (right - left), 0, 1);
+        slot.y = clamp((py - top) / (bottom - top), 0, 1);
+        placeControls();
+        slot.x = (x[control] - left) / (right - left);
+        slot.y = (y[control] - top) / (bottom - top);
+    }
+
+    boolean editing() { return editing; }
+
+    void setEditing(boolean open) {
+        editing = open;
+        reset();
+    }
+
     boolean pressed(int control) { return owner[control] >= 0; }
 
-    private boolean hit(int i, float px, float py) {
+    boolean hit(int i, float px, float py) {
         float dx = px - x[i], dy = py - y[i];
         return dx * dx + dy * dy <= radius[i] * radius[i];
     }
 
     private boolean inZone(float px, float py) {
-        return px >= left && px <= moveRight && py >= moveTop && py <= bottom;
+        return px >= moveLeft && px <= moveRight && py >= moveTop && py <= moveBottom;
+    }
+
+    int controlAt(float px, float py) {
+        if (hit(GEAR, px, py)) return GEAR;
+        for (int i = FIRE; i <= STICK; i++) {
+            if ((i != LEFT_FIRE || config.leftFireEnabled) && hit(i, px, py)) return i;
+        }
+        return -1;
     }
 
     void down(int id, float px, float py) {
-        if (px < left || px > right || py < top || py > bottom || radius[STICK] == 0) return;
-        for (int i = 0; i < STICK; i++) {
-            if ((i == LEFT_FIRE && !config.leftFireEnabled) || !hit(i, px, py)) continue;
+        if (editing || px < left || px > right || py < top || py > bottom || radius[STICK] == 0) return;
+        int i = controlAt(px, py);
+        if (i == GEAR) return;
+        if (i >= 0 && i < STICK) {
             if (pressed(i)) return;
             if (i == PAUSE) reset();
             capture(i, id, px, py);
             buttons |= 1 << i;
             return;
         }
-        if (inZone(px, py) && !pressed(STICK)) {
+        if (inZone(px, py) && !pressed(STICK) && (config.joystickFloating || i == STICK)) {
             float r = radius[STICK];
             if (config.joystickFloating) {
-                x[STICK] = clamp(px, left + r, moveRight - r);
-                y[STICK] = clamp(py, moveTop + r, bottom - r);
+                x[STICK] = clamp(px, moveLeft + r, moveRight - r);
+                y[STICK] = clamp(py, moveTop + r, moveBottom - r);
                 // Keep the first sample neutral even when the drawing was clamped.
                 capture(STICK, id, px, py);
-            } else if (hit(STICK, px, py)) {
+            } else {
                 capture(STICK, id, homeX, homeY);
                 move(id, px, py);
             }
@@ -101,6 +135,7 @@ final class TouchAxes {
 
     private void capture(int control, int id, float px, float py) {
         owner[control] = id;
+        lastTime[control] = eventTime;
         lastX[control] = px;
         lastY[control] = py;
     }
@@ -113,18 +148,25 @@ final class TouchAxes {
             }
             float dx = px - lastX[STICK], dy = lastY[STICK] - py;
             float length = (float)Math.sqrt(dx * dx + dy * dy);
-            if (length <= DEAD * radius[STICK]) {
+            if (length <= config.deadzone * radius[STICK]) {
                 moveX = moveY = 0;
                 return;
             }
-            float strength = Math.min(1, (length / radius[STICK] - DEAD) / (FULL - DEAD));
+            float strength = Math.min(1, (length / radius[STICK] - config.deadzone) / (FULL - config.deadzone));
             moveX = dx / length * strength;
             moveY = dy / length * strength;
         } else if (owner[LOOK] == id || owner[FIRE] == id) {
             int aim = owner[FIRE] == id ? FIRE : LOOK;
             float rate = DEGREES_PER_DP / density * (pressed(ZOOM) ? config.zoomSensitivityScale : 1);
-            yawDelta -= (px - lastX[aim]) * rate;
-            pitchDelta += (py - lastY[aim]) * rate;
+            float dx = px - lastX[aim], dy = py - lastY[aim];
+            if (config.acceleration) {
+                float speed = (float)Math.sqrt(dx * dx + dy * dy)
+                        / (density * Math.max(1, eventTime - lastTime[aim]));
+                rate *= 1 + config.accelerationGain * Math.min(1, speed);
+            }
+            yawDelta -= dx * rate * config.sensitivityX;
+            pitchDelta += dy * rate * config.sensitivityY * (config.invertY ? -1 : 1);
+            lastTime[aim] = eventTime;
             lastX[aim] = px;
             lastY[aim] = py;
         }

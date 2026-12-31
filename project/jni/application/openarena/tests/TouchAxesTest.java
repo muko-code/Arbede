@@ -148,6 +148,14 @@ public final class TouchAxesTest {
         ControlConfig c = ControlConfig.load(prefs);
         c.leftFireEnabled = c.joystickFloating = true;
         c.zoomSensitivityScale = .35f;
+        c.invertY = c.acceleration = c.gyroInvertX = c.gyroInvertY = true;
+        c.gyroMode = AIMING;
+        c.sensitivityX = 1.3f;
+        c.sensitivityY = .65f;
+        c.accelerationGain = 1.8f;
+        c.deadzone = .15f;
+        c.gyroX = .85f;
+        c.gyroY = 1.2f;
         for (int i = 0; i < c.slots.length; i++) {
             Slot s = c.slots[i];
             s.x = i / 10f;
@@ -159,6 +167,14 @@ public final class TouchAxesTest {
         c = ControlConfig.load(prefs);
         assert c.leftFireEnabled && c.joystickFloating;
         near(c.zoomSensitivityScale, .35f);
+        assert c.invertY && c.acceleration && c.gyroInvertX && c.gyroInvertY;
+        assert c.gyroMode == AIMING;
+        near(c.sensitivityX, 1.3f);
+        near(c.sensitivityY, .65f);
+        near(c.accelerationGain, 1.8f);
+        near(c.deadzone, .15f);
+        near(c.gyroX, .85f);
+        near(c.gyroY, 1.2f);
         for (int i = 0; i < c.slots.length; i++) {
             near(c.slots[i].x, i / 10f);
             near(c.slots[i].y, .41f);
@@ -169,9 +185,188 @@ public final class TouchAxesTest {
         c.save(prefs);
         c = ControlConfig.load(prefs);
         assert !c.leftFireEnabled && !c.joystickFloating;
+        assert c.gyroMode == OFF && !c.invertY && !c.acceleration && !c.gyroInvertX && !c.gyroInvertY;
         near(c.zoomSensitivityScale, .45f);
         near(c.slots[STICK].scale, 1);
         near(c.slots[FIRE].x, .842f);
+    }
+
+    private static void safeLayouts() {
+        for (boolean claw : new boolean[]{false, true}) {
+            TouchAxes a = screen(1);
+            a.config.preset(claw);
+            a.config.leftFireEnabled = true;
+            for (int width : new int[]{480, 640, 800, 1080, 1280, 1920, 2400, 2560, 3200}) {
+                float dp = width / 800f;
+                for (float ratio : new float[]{4f/3, 1.6f, 16f/9, 2, 21f/9}) {
+                    float height = width / ratio;
+                    for (int cutout : new int[]{0, 32, 56}) {
+                        a.layout(width, height, dp, cutout * dp, 20 * dp, 24 * dp, 16 * dp);
+                        for (int i = 0; i <= GEAR; i++) {
+                            float x = a.x[i], y = a.y[i], r = a.radius[i];
+                            assert x - r >= cutout * dp && y - r >= 20 * dp;
+                            assert x + r <= width - 24 * dp && y + r <= height - 16 * dp;
+                            for (int j = 0; j < i; j++)
+                                assert Math.hypot(x - a.x[j], y - a.y[j]) >= r + a.radius[j] : i + "/" + j;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void layoutAndPresets() {
+        TouchAxes a = screen(1);
+        a.layout(800, 400, 1, 41, 25, 29, 11);
+        ControlConfig c = a.config;
+        SharedPreferences prefs = new SharedPreferences();
+        for (boolean claw : new boolean[]{true, false}) {
+            c.preset(claw);
+            a.placeControls();
+            assert c.leftFireEnabled == claw;
+            assert (a.y[FIRE] < 160) == claw;
+            for (int i = 0; i < c.slots.length; i++) {
+                if (i == LEFT_FIRE && !claw) continue;
+                assert a.controlAt(a.x[i], a.y[i]) == i;
+            }
+        }
+        for (int i = 0; i < c.slots.length; i++) {
+            c.slots[i].scale = .7f + i * .12f;
+            c.slots[i].opacity = i / 10f;
+            a.relocate(i, -100, -100);
+            assert a.x[i] - a.radius[i] >= 41 && a.y[i] - a.radius[i] >= 25;
+            a.relocate(i, 900, 500);
+            assert a.x[i] + a.radius[i] <= 771 && a.y[i] + a.radius[i] <= 389;
+            a.relocate(i, 120 + i * 48, 260 - i * 12);
+        }
+        c.save(prefs);
+        TouchAxes b = new TouchAxes(ControlConfig.load(prefs));
+        b.layout(800, 400, 1, 41, 25, 29, 11);
+        for (int i = 0; i < c.slots.length; i++) {
+            near(b.x[i], 120 + i * 48);
+            near(b.y[i], 260 - i * 12);
+            near(b.config.slots[i].scale, .7f + i * .12f);
+            near(b.config.slots[i].opacity, i / 10f);
+        }
+        b.config.joystickFloating = true;
+        press(b, 2, STICK);
+        b.move(2, b.x[STICK] + 45, b.y[STICK]);
+        assert b.moveX > 0;
+        b.config.reset();
+        b.placeControls();
+        near(b.config.slots[STICK].x, .156f);
+        assert !b.config.leftFireEnabled && !b.config.joystickFloating;
+    }
+
+    private static void camera() {
+        TouchAxes a = screen(2);
+        a.config.sensitivityX = 2;
+        a.config.sensitivityY = .5f;
+        a.config.invertY = true;
+        a.eventTime = 100;
+        press(a, 5, FIRE);
+        float x = a.x[FIRE], y = a.y[FIRE];
+        a.eventTime += 10;
+        a.move(5, x + 6, y + 8);
+        near(a.yawDelta, -2.4f);
+        near(a.pitchDelta, -.8f);
+        a.consumed();
+        a.config.acceleration = true;
+        a.config.accelerationGain = 2;
+        a.eventTime += 10;
+        a.move(5, x + 12, y + 16); // 5 dp in 10 ms, 2× gain
+        near(a.yawDelta, -4.8f);
+        near(a.pitchDelta, -1.6f);
+        a.consumed();
+        press(a, 7, ZOOM);
+        a.eventTime += 20;
+        a.move(5, x + 18, y + 24);
+        near(a.yawDelta, -2.4f * 1.5f * .45f);
+        near(a.pitchDelta, -.8f * 1.5f * .45f);
+        a.config.deadzone = .3f;
+        press(a, 9, STICK);
+        a.move(9, a.x[STICK] + a.radius[STICK] * .25f, a.y[STICK]);
+        near(a.moveX, 0);
+    }
+
+    private static final class Sensor implements GyroAim.Source {
+        int starts, stops;
+        boolean available = true;
+        @Override public boolean start() { starts++; return available; }
+        @Override public void stop() { stops++; }
+    }
+
+    private static void gyroscopeAndEditor() {
+        TouchAxes a = screen(1);
+        Sensor sensor = new Sensor();
+        GyroAim g = new GyroAim(sensor);
+        g.update(a, true, true, true);
+        assert sensor.starts == 0;
+        a.config.gyroMode = AIMING;
+        a.config.leftFireEnabled = true;
+        for (int aim : new int[]{FIRE, LEFT_FIRE, ZOOM}) {
+            g.update(a, true, true, true);
+            assert sensor.starts == sensor.stops;
+            press(a, 6, aim);
+            g.update(a, true, true, true);
+            assert sensor.starts == sensor.stops + 1;
+            assert !g.sample(a, 10_000_000L, 1, 1, 2);
+            assert g.sample(a, 20_000_000L, 1, 1, 2);
+            float yaw = (float)Math.toDegrees(.01) * (aim == ZOOM ? .45f : 1);
+            near(g.yaw, yaw);
+            near(g.pitch, yaw * 2);
+            assert !g.sample(a, 30_000_000L, 3, -1, -2);
+            assert g.sample(a, 40_000_000L, 3, -1, -2);
+            near(g.yaw, yaw);
+            near(g.pitch, yaw * 2);
+            a.up(6);
+            g.update(a, true, true, true);
+            assert !g.sample(a, 50_000_000L, 3, -1, -2);
+        }
+        a.config.gyroMode = ALWAYS;
+        a.config.gyroX = 2;
+        a.config.gyroY = .5f;
+        a.config.gyroInvertX = a.config.gyroInvertY = true;
+        g.update(a, true, true, true);
+        g.update(a, true, true, true);
+        assert sensor.starts == 4;
+        assert !g.sample(a, 10_000_000L, 1, 1, 2);
+        assert g.sample(a, 20_000_000L, 1, 1, 2);
+        near(g.yaw, (float)Math.toDegrees(-.02));
+        near(g.pitch, (float)Math.toDegrees(-.01));
+        g.update(a, true, false, true);
+        assert sensor.stops == 4;
+        g.update(a, true, true, true);
+        g.update(a, false, true, true);
+        assert sensor.stops == 5;
+        g.update(a, true, true, true);
+        g.update(a, true, true, false);
+        assert sensor.stops == 6;
+        g.update(a, true, true, true);
+        press(a, 2, STICK);
+        press(a, 3, FIRE);
+        a.move(2, a.x[STICK] + 40, a.y[STICK]);
+        a.move(3, 700, 150);
+        assert a.moveX > 0 && a.yawDelta != 0;
+        a.setEditing(true);
+        g.update(a, true, true, true);
+        assert sensor.stops == 7;
+        near(g.yaw, 0);
+        near(g.pitch, 0);
+        assert !g.sample(a, 30_000_000L, 1, 1, 2);
+        for (int i = 0; i <= GEAR; i++) {
+            a.down(i, a.x[i], a.y[i]);
+            a.move(i, 430, 140);
+        }
+        neutral(a);
+        a.setEditing(false);
+        a.move(3, 650, 170);
+        neutral(a);
+        press(a, 8, JUMP);
+        sensor.available = false;
+        g.update(a, true, true, true);
+        assert !g.sample(a, 40_000_000L, 1, 1, 2);
+        assert !g.sample(a, 50_000_000L, 1, 1, 2);
     }
 
     public static void main(String[] args) {
@@ -182,6 +377,10 @@ public final class TouchAxesTest {
         aim(4);
         release();
         preferences();
+        safeLayouts();
+        layoutAndPresets();
+        camera();
+        gyroscopeAndEditor();
         System.out.println("HUD controls and preferences passed");
     }
 }

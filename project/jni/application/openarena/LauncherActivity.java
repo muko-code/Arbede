@@ -565,6 +565,8 @@ public final class LauncherActivity extends Activity {
                 row.getChildAt(i).setLayoutParams(lp);
             }
         }
+        button(box, "Kontrol Ayarları / HUD Düzenleyici", () ->
+                startActivity(new Intent(this, ControlActivity.class)));
         label(box, "İlk maçtan önce eksik oyun verileri otomatik indirilir.", 13, SILVER);
     }
 
@@ -777,7 +779,7 @@ public final class LauncherActivity extends Activity {
                 break;
             case 2:
                 LinearLayout hud = card(body, "Oynanış & HUD");
-                slider(hud, "Kamera hassasiyeti", "sensitivity", 1, 200, 10);
+                slider(hud, "Fare hassasiyeti", "sensitivity", 1, 200, 10);
                 toggle(hud, "Otomatik silah değiştir", "cg_autoswitch");
                 chips(hud, "Vuruş sesi", "cg_hitBeep", "0 1 2", "Kapalı|Sabit|Hasara göre");
                 toggle(hud, "Silahı göster", "cg_drawGun");
