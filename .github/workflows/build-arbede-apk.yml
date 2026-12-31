@@ -65,6 +65,13 @@ jobs:
             sudo apt-get install -y imagemagick
           fi
 
+      - name: Test launcher and arena catalog
+        working-directory: project/jni/application/openarena
+        run: |
+          classes=$(mktemp -d)
+          javac --release 11 -d "$classes" GameOptions.java ArenaCatalog.java LaunchConfig.java CrashReport.java tests/LauncherTest.java
+          java -ea -cp "$classes" com.mukocode.arbede.LauncherTest
+
       - name: Package OpenArena game logic
         working-directory: project/jni/application/openarena
         env:
@@ -159,6 +166,12 @@ jobs:
               exit 1
             fi
           done
+          # AndroidData is copied verbatim. AAPT can rename and recompress the TV banner.
+          unzip -p Arbede.apk assets/logo.png | cmp - "$icons/../icon.png"
+          banner=$(sed -n "s/^application: .* banner='\([^']*\)'.*/\1/p" <<< "$badging")
+          test -n "$banner"
+          unzip -p Arbede.apk "$banner" > "$RUNNER_TEMP/banner.png"
+          compare -metric AE "$icons/../banner.png" "$RUNNER_TEMP/banner.png" null:
           manifest=$(aapt dump xmltree Arbede.apk AndroidManifest.xml)
           # An omitted extractNativeLibs defaults to true.
           if grep -Eq 'android:extractNativeLibs.*\(type 0x12\)0x0+$' <<< "$manifest"; then

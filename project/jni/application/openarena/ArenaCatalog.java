@@ -73,6 +73,7 @@ final class ArenaCatalog {
                         !(path.endsWith(".arena") || path.equals("scripts/arenas.txt"))) continue;
                 if (entry.getSize() <= 0 || entry.getSize() > 512 * 1024) continue;
                 try (InputStream in = zip.getInputStream(entry)) {
+                    if (in == null) continue; // Entry unavailable during a download or replacement.
                     byte[] data = new byte[(int) entry.getSize()];
                     new java.io.DataInputStream(in).readFully(data);
                     parse(new String(data, StandardCharsets.UTF_8));
