@@ -109,8 +109,12 @@ jobs:
       - name: Apply Arbede settings and build OpenArena
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > project/local.properties
-          ./changeAppSettings.sh -a
-          ./build.sh -z release
+          log="$RUNNER_TEMP/native-build.log"
+          if ! (./changeAppSettings.sh -a && ./build.sh -z release) 2>&1 | tee "$log"; then
+            grep -E 'error:|Error [0-9]|No such file|not found|\*\*\*|undefined reference' "$log" |
+              head -12 | cut -c1-400 | sed 's/^/::error::/' || true
+            exit 1
+          fi
 
       - name: Align and sign APK
         id: signing
