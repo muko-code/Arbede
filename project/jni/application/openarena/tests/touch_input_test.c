@@ -109,6 +109,13 @@ int main(void) {
     clc.state = CA_ACTIVE;
     int game = mode();
     assert(game & 1);
+    for (int axis = 0; axis < 2; axis++) {
+        usercmd_t run = { .buttons = BUTTON_WALKING };
+        Java_com_mukocode_arbede_TouchOverlay_submit(NULL, NULL, game, axis, 1 - axis, 0, 0, 0);
+        CL_TouchMove(&run);
+        assert(run.rightmove == axis * 127 && run.forwardmove == (1 - axis) * 127);
+        assert(!(run.buttons & BUTTON_WALKING));
+    }
     drag(game);
     drag(game);
     usercmd_t cmd = frame();

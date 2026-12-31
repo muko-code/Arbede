@@ -85,6 +85,11 @@ jobs:
         run: |
           git -C vm apply --whitespace=error ../arbede-vm.patch
           git -C engine apply --whitespace=error ../arbede-engine.patch
+          sed -n '/^void RB_StageIteratorSky( void ) {/,/^}/p' engine/code/renderer/tr_sky.c > "$RUNNER_TEMP/sky_stage.inc"
+          gcc -std=c11 -I"$RUNNER_TEMP" tests/sky_test.c -o "$RUNNER_TEMP/sky_test"
+          "$RUNNER_TEMP/sky_test"
+          gcc -std=gnu17 -O2 -ffunction-sections -Wl,--gc-sections tests/view_test.c vm/code/qcommon/q_math.c -lm -o "$RUNNER_TEMP/view_test"
+          "$RUNNER_TEMP/view_test"
           sh -e ./BuildVM.sh
           for module in cgame ui qagame; do
             unzip -p AndroidData/pak7-android.pk3 "vm/$module.qvm" |

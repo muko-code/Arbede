@@ -160,7 +160,7 @@ index 6b16635..2bebbba 100644
  		trap_S_StartLocalSound( cgs.media.hitTeamSound, CHAN_LOCAL_SOUND );
  	}
 diff --git a/code/cgame/cg_view.c b/code/cgame/cg_view.c
-index 204e9b7..db4e3ad 100644
+index 204e9b7..496b199 100644
 --- a/code/cgame/cg_view.c
 +++ b/code/cgame/cg_view.c
 @@ -251,4 +251,9 @@ void CG_AdjustAnglesAfterTeleport(void)
@@ -189,7 +189,23 @@ index 204e9b7..db4e3ad 100644
 +	VectorMA( tracePoint, -cg.mouseY * fovCoeff, up, tracePoint );
  
  	// Bump it against the level walls
-@@ -616,6 +621,7 @@ static void CG_ZoomAdjustViewAnglesShoulderView( float from, float to, qboolean
+@@ -447,6 +452,15 @@
+ 	}
+ 
++	// Project velocity onto the unmodified aim before applying visual offsets.
++	AnglesToAxis( angles, cg.refdef.viewaxis );
++
+ 	// add angles based on weapon kick
+ 	VectorAdd (angles, cg.kick_angles, angles);
++	// Local predicted shots stamp muzzleFlashTime but never populate kick_angles.
++	timeDelta = cg.time - cg.predictedPlayerEntity.muzzleFlashTime;
++	if ( cg.predictedPlayerEntity.muzzleFlashTime > 0 && timeDelta >= 0 && timeDelta < 100 ) {
++		f = 1.0f - timeDelta / 100.0f;
++		angles[PITCH] -= 0.6f * f * f;
++	}
+ 
+ 	// add angles based on damage kick
+@@ -616,6 +630,7 @@ static void CG_ZoomAdjustViewAnglesShoulderView( float from, float to, qboolean
  static void CG_ZoomAdjustViewAnglesSwipeFree( float from, float to, qboolean zoomIn ) {
  	float toScale = tan(DEG2RAD(to * 0.5f));
 -	float mouseX = (float)cg.mouseX / (float)cgs.glconfig.vidWidth;
@@ -199,7 +215,7 @@ index 204e9b7..db4e3ad 100644
 +	float mouseY = cg.mouseY / width;
  	float toAngleX = atan2(mouseX * toScale, 0.5f);
  	float toAngleY = atan2(mouseY * toScale, 0.5f);
-@@ -780,5 +786,6 @@ static int CG_CalcFov( void ) {
+@@ -780,5 +795,6 @@ static int CG_CalcFov( void ) {
  	}
  
 -	x = cg.refdef.width / tan( fov_x / 360 * M_PI );
@@ -207,20 +223,20 @@ index 204e9b7..db4e3ad 100644
 +	fov_x = atan2( cg.refdef.width, x ) * 360 / M_PI;
  	fov_y = atan2( cg.refdef.height, x );
  	fov_y = fov_y * 360 / M_PI;
-@@ -871,4 +878,5 @@ Sets cg.refdef view values
+@@ -871,4 +887,5 @@ Sets cg.refdef view values
  
  static int CG_CalcViewValues( stereoFrame_t stereoView ) {
 +	int inwater;
  	playerState_t	*ps;
  
-@@ -951,4 +959,6 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
+@@ -951,4 +968,6 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
  	}
  
 +	// Use this frame's actual projection for the touch ray, including zoom.
 +	inwater = CG_CalcFov();
  	if ( cg_touchscreenControls.integer == TOUCHSCREEN_FLOATING_CROSSHAIR )
  		calculateTouchscreenAimingAngles();
-@@ -961,6 +971,5 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
+@@ -961,6 +980,5 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
  	}
  
 -	// field of view
