@@ -4,7 +4,12 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
+
+# Serialize manual runs on the same branch so two uploads cannot race.
+concurrency:
+  group: arbede-apk-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   build:
@@ -100,6 +105,7 @@ jobs:
           ./build.sh -z release
 
       - name: Align and sign APK
+        id: signing
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
@@ -114,6 +120,7 @@ jobs:
           keystore="$temp/signing.jks"
           if [[ -n "$KEYSTORE_BASE64" && -n "$KEYSTORE_PASSWORD" && -n "$KEY_ALIAS" && -n "$KEY_PASSWORD" ]]; then
             printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$keystore"
+            echo "permanent=true" >> "$GITHUB_OUTPUT"
           else
             echo "::warning::Signing secrets incomplete. Using a temporary Android debug key."
             export KEYSTORE_PASSWORD=android KEY_ALIAS=androiddebugkey KEY_PASSWORD=android
@@ -148,3 +155,21 @@ jobs:
           name: Arbede-APK
           path: Arbede.apk
           if-no-files-found: error
+
+      - name: Publish the verified APK to GitHub Releases
+        if: github.ref == 'refs/heads/sdl_android' && steps.signing.outputs.permanent == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          notes="Android için Arbede. [Kaynak kodu](https://github.com/$GH_REPO/tree/$GITHUB_SHA) · [Derleme kaydı](https://github.com/$GH_REPO/actions/runs/$GITHUB_RUN_ID)"
+          if gh release view latest >/dev/null; then
+            gh release upload latest Arbede.apk --clobber
+            # Keep GitHub's source archives in sync with the APK.
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/latest" \
+              -f sha="$GITHUB_SHA" -F force=true --silent
+            gh release edit latest --latest --notes "$notes"
+          else
+            gh release create latest Arbede.apk --target "$GITHUB_SHA" \
+              --title "Arbede • Android" --notes "$notes" --latest
+          fi
