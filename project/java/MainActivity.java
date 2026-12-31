@@ -87,7 +87,6 @@ public class MainActivity extends Activity
 
 		// We need to load Globals.DrawInDisplayCutout option to correctly set fullscreen mode, it can only be done from onCreate()
 		Settings.LoadConfig(this);
-		DimSystemStatusBar.dim(null, getWindow());
 
 		Log.i("SDL", "libSDL: Creating startup screen");
 		Display display = getWindowManager().getDefaultDisplay();
@@ -170,7 +169,7 @@ public class MainActivity extends Activity
 		_videoLayout.setFocusable(true);
 		_videoLayout.setFocusableInTouchMode(true);
 		_videoLayout.requestFocus();
-		DimSystemStatusBar.dim(_videoLayout, getWindow());
+		_videoLayout.post(() -> DimSystemStatusBar.dim(_videoLayout, getWindow()));
 
 		//Log.i("SDL", "Checking for asset pack");
 		try
@@ -1282,7 +1281,7 @@ class DimSystemStatusBar
 {
 	public static void dim(final View view, final Window window)
 	{
-		if (!Globals.ImmersiveMode) return;
+		if (!Globals.ImmersiveMode || window == null) return;
 		int api = android.os.Build.VERSION.SDK_INT;
 		if (api >= 28 && Globals.DrawInDisplayCutout) {
 			WindowManager.LayoutParams attrs = window.getAttributes();
@@ -1294,8 +1293,10 @@ class DimSystemStatusBar
 			}
 		}
 		if (api >= 30) {
+			View decorView = window.getDecorView();
+			if (decorView == null) return;
 			window.setDecorFitsSystemWindows(false);
-			android.view.WindowInsetsController bars = window.getInsetsController();
+			android.view.WindowInsetsController bars = decorView.getWindowInsetsController();
 			if (bars != null) {
 				bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
 				bars.hide(android.view.WindowInsets.Type.systemBars());

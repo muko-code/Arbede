@@ -55,6 +55,14 @@ public final class LauncherTest {
     }
 
     private static void startup() throws Exception {
+        String activity = Files.readString(Path.of("../../../java/MainActivity.java"));
+        int create = activity.indexOf("void onCreate(");
+        int content = activity.indexOf("setContentView(", create);
+        assert create >= 0 && content > create && activity.indexOf("DimSystemStatusBar.dim(", create) > content
+                : "Install the game content before hiding system bars";
+        assert !activity.contains(".getInsetsController()") && !Files.readString(Path.of("LauncherActivity.java"))
+                .contains(".getInsetsController()") : "PhoneWindow may not have a DecorView yet";
+
         assert savedIndex("1", 5) == 0 && savedIndex(-1, 5) == 0;
         assert savedIndex(5, 5) == 0 && savedIndex(4, 5) == 4;
         assert !validPreference("g_gametype", "13") && !validPreference("g_gametype", "2");
