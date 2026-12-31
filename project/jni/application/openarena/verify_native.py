@@ -40,18 +40,20 @@ def check_elf(data, name, abi, available, scratch):
     loads = [line.split() for line in info.splitlines() if line.strip().startswith("LOAD ")]
     if not loads or " DYNAMIC " not in info:
         raise ValueError(f"{name}: missing loadable or dynamic segment")
+    alignments = set()
     for load in loads:
         offset, address, align = (int(load[i], 16) for i in (1, 2, -1))
+        alignments.add(align)
         if (align < PAGE or align % PAGE or align & (align - 1)
                 or (address - offset) % align):
             raise ValueError(f"{name}: invalid PT_LOAD offset={offset:#x}, "
                              f"address={address:#x}, alignment={align:#x}")
-    print(f"{name}: ELF64 stored, PT_LOAD: {', '.join(load[-1] for load in loads)}")
 
     needed = set(re.findall(r"\(NEEDED\).*?\[(.*?)\]", info))
     missing = needed - available
     if missing:
         raise ValueError(f"{name}: unresolved DT_NEEDED: {sorted(missing)}")
+    return alignments
 
 
 def verify(apk, ndk):
@@ -80,10 +82,13 @@ def verify(apk, ndk):
             missing = REQUIRED - libs
             if missing:
                 raise ValueError(f"{abi}: missing libraries: {sorted(missing)}")
+            alignments = set()
             for lib in sorted(libs):
                 name = f"lib/{abi}/{lib}"
-                check_elf(archive.read(name), name, abi, libs | platform, Path(temp) / "lib.so")
-            print(f"{abi}: verified {len(libs)} native files")
+                alignments.update(check_elf(archive.read(name), name, abi, libs | platform,
+                                            Path(temp) / "lib.so"))
+            values = ", ".join(hex(size) for size in sorted(alignments))
+            print(f"::notice::{abi}: {len(libs)} ELF64 libraries, ZIP_STORED, PT_LOAD {values}")
 
 
 if __name__ == "__main__":

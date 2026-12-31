@@ -39,7 +39,7 @@ jobs:
           # r28+ aligns 64-bit ELF segments for 16 KB pages by default, including
           # standalone Clang links (OpenSSL) and the bundled libc++_shared.so.
           revision=$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_LATEST_HOME/source.properties")
-          echo "NDK $revision"
+          echo "::notice::NDK $revision"
           if [[ ! "$revision" =~ ^[0-9]+\. ]] || (( ${revision%%.*} < 28 )); then
             echo "::error::Arbede requires NDK r28 or newer for 16 KB pages"
             exit 1
@@ -88,7 +88,7 @@ jobs:
               cmp - "vm/build/release-linux-$(uname -m)/baseq3/vm/$module.qvm"
           done
 
-      - name: Provide OpenSSL cross-tool names for all Android ABIs
+      - name: Provide OpenSSL cross-tool names for both 64-bit ABIs
         run: |
           ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           compat=$(mktemp -d "$RUNNER_TEMP/openssl-bin.XXXXXXXX")
@@ -109,12 +109,8 @@ jobs:
       - name: Apply Arbede settings and build OpenArena
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > project/local.properties
-          log="$RUNNER_TEMP/native-build.log"
-          if ! (./changeAppSettings.sh -a && ./build.sh -z release) 2>&1 | tee "$log"; then
-            grep -E 'error:|Error [0-9]|No such file|not found|\*\*\*|undefined reference' "$log" |
-              head -12 | cut -c1-400 | sed 's/^/::error::/' || true
-            exit 1
-          fi
+          ./changeAppSettings.sh -a
+          ./build.sh -z release
 
       - name: Align and sign APK
         id: signing
