@@ -31,7 +31,14 @@ jobs:
           sdkmanager="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           printf 'y\n%.0s' {1..50} | sudo "$sdkmanager" --licenses
           sudo "$sdkmanager" "build-tools;$ANDROID_BUILD_TOOLS" "build-tools;36.0.0" "platforms;android-37.0"
-          cat "$ANDROID_NDK_LATEST_HOME/source.properties"
+          # r28+ aligns 64-bit ELF segments for 16 KB pages by default, including
+          # standalone Clang links (OpenSSL) and the bundled libc++_shared.so.
+          revision=$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_LATEST_HOME/source.properties")
+          echo "NDK $revision"
+          if [[ ! "$revision" =~ ^[0-9]+\. ]] || (( ${revision%%.*} < 28 )); then
+            echo "::error::Arbede requires NDK r28 or newer for 16 KB pages"
+            exit 1
+          fi
           {
             echo "ANDROID_NDK=$ANDROID_NDK_LATEST_HOME"
             echo "ANDROID_NDK_HOME=$ANDROID_NDK_LATEST_HOME"
@@ -125,7 +132,14 @@ jobs:
           badging=$(aapt dump badging Arbede.apk)
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
           grep -Fx "application-label:'Arbede'" <<< "$badging"
-          unzip -tq Arbede.apk assets/pak7-android.pk3 lib/arm64-v8a/libapplication.so
+          manifest=$(aapt dump xmltree Arbede.apk AndroidManifest.xml)
+          # An omitted extractNativeLibs defaults to true.
+          if grep -Eq 'android:extractNativeLibs.*\(type 0x12\)0x0+$' <<< "$manifest"; then
+            echo "::error::Native extraction disabled, cannot execute upnpc from LIBDIR"
+            exit 1
+          fi
+          unzip -tq Arbede.apk
+          python3 project/jni/application/openarena/verify_native.py Arbede.apk
           unzip -p Arbede.apk assets/pak7-android.pk3 |
             cmp - project/jni/application/openarena/AndroidData/pak7-android.pk3
 
