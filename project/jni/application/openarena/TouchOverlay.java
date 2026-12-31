@@ -2,7 +2,6 @@ package com.mukocode.arbede;
 
 import android.content.Context;
 import android.graphics.Canvas;
-import android.graphics.Paint;
 import android.os.Build;
 import android.view.DisplayCutout;
 import android.view.MotionEvent;
@@ -12,17 +11,18 @@ import android.view.WindowInsets;
 /** Passive overlay. The GL surface remains the sole Android touch target. */
 final class TouchOverlay extends View implements Runnable {
     private static native int generation();
-    private static native void submit(int generation, float x, float y, float yaw, float pitch);
+    private static native void submit(int generation, float x, float y, float yaw, float pitch, int buttons);
     private static native void clear();
 
-    private final TouchAxes axes = new TouchAxes();
-    private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final TouchAxes axes;
+    private final ArenaHud hud = new ArenaHud();
     private volatile int mode;
     private int menuId = -1, menuX, menuY;
     private boolean waiting = true;
 
     TouchOverlay(Context context) {
         super(context);
+        axes = new TouchAxes(ControlConfig.load(context.getSharedPreferences("arbede_hud", Context.MODE_PRIVATE)));
         setPointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
     }
@@ -84,7 +84,7 @@ final class TouchOverlay extends View implements Runnable {
         if ((mode & 1) == 0) {
             menu(event, action, index);
         } else {
-            boolean visible = axes.moving();
+            boolean wasMoving = axes.pressed(ControlConfig.STICK);
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_POINTER_DOWN:
@@ -103,9 +103,10 @@ final class TouchOverlay extends View implements Runnable {
                 default:
                     return;
             }
-            submit(mode, axes.moveX, axes.moveY, axes.yawDelta, axes.pitchDelta);
+            submit(mode, axes.moveX, axes.moveY, axes.yawDelta, axes.pitchDelta, axes.buttons);
             axes.consumed();
-            if (visible || axes.moving()) invalidate();
+            if (axes.pressed(ControlConfig.PAUSE)) waiting = true;
+            if (action != MotionEvent.ACTION_MOVE || wasMoving) invalidate();
         }
         if (action == MotionEvent.ACTION_UP) waiting = true;
     }
@@ -142,17 +143,6 @@ final class TouchOverlay extends View implements Runnable {
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if (!axes.moving()) return;
-        float r = axes.radius, x = axes.centerX, y = axes.centerY;
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0x80111317);
-        canvas.drawCircle(x, y, r, paint);
-        paint.setStyle(Paint.Style.STROKE);
-        paint.setStrokeWidth(r * .035f);
-        paint.setColor(0x99c6cdd8);
-        canvas.drawCircle(x, y, r, paint);
-        paint.setStyle(Paint.Style.FILL);
-        paint.setColor(0xbfff6a2b);
-        canvas.drawCircle(x + axes.moveX * r * .65f, y - axes.moveY * r * .65f, r * .32f, paint);
+        if ((mode & 1) != 0) hud.draw(canvas, axes);
     }
 }

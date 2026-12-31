@@ -586,20 +586,21 @@ index f238662..b623b52 100644
 +	if ( cg_thirdPerson->integer &&
  		 cgvm && cl_touchscreenVmCallbacks->integer ) {
  		if ( cg_thirdPerson->integer && cl.viewangles[PITCH] < -90.0f )
-@@ -1432,4 +1002,5 @@ Called every frame to builds and sends a command packet to the server.
+@@ -1432,4 +1002,6 @@ Called every frame to builds and sends a command packet to the server.
  */
  void CL_SendCmd( void ) {
 +	CL_UpdateTouchMode();
++	CL_TouchActions();
  	// don't send any message if not connected
  	if ( clc.state < CA_CONNECTED ) {
-@@ -1522,6 +1093,4 @@ void CL_InitInput( void ) {
+@@ -1522,6 +1094,4 @@ void CL_InitInput( void ) {
  	Cmd_AddCommand ("+mlook", IN_MLookDown);
  	Cmd_AddCommand ("-mlook", IN_MLookUp);
 -	Cmd_AddCommand ("+multitouch", IN_MultitouchDown);
 -	Cmd_AddCommand ("-multitouch", IN_MultitouchUp);
  	Cmd_AddCommand ("gesture", IN_Gesture);
  
-@@ -1602,6 +1171,4 @@ void CL_ShutdownInput(void)
+@@ -1602,6 +1172,4 @@ void CL_ShutdownInput(void)
  	Cmd_RemoveCommand("+mlook");
  	Cmd_RemoveCommand("-mlook");
 -	Cmd_RemoveCommand ("+multitouch");
