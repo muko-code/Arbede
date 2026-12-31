@@ -6,7 +6,21 @@
 +		Globals.StartupMenuButtonTimeout = 0;
  		DimSystemStatusBar.dim(null, getWindow());
  
-@@ -260,4 +261,8 @@
+@@ -250,6 +251,11 @@
+ 				{
+ 					Log.i("SDL", "libSDL: Loading libraries");
+-					p.LoadLibraries();
+-					p.mAudioThread = new AudioThread(p);
++					try {
++						p.LoadLibraries();
++						p.mAudioThread = new AudioThread(p);
++					} catch (UnsatisfiedLinkError error) {
++						ArbedeBridge.libraryFailure(p, error);
++						return;
++					}
+ 					Log.i("SDL", "libSDL: Loading settings");
+ 					final Semaphore loaded = new Semaphore(0);
+@@ -260,4 +266,8 @@
  						{
  							Settings.ProcessConfig(Parent);
 +							if (!Settings.settingsChanged && ArbedeBridge.settings(Parent)) {
@@ -15,7 +29,22 @@
 +							}
  							setScreenOrientation();
  							DimSystemStatusBar.dim(_videoLayout, getWindow());
-@@ -605,7 +610,6 @@
+@@ -277,6 +287,12 @@
+ 					p.runOnUiThread(cb);
+ 					loaded.acquireUninterruptibly();
+-					if(!Globals.CompatibilityHacksStaticInit)
+-						p.LoadApplicationLibrary(p);
++					if (ArbedeBridge.settings(p)) return;
++					try {
++						if (!Globals.CompatibilityHacksStaticInit)
++							p.LoadApplicationLibrary(p);
++					} catch (UnsatisfiedLinkError error) {
++						ArbedeBridge.libraryFailure(p, error);
++						return;
++					}
+ 				}
+ 
+@@ -605,7 +621,6 @@
  			}
  		}
 -		_isPaused = true;
@@ -24,20 +53,20 @@
 +			mGLView.releaseInputs();
  		//if( _ad.getView() != null )
  		//	_ad.getView().onPause();
-@@ -619,6 +623,4 @@
+@@ -619,6 +634,4 @@
  		{
  			DimSystemStatusBar.dim(_videoLayout, getWindow());
 -			//DimSystemStatusBar.dim(mGLView, getWindow());
 -			mGLView.onResume();
  		}
  		else
-@@ -636,5 +638,4 @@
+@@ -636,5 +649,4 @@
  		//if( _ad.getView() != null )
  		//	_ad.getView().onResume();
 -		_isPaused = false;
  		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
  		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
-@@ -646,13 +647,11 @@
+@@ -646,13 +658,11 @@
  	public void onWindowFocusChanged (boolean hasFocus) {
  		super.onWindowFocusChanged(hasFocus);
 -		Log.i("SDL", "libSDL: onWindowFocusChanged: " + hasFocus + " - sending onPause/onResume");
@@ -57,7 +86,7 @@
 +			mGLView.releaseInputs();
  	}
  
-@@ -723,4 +722,7 @@
+@@ -723,4 +733,7 @@
  			mGLView.exitApp();
  		super.onDestroy();
 +		// Closing the SDL settings or a download needs no native shutdown delay.
@@ -65,7 +94,7 @@
 +			System.exit(0);
  		try{
  			Thread.sleep(2000); // The event is sent asynchronously, allow app to save it's state, and call exit() itself.
-@@ -732,4 +734,7 @@
+@@ -732,4 +745,7 @@
  	protected void onStart() {
  		super.onStart();
 +		_isPaused = false;
@@ -73,7 +102,7 @@
 +			mGLView.onResume();
  		cloudSave.onStart();
  	}
-@@ -737,6 +742,12 @@
+@@ -737,6 +753,12 @@
  	@Override
  	protected void onStop() {
 -		super.onStart();
@@ -87,12 +116,44 @@
 +		super.onStop();
  	}
  
-@@ -1620,5 +1631,5 @@
- 	public static boolean ApplicationLibraryLoaded = false;
+@@ -1312,5 +1334,6 @@
+ 		catch ( UnsatisfiedLinkError e )
+ 		{
+-			Log.i("SDL", "libSDL: Error: " + e.toString());
++			Log.e("SDL", "Cannot initialize SDL libraries", e);
++			throw e;
+ 		}
+ 
+@@ -1352,5 +1375,7 @@
+ 							{
+ 								//Log.i("SDL", "libSDL: Trying to extract binaries from lib/" + arch + "/" + binaryZip);
+-								in = myApk.getInputStream(myApk.getEntry("lib/" + arch + "/" + binaryZip));
++								java.util.zip.ZipEntry entry = myApk.getEntry("lib/" + arch + "/" + binaryZip);
++								if (entry == null) continue;
++								in = myApk.getInputStream(entry);
+ 								Log.i("SDL", "libSDL: Found binaries at lib/" + arch + "/" + binaryZip);
+ 							}
+@@ -1573,4 +1598,5 @@
+ 		{
+ 			Log.i("SDL", "libSDL: Permission request dialog was aborted");
++			if (requestCode == DataDownloader.OBB_PERMISSION) readExternalStoragePermissionDialogAnswered = true;
+ 			return;
+ 		}
+@@ -1618,12 +1644,12 @@
+ 	static boolean keyboardWithoutTextInputShown = false;
+ 	private boolean sdlInited = false;
+-	public static boolean ApplicationLibraryLoaded = false;
++	public static volatile boolean ApplicationLibraryLoaded = false;
  
 -	boolean _isPaused = false;
 +	volatile boolean _isPaused = false;
  	private InputMethodManager _inputManager = null;
+ 
+ 	public LinkedList<Integer> textInput = new LinkedList<Integer> ();
+ 	public static MainActivity instance = null;
+-	public boolean readExternalStoragePermissionDialogAnswered = false;
++	public volatile boolean readExternalStoragePermissionDialogAnswered = false;
+ 	public boolean writeExternalStoragePermissionDialogAnswered = false;
  
 --- a/Video.java
 +++ b/Video.java
@@ -284,7 +345,59 @@
  					Thread.sleep(1000);
 --- a/Settings.java
 +++ b/Settings.java
-@@ -565,4 +565,5 @@
+@@ -214,6 +214,6 @@
+ 		}
+ 
+-		try {
+-			ObjectInputStream settingsFile = new ObjectInputStream(new FileInputStream( p.getFilesDir().getAbsolutePath() + "/" + SettingsFileName ));
++		try (ObjectInputStream settingsFile = new ObjectInputStream(
++				new FileInputStream(new File(p.getFilesDir(), SettingsFileName)))) {
+ 			if( settingsFile.readInt() != SETTINGS_FILE_VERSION )
+ 				throw new IOException();
+@@ -241,4 +241,6 @@
+ 			Globals.MoveMouseWithJoystickAccel = settingsFile.readInt();
+ 			int readKeysSize = settingsFile.readInt();
++			if (readKeysSize < 0 || readKeysSize > Globals.RemapHwKeycode.length)
++				throw new IOException("Invalid hardware key count");
+ 			for( int i = 0; i < readKeysSize; i++ )
+ 			{
+@@ -246,5 +248,5 @@
+ 			}
+ 			int readScreenKbRemapKeysSize = settingsFile.readInt();
+-			if( readScreenKbRemapKeysSize > Globals.RemapScreenKbKeycode.length )
++			if( readScreenKbRemapKeysSize < 0 || readScreenKbRemapKeysSize > Globals.RemapScreenKbKeycode.length )
+ 				throw new IOException();
+ 			for( int i = 0; i < readScreenKbRemapKeysSize; i++ )
+@@ -253,5 +255,5 @@
+ 			}
+ 			int readScreenKbShownSize = settingsFile.readInt();
+-			if( readScreenKbShownSize > Globals.ScreenKbControlsShown.length )
++			if( readScreenKbShownSize < 0 || readScreenKbShownSize > Globals.ScreenKbControlsShown.length )
+ 				throw new IOException();
+ 			for( int i = 0; i < readScreenKbShownSize; i++ )
+@@ -283,5 +285,5 @@
+ 
+ 			int screenKbControlsLayoutSize = settingsFile.readInt();
+-			if( screenKbControlsLayoutSize > Globals.ScreenKbControlsLayout.length )
++			if( screenKbControlsLayoutSize < 0 || screenKbControlsLayoutSize > Globals.ScreenKbControlsLayout.length )
+ 				throw new IOException();
+ 			for( int i = 0; i < screenKbControlsLayoutSize; i++ )
+@@ -298,5 +300,6 @@
+ 			Globals.MultiThreadedVideo = settingsFile.readBoolean();
+ 
+-			Globals.OptionalDataDownload = new boolean[settingsFile.readInt()];
++			if (settingsFile.readInt() != Globals.DataDownloadUrl.length)
++				throw new IOException("Download list changed");
+ 			for(int i = 0; i < Globals.OptionalDataDownload.length; i++)
+ 				Globals.OptionalDataDownload[i] = settingsFile.readBoolean();
+@@ -332,6 +335,4 @@
+ 
+ 			Log.i("SDL", "libSDL: Settings.LoadConfig(): loaded settings successfully");
+-			settingsFile.close();
+-
+ 			return true;
+ 
+@@ -565,4 +566,5 @@
  
  		Intent intent = new Intent(p, RestartMainActivity.class);
 +		intent.putExtras(p.getIntent());
@@ -292,27 +405,33 @@
  		System.exit(0);
 --- a/DataDownloader.java
 +++ b/DataDownloader.java
-@@ -194,4 +194,6 @@
+@@ -129,4 +129,5 @@
+ class DataDownloader extends Thread
+ {
++	static final int OBB_PERMISSION = 41;
+ 
+ 	public static final String DOWNLOAD_FLAG_FILENAME = "libsdl-DownloadFinished-";
+@@ -194,4 +195,6 @@
  	{
  		String [] downloadFiles = Globals.DataDownloadUrl;
 +		// Both base data and the APK's QVM pack are required, including on upgrades.
 +		Globals.OptionalDataDownload = new boolean[] { true, true };
  		int total = 0;
  		int count = 0;
-@@ -222,4 +224,5 @@
+@@ -222,4 +225,5 @@
  							Settings.Save(Parent);
  							Intent intent = new Intent(Parent, RestartMainActivity.class);
 +							intent.putExtras(Parent.getIntent());
  							Parent.startActivity(intent);
  							System.exit(0);
-@@ -231,4 +234,6 @@
+@@ -231,4 +235,6 @@
  			}
  		}
 +		if (!ArbedeBridge.prepare(Parent, new File(outFilesDir)))
 +			return;
  		DownloadComplete = true;
  		initParent();
-@@ -257,7 +262,7 @@
+@@ -257,7 +263,7 @@
  		if( checkFile != null )
  		{
 -			try {
@@ -322,10 +441,38 @@
 +				int readed = flag.read(b);
  				String compare = "";
  				if( readed > 0 )
-@@ -272,5 +277,5 @@
+@@ -272,5 +278,5 @@
  				}
  				//Log.i("SDL", "Matched: " + String.valueOf(matched));
 -				if( ! matched )
 +				if (!matched || !ArbedeBridge.cached(Parent, new File(outFilesDir), downloadIndex))
  					throw new IOException();
  				Status.setText( res.getString(R.string.download_unneeded) );
+@@ -360,10 +366,11 @@
+ 					Log.i("SDL", "Failed to open file, requesting storage read permission: " + url);
+ 
+-					if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
++					if (android.os.Build.VERSION.SDK_INT < 33)
+ 					{
+ 						int permissionCheck = Parent.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE);
+ 						if (permissionCheck != PackageManager.PERMISSION_GRANTED && !Parent.readExternalStoragePermissionDialogAnswered)
+ 						{
+-							Parent.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 0);
++							Parent.runOnUiThread(() -> Parent.requestPermissions(
++									new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, OBB_PERMISSION));
+ 							while( !Parent.readExternalStoragePermissionDialogAnswered )
+ 							{
+@@ -459,5 +466,5 @@
+ 			Log.i("SDL", "Mounting OBB file: " + url);
+ 			StorageManager sm = (StorageManager) Parent.getSystemService(Context.STORAGE_SERVICE);
+-			if( !sm.mountObb(url, null, new OnObbStateChangeListener()
++			if( sm == null || !sm.mountObb(url, null, new OnObbStateChangeListener()
+ 					{
+ 						public void onObbStateChange(String path, int state)
+@@ -618,5 +625,5 @@
+ 				} catch( SecurityException e ) { };
+ 
+-				if( partialDownloadLen > 0 )
++				if( partialDownloadLen > 0 && response != null )
+ 				{
+ 					try {
