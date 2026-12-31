@@ -1326,3 +1326,15 @@ index dac7301..3e789fb 100644
 -#endif
  
  	// Concatenate the command line for passing to Com_Init
+diff --git a/code/renderer/tr_sky.c b/code/renderer/tr_sky.c
+--- a/code/renderer/tr_sky.c
++++ b/code/renderer/tr_sky.c
+@@ -838,3 +838,8 @@ void RB_StageIteratorSky( void ) {
+ 	// draw the outer skybox
+ 	if ( tess.shader->sky.outerbox[0] && tess.shader->sky.outerbox[0] != tr.defaultImage ) {
++#ifdef GL_VERSION_ES_CM_1_0
++		// DrawSkySide supplies positions and UVs only. Use the constant sky color
++		// instead of the preceding batch's colors. The cloud pass sets its own arrays.
++		qglDisableClientState( GL_COLOR_ARRAY );
++#endif
+ 		qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
