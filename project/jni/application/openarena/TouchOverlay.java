@@ -1,30 +1,98 @@
 package com.mukocode.arbede;
 
-import android.content.Context;
+import android.app.Dialog;
 import android.graphics.Canvas;
-import android.os.Build;
-import android.view.DisplayCutout;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowInsets;
 
 /** Passive overlay. The GL surface remains the sole Android touch target. */
-final class TouchOverlay extends View implements Runnable {
+final class TouchOverlay extends View implements Runnable, GyroAim.Source, SensorEventListener {
     private static native int generation();
     private static native void submit(int generation, float x, float y, float yaw, float pitch, int buttons);
     private static native void clear();
 
-    private final TouchAxes axes;
+    private final MainActivity activity;
+    private final HudInsets bounds = new HudInsets();
+    private final SensorManager sensors;
+    private final Sensor sensor;
+    private final GyroAim gyro = new GyroAim(this);
+    private TouchAxes axes;
+    private boolean resumed;
+    private Dialog panel;
     private final ArenaHud hud = new ArenaHud();
     private volatile int mode;
     private int menuId = -1, menuX, menuY;
     private boolean waiting = true;
 
-    TouchOverlay(Context context) {
+    TouchOverlay(MainActivity context) {
         super(context);
-        axes = new TouchAxes(ControlConfig.load(context.getSharedPreferences("arbede_hud", Context.MODE_PRIVATE)));
+        activity = context;
+        sensors = context.getSystemService(SensorManager.class);
+        sensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        axes = loadControls();
         setPointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    private TouchAxes loadControls() {
+        return new TouchAxes(ControlConfig.load(activity.getSharedPreferences(ControlConfig.PREFS, 0)));
+    }
+
+    void openControls() {
+        if (axes.editing() || !resumed || !hasWindowFocus() || activity.isFinishing()) return;
+        axes.setEditing(true);
+        reset();
+        panel = ControlPanel.show(activity, () -> {
+            panel = null;
+            axes = loadControls();
+            configure(getRootWindowInsets());
+            updateGyro();
+            invalidate();
+        });
+    }
+
+    void setResumed(boolean value) {
+        resumed = value;
+        updateGyro();
+    }
+
+    @Override public void onWindowFocusChanged(boolean focused) {
+        super.onWindowFocusChanged(focused);
+        updateGyro();
+    }
+
+    @Override protected void onDetachedFromWindow() {
+        setResumed(false);
+        if (panel != null) panel.dismiss();
+        super.onDetachedFromWindow();
+    }
+
+    private void updateGyro() {
+        gyro.update(axes, sensor != null && (mode & 1) != 0, resumed, hasWindowFocus());
+    }
+
+    @Override public boolean start() {
+        if (sensor == null) return false;
+        try {
+            return sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME);
+        } catch (SecurityException unavailable) {
+            return false;
+        }
+    }
+
+    @Override public void stop() { sensors.unregisterListener(this); }
+
+    @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    @Override public void onSensorChanged(SensorEvent event) {
+        if (getDisplay() == null || generation() != mode) return;
+        if (gyro.sample(axes, event.timestamp, getDisplay().getRotation(), event.values[0], event.values[1]))
+            submit(mode, axes.moveX, axes.moveY, gyro.yaw, gyro.pitch, axes.buttons);
     }
 
     // Render thread: notify the UI even when the user's fingers are stationary.
@@ -35,8 +103,8 @@ final class TouchOverlay extends View implements Runnable {
     @Override public void run() {
         int next = generation();
         if (next != mode) {
-            reset();
             mode = next;
+            reset();
         }
     }
 
@@ -44,6 +112,7 @@ final class TouchOverlay extends View implements Runnable {
         if (menuId >= 0) menuUp();
         waiting = true;
         axes.reset();
+        updateGyro();
         if (MainActivity.ApplicationLibraryLoaded) clear();
         invalidate();
     }
@@ -71,7 +140,7 @@ final class TouchOverlay extends View implements Runnable {
     }
 
     void handle(MotionEvent event) {
-        if (!MainActivity.ApplicationLibraryLoaded) return;
+        if (!MainActivity.ApplicationLibraryLoaded || axes.editing() || !resumed || !hasWindowFocus()) return;
         run();
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {
@@ -84,10 +153,15 @@ final class TouchOverlay extends View implements Runnable {
         if ((mode & 1) == 0) {
             menu(event, action, index);
         } else {
+            axes.eventTime = event.getEventTime();
             boolean wasMoving = axes.pressed(ControlConfig.STICK);
             switch (action) {
                 case MotionEvent.ACTION_DOWN:
                 case MotionEvent.ACTION_POINTER_DOWN:
+                    if (axes.hit(ControlConfig.GEAR, event.getX(index), event.getY(index))) {
+                        openControls();
+                        return;
+                    }
                     axes.down(event.getPointerId(index), event.getX(index), event.getY(index));
                     break;
                 case MotionEvent.ACTION_MOVE:
@@ -105,6 +179,7 @@ final class TouchOverlay extends View implements Runnable {
             }
             submit(mode, axes.moveX, axes.moveY, axes.yawDelta, axes.pitchDelta, axes.buttons);
             axes.consumed();
+            if (action != MotionEvent.ACTION_MOVE) updateGyro();
             if (axes.pressed(ControlConfig.PAUSE)) waiting = true;
             if (action != MotionEvent.ACTION_MOVE || wasMoving) invalidate();
         }
@@ -121,28 +196,11 @@ final class TouchOverlay extends View implements Runnable {
     }
 
     private void configure(WindowInsets insets) {
-        int left = 0, top = 0, right = 0, bottom = 0;
-        if (insets != null && Build.VERSION.SDK_INT >= 30) {
-            android.graphics.Insets safe = insets.getInsetsIgnoringVisibility(
-                    WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars());
-            left = safe.left;
-            top = safe.top;
-            right = safe.right;
-            bottom = safe.bottom;
-        } else if (insets != null && Build.VERSION.SDK_INT >= 28) {
-            DisplayCutout cutout = insets.getDisplayCutout();
-            if (cutout != null) {
-                left = cutout.getSafeInsetLeft();
-                top = cutout.getSafeInsetTop();
-                right = cutout.getSafeInsetRight();
-                bottom = cutout.getSafeInsetBottom();
-            }
-        }
-        if (axes.layout(getWidth(), getHeight(), getResources().getDisplayMetrics().density,
-                left, top, right, bottom)) reset();
+        bounds.update(insets);
+        if (bounds.layout(this, axes)) reset();
     }
 
     @Override protected void onDraw(Canvas canvas) {
-        if ((mode & 1) != 0) hud.draw(canvas, axes);
+        if ((mode & 1) != 0 && !axes.editing()) hud.draw(canvas, axes);
     }
 }

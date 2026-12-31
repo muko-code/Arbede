@@ -50,35 +50,41 @@
 +					}
  				}
  
-@@ -473,4 +490,6 @@
+@@ -473,4 +490,7 @@
  			_videoLayout.addView(mGLView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
  		}
++		mGLView.touch.setResumed(resumed);
 +		_videoLayout.addView(mGLView.touch, new FrameLayout.LayoutParams(
 +				FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
  		mGLView.captureMouse(true);
  		if( Globals.HideSystemMousePointer && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N )
-@@ -505,7 +524,6 @@
+@@ -505,7 +525,8 @@
  			}
  		}
 -		_isPaused = true;
- 		if( mGLView != null )
+-		if( mGLView != null )
 -			mGLView.onPause();
++		if( mGLView != null ) {
++			mGLView.touch.setResumed(false);
 +			mGLView.releaseInputs();
++		}
  		super.onPause();
  	}
-@@ -519,5 +537,4 @@
+@@ -518,6 +539,6 @@
+ 		if( mGLView != null )
  		{
++			mGLView.touch.setResumed(true);
  			DimSystemStatusBar.dim(_videoLayout, getWindow());
 -			mGLView.onResume();
  		}
  		else
-@@ -533,5 +550,4 @@
+@@ -533,5 +554,4 @@
  			}
  		}
 -		_isPaused = false;
  		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
  		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
-@@ -543,6 +559,11 @@
+@@ -543,6 +563,11 @@
  	public void onWindowFocusChanged (boolean hasFocus) {
  		super.onWindowFocusChanged(hasFocus);
 -		if (hasFocus && mGLView != null && !_isPaused)
@@ -91,7 +97,7 @@
 +			mGLView.releaseInputs();
  	}
  
-@@ -604,4 +625,7 @@
+@@ -604,4 +629,7 @@
  	protected void onStart() {
  		super.onStart();
 +		_isPaused = false;
@@ -99,7 +105,7 @@
 +			mGLView.onResume();
  		cloudSave.onStart();
  	}
-@@ -610,4 +634,10 @@
+@@ -610,4 +638,10 @@
  	protected void onStop() {
  		if (mAudioThread != null) mAudioThread.foreground(false);
 +		_isPaused = true;
@@ -110,7 +116,7 @@
 +		}
  		cloudSave.onStop();
  		super.onStop();
-@@ -1266,5 +1296,5 @@
+@@ -1266,5 +1300,5 @@
  	public static volatile boolean ApplicationLibraryLoaded = false;
  
 -	boolean _isPaused = false;
@@ -486,6 +492,13 @@
 +				throw new IOException("Download list changed");
  			for(int i = 0; i < Globals.OptionalDataDownload.length; i++)
  				Globals.OptionalDataDownload[i] = settingsFile.readBoolean();
+@@ -277,5 +277,5 @@
+ 			Globals.OuyaEmulation = settingsFile.readBoolean();
+ 			Globals.HoverJitterFilter = settingsFile.readBoolean();
+-			Globals.MoveMouseWithGyroscope = settingsFile.readBoolean();
++			settingsFile.readBoolean(); // Skip legacy SDL gyro mouse flag, preserving the file format.
+ 			Globals.MoveMouseWithGyroscopeSpeed = settingsFile.readInt();
+ 			Globals.FingerHover = settingsFile.readBoolean();
 @@ -288,10 +288,8 @@
  			Globals.TvBorders = settingsFile.readBoolean();
  			Globals.ForceHardwareMouse = settingsFile.readBoolean();
@@ -1647,3 +1660,70 @@
 -	}
  }
 -
+--- a/SettingsMenuMouse.java
++++ b/SettingsMenuMouse.java
+@@ -438,5 +438,4 @@
+ 				p.getResources().getString(R.string.click_with_dpadcenter),
+ 				p.getResources().getString(R.string.mouse_relative),
+-				p.getResources().getString(R.string.mouse_gyroscope_mouse),
+ 				p.getResources().getString(R.string.mouse_finger_hover),
+ 				p.getResources().getString(R.string.mouse_subframe_touch_events),
+@@ -448,5 +447,4 @@
+ 				Globals.ClickMouseWithDpad,
+ 				Globals.RelativeMouseMovement,
+-				Globals.MoveMouseWithGyroscope,
+ 				Globals.FingerHover,
+ 				Globals.GenerateSubframeTouchEvents,
+@@ -468,8 +466,6 @@
+ 						Globals.RelativeMouseMovement = isChecked;
+ 					if( item == 4 )
+-						Globals.MoveMouseWithGyroscope = isChecked;
+-					if( item == 5 )
+ 						Globals.FingerHover = isChecked;
+-					if( item == 6 )
++					if( item == 5 )
+ 						Globals.GenerateSubframeTouchEvents = isChecked;
+ 				}
+@@ -480,42 +476,4 @@
+ 				{
+ 					dialog.dismiss();
+-					showGyroscopeMouseMovementConfig(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-
+-		static void showGyroscopeMouseMovementConfig(final MainActivity p)
+-		{
+-			if( !Globals.MoveMouseWithGyroscope )
+-			{
+-				showRelativeMouseMovementConfig(p);
+-				return;
+-			}
+-
+-			final CharSequence[] items = {	p.getResources().getString(R.string.accel_veryslow),
+-											p.getResources().getString(R.string.accel_slow),
+-											p.getResources().getString(R.string.accel_medium),
+-											p.getResources().getString(R.string.accel_fast),
+-											p.getResources().getString(R.string.accel_veryfast) };
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(R.string.mouse_gyroscope_mouse_sensitivity);
+-			builder.setSingleChoiceItems(items, Globals.MoveMouseWithGyroscopeSpeed, new DialogInterface.OnClickListener()
+-			{
+-				public void onClick(DialogInterface dialog, int item)
+-				{
+-					Globals.MoveMouseWithGyroscopeSpeed = item;
+-
+-					dialog.dismiss();
+ 					showRelativeMouseMovementConfig(p);
+ 				}

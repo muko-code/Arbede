@@ -81,7 +81,8 @@ final class ArenaHud {
     }
 
     void draw(Canvas c, TouchAxes a) {
-        for (int i = STICK; i >= 0; i--) {
+        for (int order = STICK; order >= -1; order--) {
+            int i = order < 0 ? GEAR : order;
             if (i == LEFT_FIRE && !a.config.leftFireEnabled) continue;
             float radius = a.radius[i];
             if (radius <= 0) continue;
@@ -118,6 +119,11 @@ final class ArenaHud {
         if (held) {
             stroke(COPPER, opacity * .42f, .12f);
             c.drawLine(0, 0, x, y, paint);
+            if (x != 0 || y != 0) {
+                stroke(COPPER, opacity, .052f);
+                float angle = (float)Math.toDegrees(Math.atan2(y, x));
+                c.drawArc(-.94f, -.94f, .94f, .94f, angle - 30, 60, false, paint);
+            }
         }
         fill(held ? STEEL : INK, opacity * .82f);
         c.drawCircle(x, y, .33f, paint);
@@ -158,6 +164,13 @@ final class ArenaHud {
                 break;
             case SCORES:
                 c.drawPath(chart, paint);
+                break;
+            case GEAR:
+                stroke(WHITE, opacity, .14f);
+                c.drawCircle(0, 0, .4f, paint);
+                ticks(c, .43f, .56f);
+                c.rotate(45);
+                ticks(c, .43f, .56f);
                 break;
             case PAUSE:
                 c.drawRect(-.36f, -.43f, -.105f, .43f, paint);

@@ -6,7 +6,7 @@
  	<application android:label="@string/app_name"
 +				 android:name=".ArbedeApplication"
  				 android:icon="@drawable/icon"
-@@ -16,10 +18,17 @@
+@@ -16,10 +18,22 @@
  	>
  		<activity android:name="MainActivity"
 +				  android:exported="false"
@@ -14,6 +14,11 @@
 +				  android:screenOrientation="sensorLandscape"
 +				  android:configChanges="mcc|mnc|locale|touchscreen|keyboard|keyboardHidden|navigation|screenLayout|fontScale|uiMode|orientation|screenSize|smallestScreenSize|layoutDirection"
 +				  android:windowSoftInputMode="stateUnchanged|adjustResize" />
++		<activity android:name="ControlActivity"
++				  android:exported="false" android:process=":game"
++				  android:theme="@style/ArbedeTheme"
++				  android:screenOrientation="sensorLandscape"
++				  android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboardHidden" />
 +		<activity android:name="LauncherActivity"
 +				  android:screenOrientation="sensorLandscape"
  				  android:label="@string/app_name"
@@ -26,13 +31,13 @@
 +				  android:theme="@style/ArbedeTheme"
  				  android:exported="true"
  		>
-@@ -31,4 +40,5 @@
+@@ -31,4 +45,5 @@
  				<category android:name="android.intent.category.LEANBACK_LAUNCHER" /> <!-- Android TV requires this -->
  				<category android:name="tv.ouya.intent.category.GAME" /> <!-- For that one user who still got an OUYA in his living room and won't throw it away just because someone else decides that it's dead -->
 +				<category android:name="com.google.intent.category.CARDBOARD" /> <!-- Cardboard VR -->
  			</intent-filter>
  		</activity>
-@@ -37,9 +47,9 @@
+@@ -37,9 +52,9 @@
  				  android:label="@string/app_name"
  				  android:alwaysRetainTaskState="true"
 -				  android:launchMode="singleTask"
