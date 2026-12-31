@@ -60,6 +60,10 @@ jobs:
             project/jni/application/openarena/engine project/jni/application/openarena/vm \
             project/jni/sdl2 project/jni/sdl2_image project/jni/sdl2_mixer project/jni/sdl2_ttf
           ln -sfnT openarena project/jni/application/src
+          if ! command -v compare >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y imagemagick
+          fi
 
       - name: Package OpenArena game logic
         working-directory: project/jni/application/openarena
@@ -139,6 +143,22 @@ jobs:
           badging=$(aapt dump badging Arbede.apk)
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
           grep -Fx "application-label:'Arbede'" <<< "$badging"
+          # Resolve the actual launcher resources, including paths renamed by AAPT.
+          # Compare decoded pixels since PNG compression can change during packaging.
+          icons=project/jni/application/openarena/res
+          for spec in 160:mdpi 240:hdpi 320:xhdpi 480:xxhdpi 640:xxxhdpi; do
+            dpi=${spec%:*}
+            density=${spec#*:}
+            path=$(sed -n "s/^application-icon-$dpi:'\([^']*\)'$/\1/p" <<< "$badging")
+            if [[ -z "$path" ]] ||
+               ! unzip -p Arbede.apk "$path" > "$RUNNER_TEMP/launcher.png" ||
+               ! compare -metric AE "$icons/drawable-$density/icon.png" "$RUNNER_TEMP/launcher.png" null: 2>"$RUNNER_TEMP/icon-diff.txt"; then
+              cat "$RUNNER_TEMP/icon-diff.txt" 2>/dev/null || true
+              echo
+              echo "::error::Missing or incorrect Arbede launcher icon for $density ($path)"
+              exit 1
+            fi
+          done
           manifest=$(aapt dump xmltree Arbede.apk AndroidManifest.xml)
           # An omitted extractNativeLibs defaults to true.
           if grep -Eq 'android:extractNativeLibs.*\(type 0x12\)0x0+$' <<< "$manifest"; then
