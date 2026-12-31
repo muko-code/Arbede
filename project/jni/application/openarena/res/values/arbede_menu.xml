@@ -5,11 +5,9 @@
     <string name="menu_settings">AYARLAR</string>
     <string name="menu_quit">ÇIKIŞ</string>
     <string name="menu_resume">DEVAM ET</string>
-    <string name="menu_controls">KONTROL AYARLARI</string>
     <string name="menu_hud">HUD DÜZENLEYİCİ</string>
     <string name="menu_restart">YENİDEN BAŞLAT</string>
     <string name="menu_home">ANA MENÜ</string>
-    <string name="menu_system">SİSTEM AYARLARI</string>
     <string name="menu_back">GERİ</string>
     <string name="menu_pause">OYUN MENÜSÜ</string>
     <string name="menu_network">Aynı ağdaki oyunları bulmak ve LAN üzerinden oynamak için yerel ağ erişimine izin verin.</string>
@@ -20,4 +18,6 @@
     <string name="menu_continue">Devam et</string>
     <string name="menu_copied">Hata raporu kopyalandı.</string>
     <string name="menu_copy_error">Pano kullanılamıyor. Metni seçerek kopyalayabilirsiniz.</string>
+    <string name="menu_joining">BAĞLANILIYOR…</string>
+    <string name="menu_loading">HARİTA YÜKLENİYOR…</string>
 </resources>

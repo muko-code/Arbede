@@ -19,13 +19,7 @@
 +				  android:theme="@style/ArbedeTheme"
  				  android:exported="true"
  		>
-@@ -31,4 +34,5 @@
- 				<category android:name="android.intent.category.LEANBACK_LAUNCHER" /> <!-- Android TV requires this -->
- 				<category android:name="tv.ouya.intent.category.GAME" /> <!-- For that one user who still got an OUYA in his living room and won't throw it away just because someone else decides that it's dead -->
-+				<category android:name="com.google.intent.category.CARDBOARD" /> <!-- Cardboard VR -->
- 			</intent-filter>
- 		</activity>
-@@ -37,9 +41,9 @@
+@@ -37,9 +40,9 @@
  				  android:label="@string/app_name"
  				  android:alwaysRetainTaskState="true"
 -				  android:launchMode="singleTask"

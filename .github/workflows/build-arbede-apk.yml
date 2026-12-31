@@ -69,8 +69,9 @@ jobs:
         working-directory: project/jni/application/openarena
         run: |
           classes=$(mktemp -d)
-          javac --release 11 -d "$classes" MenuState.java ArenaCatalog.java CrashReport.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
+          javac --release 11 -d "$classes" MenuState.java Room.java GameSettings.java Tga.java tests/RoomTest.java ArenaCatalog.java CrashReport.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
           java -ea -cp "$classes" com.mukocode.arbede.StartupTest
+          java -ea -cp "$classes" com.mukocode.arbede.RoomTest
           java -ea -cp "$classes" com.mukocode.arbede.TouchAxesTest
           gcc -std=c11 -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/touch_input_test.c -lm -o "$classes/touch_input_test"
           "$classes/touch_input_test"
@@ -93,6 +94,11 @@ jobs:
           gcc -std=gnu17 -O2 -ffunction-sections -Wl,--gc-sections tests/view_test.c vm/code/qcommon/q_math.c -lm -o "$RUNNER_TEMP/view_test"
           "$RUNNER_TEMP/view_test"
           sh -e ./BuildVM.sh
+          unzip -p AndroidData/pak7-android.pk3 vm/ui.qvm > "$RUNNER_TEMP/menu.qvm"
+          if grep -aiEq 'CHOOSE LEVEL|ACCESS DENIED|SYSTEM SETUP|camera rotate button|cardboard vr|vr eye (angle|separation)' "$RUNNER_TEMP/menu.qvm"; then
+            echo "::error::Legacy room or controls menu found in ui.qvm"
+            exit 1
+          fi
           for module in cgame ui qagame; do
             unzip -p AndroidData/pak7-android.pk3 "vm/$module.qvm" |
               cmp - "vm/build/release-linux-$(uname -m)/baseq3/vm/$module.qvm"

@@ -34,9 +34,15 @@ public final class StartupTest {
                 entry(zip, "maps/arena1.bsp", "");
                 entry(zip, "maps/arena2.bsp", "");
                 entry(zip, "maps/unlisted.bsp", "");
+                entry(zip, "levelshots/Arena1.JPG", "");
+                entry(zip, "levelshots/arena2.tga", "");
                 entry(zip, "models/players/robot/lower.md3", "");
             }
             ArenaCatalog live = ArenaCatalog.read(dir.toFile());
+            assert ArenaCatalog.COLUMNS == 3 && live.shelf(-1).size() == 3;
+            assert live.shots.get("arena1").entry.endsWith("JPG") && live.shots.containsKey("arena2");
+            assert live.shelf(4).equals(java.util.List.of("arena2"));
+            assert live.shelf(3).equals(java.util.List.of("arena1"));
             assert live.models.size() == 1 && live.models.contains("robot");
             assert live.maps.size() == 3 && live.supports("arena1", 3);
             assert live.maps.get("unlisted") == 0;
@@ -92,32 +98,39 @@ public final class StartupTest {
         assert menu.page == LOADING && menu.items() == null && menu.back() == 0;
         menu.sync(HOME, false);
         assert menu.back() == QUIT && menu.items().length == 4;
-        assert menu.select(OPTIONS) == 0 && menu.page == SETTINGS;
-        menu.sync(HOME, false);
-        assert menu.page == SETTINGS && menu.back() == BACK;
-        menu.select(menu.back());
-        assert menu.page == HOME;
-        assert menu.select(SINGLE) == SINGLE;
+        for (int page : new int[]{SINGLE, MULTI, OPTIONS}) {
+            menu.open(page);
+            if (page != SINGLE) {
+                menu.open(page == MULTI ? HOST : EDITOR);
+                assert menu.back() == 0 && menu.panel == page;
+            }
+            assert menu.back() == 0 && menu.panel == 0 && menu.page == HOME;
+        }
         menu.sync(LEGACY, false);
         assert menu.items() == null && menu.back() == 0;
         menu.sync(HOME, false);
-        assert menu.select(MULTI) == MULTI;
-        menu.sync(LEGACY, false);
+        menu.open(SINGLE);
+        menu.sync(JOINING, false);
+        assert menu.panel == 0 && menu.back() == LEAVE;
+        menu.sync(MAP_LOADING, false);
+        assert menu.back() == LEAVE;
         menu.sync(0, true);
-        assert menu.page == GAME && menu.items() == null && menu.back() == 0;
-        menu.sync(PAUSE, false);
-        assert menu.items().length == 5;
-        for (int modal : new int[]{CONTROLS, EDITOR}) {
-            assert menu.select(modal) == 0 && menu.dialog;
-            assert menu.back() == BACK && menu.select(LEAVE) == 0;
-            menu.dialogClosed();
-            assert menu.page == PAUSE && menu.back() == RESUME;
-        }
-        assert menu.select(menu.back()) == RESUME;
-        menu.sync(0, true);
+        assert menu.page == GAME && menu.panel == 0 && menu.items() == null && menu.back() == 0;
+        menu.open(CONTROLS);
+        menu.open(EDITOR);
+        menu.back();
+        assert menu.panel == CONTROLS;
+        menu.back();
         assert menu.page == GAME;
         menu.sync(PAUSE, false);
-        assert menu.select(LEAVE) == LEAVE;
+        assert menu.items().length == 5;
+        for (int modal : new int[]{OPTIONS, EDITOR}) {
+            menu.open(modal);
+            assert menu.back() == 0 && menu.panel == 0;
+            assert menu.page == PAUSE && menu.back() == RESUME;
+        }
+        menu.sync(0, true);
+        menu.sync(PAUSE, false);
         menu.sync(HOME, false);
         assert menu.page == HOME && menu.back() == QUIT;
         System.out.println("Menu, startup and catalog checks passed");

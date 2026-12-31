@@ -19,12 +19,8 @@ import static com.mukocode.arbede.MenuState.*;
 /** The UI VM renders the arena (or live match) behind this transparent surface. */
 final class ArenaMenu extends View {
     static final int LAN_REQUEST = 5037;
-    private static final String LAN = "android.permission.ACCESS_LOCAL_NETWORK";
+    static final String LAN = "android.permission.ACCESS_LOCAL_NETWORK";
     private static final int AMBER = 0xffe88a2e, SILVER = 0xffc8cfd8;
-    private static final int[] LABELS = {0, R.string.menu_single, R.string.menu_multi,
-            R.string.menu_system, R.string.menu_quit, R.string.menu_resume, R.string.menu_restart,
-            R.string.menu_home, R.string.menu_settings, R.string.menu_controls, R.string.menu_hud,
-            R.string.menu_back};
     private final MainActivity host;
     private final TouchOverlay touch;
     private final MenuState state = new MenuState();
@@ -32,7 +28,7 @@ final class ArenaMenu extends View {
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Typeface heavy = Typeface.create("sans-serif-black", Typeface.NORMAL);
     private final Path frame = new Path();
-    private final String[] names = new String[LABELS.length];
+    private final String[] names = new String[EDITOR + 1];
     private final float dp;
     private float left, first, width, height, step, titleY;
     private Shader shade, metal, glass;
@@ -45,31 +41,39 @@ final class ArenaMenu extends View {
         this.host = host;
         this.touch = touch;
         dp = getResources().getDisplayMetrics().density;
-        for (int i = 1; i < names.length; i++) names[i] = host.getString(LABELS[i]);
+        names[SINGLE] = host.getString(R.string.menu_single);
+        names[MULTI] = host.getString(R.string.menu_multi);
+        names[OPTIONS] = host.getString(R.string.menu_settings);
+        names[QUIT] = host.getString(R.string.menu_quit);
+        names[RESUME] = host.getString(R.string.menu_resume);
+        names[RESTART] = host.getString(R.string.menu_restart);
+        names[LEAVE] = host.getString(R.string.menu_home);
+        names[EDITOR] = host.getString(R.string.menu_hud);
         setVisibility(GONE);
         setClickable(true);
     }
 
     void sync(int page, boolean playing) {
         state.sync(page, playing);
+        if (state.panel == 0) touch.closePanel();
         networkPending = false;
         refresh();
     }
 
     void dialogClosed() {
-        state.dialogClosed();
+        state.close();
         refresh();
     }
 
     private void refresh() {
         pressed = pointer = focus = -1;
-        setVisibility(state.dialog || state.items() == null ? GONE : VISIBLE);
+        setVisibility(state.panel != 0 || state.items() == null ? GONE : VISIBLE);
         geometry();
         invalidate();
     }
 
     private void select(int action) {
-        if (networkPending || state.dialog || host.isFinishing()) return;
+        if (networkPending || state.panel != 0 || host.isFinishing()) return;
         if (action == MULTI && Build.VERSION.SDK_INT >= 37
                 && host.checkSelfPermission(LAN) != PackageManager.PERMISSION_GRANTED) {
             networkPending = true;
@@ -85,25 +89,27 @@ final class ArenaMenu extends View {
                     .setOnCancelListener(d -> networkPending = false).show();
             return;
         }
-        int command = state.select(action);
-        if (command != 0) {
-            TouchOverlay.choose(state.page == PAUSE ? PAUSE : HOME, command);
-        } else if (state.dialog) {
-            if (!touch.openControls(action == EDITOR)) state.dialogClosed();
-            refresh();
-        } else {
-            refresh();
-        }
+        if (action == SINGLE || action == MULTI || action == OPTIONS || action == EDITOR)
+            open(action);
+        else
+            touch.send(action, null);
+    }
+
+    void open(int action) {
+        state.open(action);
+        if (!touch.openPanel(state)) state.close();
+        refresh();
     }
 
     void networkResult() {
         if (!networkPending) return;
         networkPending = false;
         if (state.page == HOME)
-            select(host.checkSelfPermission(LAN) == PackageManager.PERMISSION_GRANTED ? MULTI : ONLINE);
+            open(MULTI);
     }
 
     boolean back() {
+        if (state.panel != 0) return true;
         int action = state.back();
         if (action == 0) return false;
         select(action);
@@ -112,7 +118,7 @@ final class ArenaMenu extends View {
 
     boolean key(KeyEvent event) {
         int[] items = state.items();
-        if (items == null) return false;
+        if (items == null || state.panel != 0) return false;
         int code = event.getKeyCode();
         boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
         switch (code) {
@@ -158,7 +164,8 @@ final class ArenaMenu extends View {
         if (w <= 0 || h <= 0) return;
         boolean paused = state.page == PAUSE;
         title = host.getString(paused ? R.string.menu_pause :
-                state.page == SETTINGS ? R.string.menu_settings : R.string.menu_brand);
+                state.page == JOINING ? R.string.menu_joining :
+                state.page == MAP_LOADING ? R.string.menu_loading : R.string.menu_brand);
         left = bounds.safe.left + .056f * w;
         width = Math.min(.41f * w, Math.max(.275f * w, Math.min(246 * dp, .49f * h)));
         height = Math.min(54 * dp, Math.max(48 * dp, .1f * h));
@@ -191,6 +198,7 @@ final class ArenaMenu extends View {
     @Override protected void onDraw(Canvas c) {
         int[] items = state.items();
         if (items == null || width <= 0) return;
+        if (state.page == JOINING || state.page == MAP_LOADING) c.drawColor(0xff121418);
         paint.setStyle(Paint.Style.FILL);
         paint.setColor(0xffffffff);
         paint.setShader(shade);

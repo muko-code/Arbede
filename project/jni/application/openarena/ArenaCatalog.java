@@ -4,7 +4,9 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Enumeration;
 import java.util.Locale;
 import java.util.Map;
@@ -24,10 +26,24 @@ final class ArenaCatalog {
     private static final Pattern RECORD = Pattern.compile("\\{([^{}]*)\\}");
     private static final Pattern FIELD = Pattern.compile(
             "(?i)(?:^|\\s)\"?(map|type)\"?\\s+(?:\"([^\"]*)\"|([^\\s}]+))");
-    private static final Pattern PLAYER = Pattern.compile("models/players/([a-z0-9_-]{1,48})/lower\\.md3");
+    private static final Pattern PLAYER = Pattern.compile("models/players/([a-z0-9_+-]{1,54})/lower\\.md3");
+    static final int COLUMNS = 3;
+    static final class Shot {
+        final File pack;
+        final String entry;
+        Shot(File pack, String entry) { this.pack = pack; this.entry = entry; }
+    }
+    final Map<String, Shot> shots = new TreeMap<>();
     final Map<String, Integer> maps = new TreeMap<>();
     final Set<String> models = new TreeSet<>();
     private final Set<String> levels = new TreeSet<>();
+
+    List<String> shelf(int mode) {
+        List<String> result = new ArrayList<>();
+        for (String map : maps.keySet())
+            if (mode < 0 || supports(map, mode)) result.add(map);
+        return result;
+    }
 
     boolean supports(String map, int mode) {
         return (maps.getOrDefault(map, 0) & (1 << mode)) != 0;
@@ -36,6 +52,7 @@ final class ArenaCatalog {
     private void add(String names, String types) {
         int bits = 0;
         for (String token : types.toLowerCase(Locale.ROOT).split("[,\\s]+")) {
+            if (token.equals("1v1") || token.equals("tournament")) token = "tourney";
             if (token.equals("tdm")) token = "team";
             if (token.equals("obelisk")) token = "overload";
             for (int i = 0; i < TYPES.length; i++)
@@ -55,7 +72,7 @@ final class ArenaCatalog {
                 if ("map".equalsIgnoreCase(fields.group(1))) name = value.toLowerCase(Locale.ROOT);
                 else types = value;
             }
-            if (name.matches("[a-z0-9_-]{1,48}")) add(name, types);
+            if (name.matches("[a-z0-9_+-]{1,54}")) add(name, types);
         }
     }
 
@@ -65,6 +82,8 @@ final class ArenaCatalog {
             while (entries.hasMoreElements()) {
                 ZipEntry entry = entries.nextElement();
                 String path = entry.getName().toLowerCase(Locale.ROOT);
+                if (path.startsWith("levelshots/") && (path.endsWith(".jpg") || path.endsWith(".tga")))
+                    shots.put(path.substring(11, path.length() - 4), new Shot(pack, entry.getName()));
                 if (path.startsWith("maps/") && path.endsWith(".bsp"))
                     levels.add(path.substring(5, path.length() - 4));
                 Matcher player = PLAYER.matcher(path);
@@ -92,6 +111,7 @@ final class ArenaCatalog {
                 continue;
             }
             if (packs == null) continue;
+            Arrays.sort(packs);
             for (File pack : packs) {
                 try {
                     catalog.scan(pack);
@@ -101,10 +121,10 @@ final class ArenaCatalog {
             }
         }
         if (!catalog.levels.isEmpty()) catalog.maps.keySet().retainAll(catalog.levels);
-        if (catalog.maps.isEmpty()) catalog.defaults();
-        // Unclassified levels are still selectable with "Tüm Haritaları Göster".
+        if (catalog.maps.isEmpty() && catalog.levels.isEmpty()) catalog.defaults();
+        // Include playable BSPs even when a pack ships no arena script.
         for (String id : catalog.levels)
-            if (id.matches("[a-z0-9_-]{1,48}")) catalog.maps.putIfAbsent(id, 0);
+            if (id.matches("[a-z0-9_+-]{1,54}")) catalog.maps.putIfAbsent(id, 0);
         if (catalog.models.isEmpty()) catalog.models.addAll(Arrays.asList(
                 ("sarge ayumi jenna angelyss gargoyle grism kyonshi major smarine tony beret liz "
                 + "nefilim penguin sergei").split(" ")));

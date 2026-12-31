@@ -1,51 +1,83 @@
-// Run the actual JNI mailbox against a minimal client and UI VM.
+// Exercise the actual JNI mailbox against the same state transitions as SCR_DrawScreenField.
 #include <assert.h>
 #include <string.h>
+#include "../arbede_hud.h"
 
-enum { CA_DISCONNECTED, CA_ACTIVE, KEYCATCH_UI, UI_SET_ACTIVE_MENU, UIMENU_NONE };
+enum { CA_DISCONNECTED, CA_CONNECTING_NAT, CA_LOADING, CA_PRIMED, CA_ACTIVE, KEYCATCH_UI, UI_SET_ACTIVE_MENU, UIMENU_NONE };
+typedef struct { int adr; char hostName[48], mapName[48]; } serverInfo_t;
+static struct { int numlocalservers; serverInfo_t localServers[2]; } cls;
 static struct { int state; } clc;
 static struct { int integer; } server, *com_sv_running = &server;
-static int uivm = 1, catcher = KEYCATCH_UI, opened, resumed, online;
-static const char *queued;
+static int uivm = 1, catcher = KEYCATCH_UI, resumed, top;
+static char queued[4096];
 static int Key_GetCatcher(void) { return catcher; }
-static void Cbuf_AddText(const char *cmd) { queued = cmd; }
-static void Cvar_Set(const char *key, const char *value) {
-    assert(!strcmp(key, "ui_browserMaster") && !strcmp(value, "4"));
-    online++;
+static void Cbuf_AddText(const char *cmd) { strcpy(queued, cmd); }
+static const char *NET_AdrToStringwPort(int adr) { return "192.168.1.9:27960"; }
+static void Cvar_SetValue(const char *key, float value) {
+    assert(!strcmp(key, "arbede_hudTop"));
+    top = value;
 }
+static const char *Cvar_VariableString(const char *key) { return !strcmp(key, "name") ? "Özgür" : "95"; }
 static void VM_Call(int vm, int op, int arg) {
-    assert(vm == uivm);
-    if (op == 100) opened = arg;
-    else {
-        assert(op == UI_SET_ACTIVE_MENU && arg == UIMENU_NONE);
-        resumed++;
-    }
+    assert(vm == uivm && op == UI_SET_ACTIVE_MENU && arg == UIMENU_NONE);
+    resumed++;
 }
 #include "../arbede_menu.h"
 
 static void request(int page, int action) {
     Arbede_MenuFrame(page);
     assert(Java_com_mukocode_arbede_TouchOverlay_menuPage(NULL, NULL) == page);
-    Java_com_mukocode_arbede_TouchOverlay_choose(NULL, NULL, page, action);
+    assert(Java_com_mukocode_arbede_TouchOverlay_choose(NULL, NULL, page, action, NULL));
 }
 
 int main(void) {
-    request(MENU_HOME, MENU_SINGLE);
+    Java_com_mukocode_arbede_TouchOverlay_safeTop(NULL, NULL, 88);
+    request(MENU_HOME, MENU_READ);
+    assert(top == 88);
+    assert(ARBEDE_STEP > ARBEDE_TEXT + 2);
+    assert(top + ARBEDE_LINES * ARBEDE_STEP + 18 < ARBEDE_STATUS(top));
+    assert(ARBEDE_CENTER(top) > ARBEDE_STATUS(top));
+    strcpy(menuData, "name\ncg_fov\n");
     Arbede_MenuFrame(MENU_HOME);
-    assert(opened == MENU_SINGLE);
-    request(MENU_HOME, MENU_ONLINE);
+    assert(!strcmp(menuReply, "Özgür\n95\n") && readySerial == menuSerial);
+    request(MENU_HOME, MENU_APPLY);
+    strcpy(menuData, "seta cg_fov 90\n");
     Arbede_MenuFrame(MENU_HOME);
-    assert(online == 1 && opened == MENU_MULTI);
+    assert(!strcmp(queued, "seta cg_fov 90\n"));
+    request(MENU_HOME, MENU_SCAN);
+    Arbede_MenuFrame(MENU_HOME);
+    assert(!strcmp(queued, "localservers\n"));
+    cls.numlocalservers = 1;
+    strcpy(cls.localServers[0].hostName, "Arbede\nOda");
+    strcpy(cls.localServers[0].mapName, "oa_dm1");
+    request(MENU_HOME, MENU_SERVERS);
+    Arbede_MenuFrame(MENU_HOME);
+    assert(!strcmp(menuReply, "192.168.1.9:27960\tArbede Oda\toa_dm1\n"));
+    request(MENU_HOME, MENU_START);
+    strcpy(menuData, "map oa_dm1\n");
+    Arbede_MenuFrame(MENU_HOME);
+    assert(!strcmp(queued, "map oa_dm1\n"));
+    queued[0] = 0;
     request(MENU_HOME, MENU_QUIT);
     Arbede_MenuFrame(MENU_LEGACY);
-    assert(!queued);
+    assert(!queued[0]);
+    catcher = 0;
+    clc.state = CA_CONNECTING_NAT;
+    request(MENU_JOINING, MENU_LEAVE);
+    Arbede_MenuFrame(0);
+    assert(!strcmp(queued, "disconnect\n"));
+    queued[0] = 0;
+    clc.state = CA_PRIMED;
+    Arbede_MenuFrame(0);
+    assert(menuPage == MENU_LOADING);
+    catcher = KEYCATCH_UI;
     clc.state = CA_ACTIVE;
     request(MENU_PAUSE, MENU_RESUME);
     Arbede_MenuFrame(MENU_PAUSE);
     assert(resumed == 1);
     request(MENU_PAUSE, MENU_RESTART);
     Arbede_MenuFrame(MENU_PAUSE);
-    assert(!queued);
+    assert(!queued[0]);
     server.integer = 1;
     request(MENU_PAUSE, MENU_RESTART);
     Arbede_MenuFrame(MENU_PAUSE);

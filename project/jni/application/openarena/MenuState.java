@@ -1,47 +1,45 @@
 package com.mukocode.arbede;
 
-/** Engine pages and requests mirror arbede_menu.h. Android owns only settings and dialogs. */
+/** Only the JNI requests and engine pages are shared with arbede_menu.h. */
 final class MenuState {
-    static final int LOADING = 0, HOME = 1, PAUSE = 2, LEGACY = 3, GAME = 4, SETTINGS = 5;
-    static final int SINGLE = 1, MULTI = 2, SYSTEM = 3, QUIT = 4, RESUME = 5, RESTART = 6,
-            LEAVE = 7, OPTIONS = 8, CONTROLS = 9, EDITOR = 10, BACK = 11, ONLINE = 12;
+    static final int LOADING = 0, HOME = 1, PAUSE = 2, LEGACY = 3, GAME = 4, JOINING = 5, MAP_LOADING = 6;
+    static final int SINGLE = 1, MULTI = 2, OPTIONS = 3, QUIT = 4, RESUME = 5, RESTART = 6,
+            LEAVE = 7, START = 8, SCAN = 9, SERVERS = 10, READ = 11, APPLY = 12,
+            EDITOR = 13, HOST = 14, CONTROLS = 15;
+    private static final int[] CANCEL_ITEMS = {LEAVE};
     private static final int[] MAIN_ITEMS = {SINGLE, MULTI, OPTIONS, QUIT};
-    private static final int[] PAUSE_ITEMS = {RESUME, CONTROLS, EDITOR, RESTART, LEAVE};
-    private static final int[] SETTING_ITEMS = {CONTROLS, EDITOR, SYSTEM, BACK};
-
+    private static final int[] PAUSE_ITEMS = {RESUME, OPTIONS, EDITOR, RESTART, LEAVE};
     int page = LOADING;
-    boolean dialog;
+    int panel;
+    private int parent;
 
     void sync(int engine, boolean playing) {
         int next = playing ? GAME : engine;
-        if (next == HOME && page == SETTINGS) return;
+        if (page != next) close();
         page = next;
     }
 
     int[] items() {
-        switch (page) {
-            case HOME: return MAIN_ITEMS;
-            case PAUSE: return PAUSE_ITEMS;
-            case SETTINGS: return SETTING_ITEMS;
-            default: return null;
-        }
+        if (page == JOINING || page == MAP_LOADING) return CANCEL_ITEMS;
+        return page == HOME ? MAIN_ITEMS : page == PAUSE ? PAUSE_ITEMS : null;
     }
 
-    void dialogClosed() { dialog = false; }
+    void open(int target) {
+        parent = panel;
+        panel = target;
+    }
+
+    void close() { panel = parent = 0; }
 
     int back() {
-        if (dialog || page == SETTINGS) return BACK;
+        if (panel != 0) {
+            panel = parent;
+            parent = 0;
+            return 0;
+        }
+        if (page == JOINING || page == MAP_LOADING) return LEAVE;
         if (page == HOME) return QUIT;
         if (page == PAUSE) return RESUME;
-        return 0; // Gameplay and legacy submenus use SDL Escape.
-    }
-
-    int select(int action) {
-        if (dialog) return 0;
-        if (action == OPTIONS) page = SETTINGS;
-        else if (action == BACK) page = HOME;
-        else if (action == CONTROLS || action == EDITOR) dialog = true;
-        else return action;
-        return 0;
+        return 0; // SDL Escape in gameplay and non-root VM screens.
     }
 }

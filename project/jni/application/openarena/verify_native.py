@@ -42,7 +42,7 @@ def check_elf(data, name, abi, available, scratch):
         symbols = subprocess.check_output(["readelf", "--dyn-syms", "-W", scratch], text=True)
         exports = {fields[-1] for line in symbols.splitlines()
                    if len(fields := line.split()) >= 8 and fields[6] != "UND"}
-        for method in ("generation", "submit", "clear", "menuPage", "choose"):
+        for method in ("generation", "submit", "clear", "menuPage", "choose", "reply", "safeTop"):
             if "Java_com_mukocode_arbede_TouchOverlay_" + method not in exports:
                 raise ValueError(f"{name}: missing touch JNI export {method}")
     loads = [line.split() for line in info.splitlines() if line.strip().startswith("LOAD ")]
