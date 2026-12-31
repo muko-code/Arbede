@@ -22,36 +22,17 @@ freely, subject to the following restrictions:
 package net.sourceforge.clonekeenplus;
 
 import android.app.Activity;
-import android.content.Context;
-import android.os.Bundle;
-import android.view.MotionEvent;
-import android.view.KeyEvent;
-import android.view.Window;
-import android.view.WindowManager;
 import android.widget.TextView;
 import android.util.Log;
 import java.io.*;
 import android.app.AlertDialog;
 import android.content.DialogInterface;
-import android.os.Environment;
 import android.os.StatFs;
 import java.util.Locale;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.zip.GZIPInputStream;
-import java.util.Collections;
-import android.content.Context;
-import android.content.res.Configuration;
-import android.content.res.Resources;
 import java.lang.String;
-import android.graphics.Matrix;
-import android.graphics.RectF;
 import android.view.ViewGroup;
-import android.widget.ImageView;
 import android.widget.FrameLayout;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.BitmapFactory;
-import android.graphics.Bitmap;
 import android.widget.TextView;
 import android.widget.EditText;
 import android.widget.ScrollView;
@@ -60,20 +41,8 @@ import android.widget.Scroller;
 import android.view.View;
 import android.view.Gravity;
 import android.widget.LinearLayout;
-import android.text.Editable;
-import android.text.SpannedString;
 import android.content.Intent;
-import android.app.PendingIntent;
-import android.app.AlarmManager;
-import android.util.DisplayMetrics;
 import android.net.Uri;
-import java.util.concurrent.Semaphore;
-import java.util.Arrays;
-import android.graphics.Color;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorEvent;
-import android.hardware.Sensor;
-import android.widget.Toast;
 import android.text.InputType;
 
 
@@ -554,18 +523,15 @@ class SettingsMenuMisc extends SettingsMenu
 
 		public static void onActivityResult(final MainActivity p, final int requestCode, final int resultCode, final Intent resultData)
 		{
-			if (requestCode == REQUEST_STORAGE_ID)
-			{
-				if (resultCode == Activity.RESULT_OK)
-				{
-					Uri treeUri = resultData.getData();
-					p.getContentResolver().takePersistableUriPermission(treeUri, Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
-					Log.i("SDL", "Storage write permission granted to path " + treeUri.toString());
-				}
-				else
-				{
-					Log.i("SDL", "Storage write permission rejected");
-				}
+			if (requestCode != REQUEST_STORAGE_ID || resultCode != Activity.RESULT_OK || resultData == null)
+				return;
+			Uri tree = resultData.getData();
+			int write = resultData.getFlags() & Intent.FLAG_GRANT_WRITE_URI_PERMISSION;
+			if (tree == null || write == 0) return;
+			try {
+				p.getContentResolver().takePersistableUriPermission(tree, write);
+			} catch (SecurityException | IllegalArgumentException denied) {
+				Log.w("SDL", "Storage provider did not grant persistent write access", denied);
 			}
 		}
 
@@ -575,9 +541,10 @@ class SettingsMenuMisc extends SettingsMenu
 		}
 		void run (final MainActivity p)
 		{
-			if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP)
-			{
+			try {
 				p.startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), REQUEST_STORAGE_ID);
+			} catch (android.content.ActivityNotFoundException | SecurityException unavailable) {
+				Log.w("SDL", "Document picker unavailable", unavailable);
 			}
 
 			goBack(p);

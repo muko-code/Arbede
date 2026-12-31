@@ -23,6 +23,8 @@
 #include <stdlib.h>
 #include <jni.h>
 #include <pthread.h>
+#include <stdatomic.h>
+#include <unistd.h>
 #include "alMain.h"
 #include "AL/al.h"
 #include "AL/alc.h"
@@ -31,14 +33,13 @@
 typedef void ( * SDL_ANDROID_ApplicationPutToBackgroundCallback_t ) (void);
 
 #ifdef AL_SDL_ONPAUSE_CALLBACK
+extern int SDL_ANDROID_PlaybackAllowed(void);
 extern int SDL_ANDROID_SetOpenALPutToBackgroundCallback(
 		SDL_ANDROID_ApplicationPutToBackgroundCallback_t PutToBackground,
 		SDL_ANDROID_ApplicationPutToBackgroundCallback_t Restored );
 #endif
 
-static int doPause=0;
-int resumeHandled;
-int pauseHandled;
+static atomic_int doPause;
 
 static const ALCchar android_device[] = "Android Default";
 
@@ -53,6 +54,7 @@ static jmethodID mStop;
 static jmethodID mRelease;
 static jmethodID mWrite;
 static jmethodID mPause;
+static jmethodID mFlush;
 
 jint JNI_OnLoad(JavaVM* vm, void* reserved)
 {
@@ -70,7 +72,7 @@ static JNIEnv* GetEnv()
 typedef struct
 {
     pthread_t thread;
-    volatile int running;
+    atomic_int running;
 } AndroidData;
 
 #define STREAM_MUSIC 3
@@ -102,29 +104,29 @@ static void* thread_function(void* arg)
     jobject track = (*env)->NewObject(env, cAudioTrack, mAudioTrack,
         STREAM_MUSIC, sampleRateInHz, channelConfig, audioFormat, device->NumUpdates * bufferSizeInBytes, MODE_STREAM);
 
-	//(*env)->CallNonvirtualVoidMethod(env, track, cAudioTrack, mPlay);
-
 	jarray buffer = (*env)->NewByteArray(env, bufferSizeInBytes);
 
-	pauseHandled=0;
-	resumeHandled=0;
+	int playing = 0;
 	while (data->running)
 	{
-		if(doPause && !pauseHandled)
+		int allowed = !doPause;
+#ifdef AL_SDL_ONPAUSE_CALLBACK
+		allowed = allowed && SDL_ANDROID_PlaybackAllowed();
+#endif
+		if (allowed != playing)
 		{
-			(*env)->CallNonvirtualVoidMethod(env, track, cAudioTrack, mPause);
-			pauseHandled=1;
-			while(doPause)
-			{
-				usleep(500000);
-			}
+			(*env)->CallNonvirtualVoidMethod(env, track, cAudioTrack, allowed ? mPlay : mPause);
+			if (!allowed)
+				(*env)->CallNonvirtualVoidMethod(env, track, cAudioTrack, mFlush);
+			playing = allowed;
 		}
-		if(!doPause && !resumeHandled)
+		if (!playing)
 		{
-			(*env)->CallNonvirtualVoidMethod(env, track, cAudioTrack, mPlay);
-			resumeHandled=1;
+			// Recheck running even when the device is closed while paused.
+			usleep(20000);
+			continue;
 		}
-		
+
 		void* pBuffer = (*env)->GetPrimitiveArrayCritical(env, buffer, NULL);
 
 		if (pBuffer)
@@ -177,6 +179,7 @@ static ALCboolean android_open_playback(ALCdevice *device, const ALCchar *device
         mGetMinBufferSize = (*env)->GetStaticMethodID(env, cAudioTrack, "getMinBufferSize", "(III)I");
         mPlay = (*env)->GetMethodID(env, cAudioTrack, "play", "()V");
 		mPause = (*env)->GetMethodID(env, cAudioTrack, "pause", "()V");
+		mFlush = (*env)->GetMethodID(env, cAudioTrack, "flush", "()V");
         mStop = (*env)->GetMethodID(env, cAudioTrack, "stop", "()V");
         mRelease = (*env)->GetMethodID(env, cAudioTrack, "release", "()V");
         mWrite = (*env)->GetMethodID(env, cAudioTrack, "write", "([BII)I");
@@ -315,12 +318,10 @@ void alc_android_probe(int type)
 AL_API void AL_APIENTRY al_android_pause_playback()
 {
 	doPause=1;
-	pauseHandled=0;
 	AL_PRINT("Audio paused.");
 }
 AL_API void AL_APIENTRY al_android_resume_playback()
 {
 	doPause=0;
-	resumeHandled=0;
 	AL_PRINT("Audio resumed.");
 }

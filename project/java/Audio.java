@@ -22,21 +22,15 @@ freely, subject to the following restrictions:
 package net.sourceforge.clonekeenplus;
 
 
-import android.app.Activity;
-import android.content.Context;
-import android.os.Bundle;
-import android.view.MotionEvent;
-import android.view.KeyEvent;
-import android.view.Window;
-import android.view.WindowManager;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.SystemClock;
 import android.media.AudioTrack;
 import android.media.AudioManager;
 import android.media.AudioFormat;
 import android.media.AudioRecord;
 import android.media.MediaRecorder.AudioSource;
-import java.io.*;
 import android.util.Log;
-import java.util.concurrent.Semaphore;
 import android.Manifest;
 import android.content.pm.PackageManager;
 
@@ -44,44 +38,77 @@ import android.content.pm.PackageManager;
 class AudioThread
 {
 
-	private MainActivity mParent;
-	private AudioTrack mAudio;
+	private final MainActivity mParent;
+	private final HandlerThread control = new HandlerThread("SDL audio control");
+	private final Handler handler;
+	private final GameAudioFocus focus;
+	private volatile AudioTrack mAudio;
 	private byte[] mAudioBuffer;
 	private int mVirtualBufSize;
+	private volatile boolean playing;
+	private boolean focused;
+	private boolean surfaceActive = true;
 
 	public AudioThread(MainActivity parent)
 	{
 		mParent = parent;
-		mAudio = null;
-		mAudioBuffer = null;
 		nativeAudioInitJavaCallbacks();
+		nativeAllowPlayback(false);
+		control.start();
+		handler = new Handler(control.getLooper());
+		focus = new GameAudioFocus(parent.getSystemService(AudioManager.class), handler, granted -> {
+			focused = granted;
+			updatePlayback();
+		});
 	}
-	
+
+	void foreground(boolean active)
+	{
+		handler.post(active ? focus::acquire : focus::abandon);
+	}
+
+	void close()
+	{
+		handler.post(() -> {
+			focus.abandon();
+			control.quitSafely();
+		});
+	}
+
+	// Only the control thread changes AudioTrack state. Never hold a lock across write().
+	private void updatePlayback()
+	{
+		boolean allowed = focused && surfaceActive;
+		playing = false;
+		nativeAllowPlayback(allowed);
+		AudioTrack track = mAudio;
+		if (track != null && track.getState() == AudioTrack.STATE_INITIALIZED) {
+			if (allowed) {
+				track.play();
+			} else {
+				track.pause();
+				track.flush();
+			}
+		}
+		playing = allowed;
+	}
+
 	public int fillBuffer()
 	{
-		if( mParent.isPaused() )
-		{
-			try{
-				Thread.sleep(500);
-			} catch (InterruptedException e) {}
-		}
+		AudioTrack track = mAudio;
+		if (playing && track != null && track.getPlayState() == AudioTrack.PLAYSTATE_PLAYING)
+			track.write(mAudioBuffer, 0, mVirtualBufSize);
 		else
-		{
-			//if( Globals.AudioBufferConfig == 0 ) // Gives too much spam to logcat, makes things worse
-			//	mAudio.flush();
-
-			mAudio.write( mAudioBuffer, 0, mVirtualBufSize );
-		}
-		
+			SystemClock.sleep(10);
 		return 1;
 	}
-	
+
 	public int initAudio(int rate, int channels, int encoding, int bufSize)
 	{
 			if( mAudio == null )
 			{
-					channels = ( channels == 1 ) ? AudioFormat.CHANNEL_CONFIGURATION_MONO : 
-													AudioFormat.CHANNEL_CONFIGURATION_STEREO;
+					channels = ( channels == 1 ) ? AudioFormat.CHANNEL_OUT_MONO :
+													AudioFormat.CHANNEL_OUT_STEREO;
 					encoding = ( encoding == 1 ) ? AudioFormat.ENCODING_PCM_16BIT :
 													AudioFormat.ENCODING_PCM_8BIT;
 
@@ -102,7 +129,7 @@ class AudioThread
 												encoding,
 												bufSize,
 												AudioTrack.MODE_STREAM );
-					mAudio.play();
+					handler.post(this::updatePlayback);
 			}
 			return mVirtualBufSize;
 	}
@@ -114,12 +141,9 @@ class AudioThread
 	
 	public int deinitAudio()
 	{
-		if( mAudio != null )
-		{
-			mAudio.stop();
-			mAudio.release();
-			mAudio = null;
-		}
+		AudioTrack track = mAudio;
+		mAudio = null;
+		if (track != null) handler.post(track::release);
 		mAudioBuffer = null;
 		return 1;
 	}
@@ -133,196 +157,119 @@ class AudioThread
 	
 	public int pauseAudioPlayback()
 	{
-		if( mAudio != null )
-		{
-			mAudio.pause();
-		}
-		if( mRecordThread != null )
-		{
-			mRecordThread.pauseRecording();
-		}
+		handler.post(() -> {
+			surfaceActive = false;
+			updatePlayback();
+		});
 		return 1;
 	}
 
 	public int resumeAudioPlayback()
 	{
-		if( mAudio != null )
-		{
-			mAudio.play();
-		}
-		if( mRecordThread != null )
-		{
-			mRecordThread.resumeRecording();
-		}
+		handler.post(() -> {
+			surfaceActive = true;
+			updatePlayback();
+		});
 		return 1;
 	}
 
+	private static native void nativeAllowPlayback(boolean allowed);
 	private native int nativeAudioInitJavaCallbacks();
 
 	// ----- Audio recording -----
 
-	private RecordingThread mRecordThread = null;
-	private AudioRecord mRecorder = null;
-	private int mRecorderBufferSize = 0;
+	private volatile RecordingThread recording;
 
 	private byte[] startRecording(int rate, int channels, int encoding, int bufsize)
 	{
-		if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-		{
-			int permissionCheck = mParent.checkSelfPermission(Manifest.permission.RECORD_AUDIO);
-			if (permissionCheck != PackageManager.PERMISSION_GRANTED)
-			{
-				mParent.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 0);
-				return null;
-			}
-		}
-
-		if( mRecordThread == null )
-		{
-			mRecordThread = new RecordingThread();
-			mRecordThread.start();
-		}
-		if( !mRecordThread.isStopped() )
-		{
-			Log.i("SDL", "SDL: error: application already opened audio recording device");
+		if (!playing || recording != null || bufsize <= 0) return null;
+		if (mParent.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+			mParent.runOnUiThread(() -> {
+				if (playing && !mParent.isFinishing() && !mParent.isDestroyed())
+					mParent.requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, 0);
+			});
 			return null;
 		}
 
-		mRecordThread.init(bufsize);
-
-		int channelConfig = ( channels == 1 ) ? AudioFormat.CHANNEL_IN_MONO :
-										AudioFormat.CHANNEL_IN_STEREO;
-		int encodingConfig = ( encoding == 1 ) ? AudioFormat.ENCODING_PCM_16BIT :
-										AudioFormat.ENCODING_PCM_8BIT;
-
-		int minBufDevice = AudioRecord.getMinBufferSize(rate, channelConfig, encodingConfig);
-		int minBufferSize = Math.max(bufsize * 8, minBufDevice + (bufsize - (minBufDevice % bufsize)));
-		Log.i("SDL", "SDL: app opened recording device, rate " + rate + " channels " + channels + " sample size " + (encoding+1) + " bufsize " + bufsize + " internal bufsize " + minBufferSize);
-		if( mRecorder == null || mRecorder.getSampleRate() != rate ||
-			mRecorder.getChannelCount() != channels ||
-			mRecorder.getAudioFormat() != encodingConfig ||
-			mRecorderBufferSize != minBufferSize )
-		{
-			if( mRecorder != null )
-				mRecorder.release();
-			mRecorder = null;
+		int layout = channels == 1 ? AudioFormat.CHANNEL_IN_MONO : AudioFormat.CHANNEL_IN_STEREO;
+		int format = encoding == 1 ? AudioFormat.ENCODING_PCM_16BIT : AudioFormat.ENCODING_PCM_8BIT;
+		int minimum = AudioRecord.getMinBufferSize(rate, layout, format);
+		if (minimum <= 0) return null;
+		for (int source : new int[]{AudioSource.MIC, AudioSource.VOICE_RECOGNITION, AudioSource.DEFAULT}) {
 			try {
-				mRecorder = new AudioRecord(AudioSource.MIC, rate, channelConfig, encodingConfig, minBufferSize);
-				mRecorderBufferSize = minBufferSize;
-			} catch (IllegalArgumentException e) {
-				Log.i("SDL", "SDL: error: failed to open MIC recording device!");
-				try {
-					mRecorder = new AudioRecord(AudioSource.VOICE_RECOGNITION, rate, channelConfig, encodingConfig, minBufferSize);
-					mRecorderBufferSize = minBufferSize;
-				} catch (IllegalArgumentException eee) {
-					Log.i("SDL", "SDL: error: failed to open VOICE_RECOGNITION recording device!");
-					try {
-						mRecorder = new AudioRecord(AudioSource.DEFAULT, rate, channelConfig, encodingConfig, minBufferSize);
-						mRecorderBufferSize = minBufferSize;
-					} catch (IllegalArgumentException eeee) {
-						Log.i("SDL", "SDL: error: failed to open DEFAULT recording device!");
-						return null;
-					}
+				AudioRecord input = new AudioRecord(source, rate, layout, format, Math.max(bufsize * 8, minimum));
+				if (input.getState() != AudioRecord.STATE_INITIALIZED) {
+					input.release();
+					continue;
 				}
+				recording = new RecordingThread(input, bufsize);
+				recording.start();
+				return recording.buffer;
+			} catch (IllegalArgumentException unavailable) {
+				Log.w("SDL", "Unsupported audio source " + source, unavailable);
+			} catch (SecurityException denied) {
+				return null;
 			}
 		}
-		else
-		{
-			Log.i("SDL", "SDL: reusing old recording device");
-		}
-		mRecordThread.startRecording();
-		return mRecordThread.mRecordBuffer;
+		return null;
 	}
 
 	private void stopRecording()
 	{
-		if( mRecordThread == null || mRecordThread.isStopped() )
-		{
-			Log.i("SDL", "SDL: error: application already closed audio recording device");
-			return;
-		}
-		mRecordThread.stopRecording();
-		Log.i("SDL", "SDL: app closed recording device");
+		if (recording == null) return;
+		recording.cancel();
+		recording = null;
 	}
 
-	private class RecordingThread extends Thread
+	// Only the capture thread operates the recorder. Focus changes never wait for a read.
+	private final class RecordingThread extends Thread
 	{
-		private boolean stopped = true;
-		byte[] mRecordBuffer;
-		private Semaphore waitStarted = new Semaphore(0);
-		private boolean sleep = false;
+		private final AudioRecord input;
+		private final byte[] buffer;
+		private volatile boolean cancelled;
 
-		RecordingThread()
-		{
-			super();
+		RecordingThread(AudioRecord input, int size) {
+			super("SDL capture");
+			this.input = input;
+			buffer = new byte[size];
 		}
 
-		void init(int bufsize)
-		{
-			if( mRecordBuffer == null || mRecordBuffer.length != bufsize )
-				mRecordBuffer = new byte[bufsize];
+		// SDL releases its JNI buffer reference when stopRecording returns.
+		synchronized void cancel() { cancelled = true; }
+
+		private synchronized void deliver() {
+			if (!cancelled && playing) nativeAudioRecordCallback();
 		}
 
-		public void run()
-		{
-			while( true )
-			{
-				waitStarted.acquireUninterruptibly();
-				waitStarted.drainPermits();
-				stopped = false;
-				sleep = false;
-
-				while( !sleep )
-				{
-					int got = mRecorder.read(mRecordBuffer, 0, mRecordBuffer.length);
-					if( got != mRecordBuffer.length )
-					{
-						// Audio is stopped here, sleep a bit.
-						try{
-							Thread.sleep(1000);
-						} catch (InterruptedException e) {}
+		@Override public void run() {
+			int offset = 0;
+			try {
+				while (!cancelled) {
+					boolean active = input.getRecordingState() == AudioRecord.RECORDSTATE_RECORDING;
+					if (!playing) {
+						if (active) input.stop();
+						offset = 0;
+						SystemClock.sleep(20);
+						continue;
 					}
-					else
-					{
-						//Log.i("SDL", "SDL: nativeAudioRecordCallback with len " + mRecordBuffer.length);
-						nativeAudioRecordCallback();
-						//Log.i("SDL", "SDL: nativeAudioRecordCallback returned");
+					if (!active) input.startRecording();
+					int count = input.read(buffer, offset, buffer.length - offset, AudioRecord.READ_NON_BLOCKING);
+					if (count < 0) break;
+					if (count == 0) {
+						SystemClock.sleep(5);
+						continue;
+					}
+					offset += count;
+					if (offset == buffer.length) {
+						deliver();
+						offset = 0;
 					}
 				}
-
-				stopped = true;
-				mRecorder.stop();
+			} catch (IllegalStateException | SecurityException unavailable) {
+				Log.w("SDL", "Microphone no longer available", unavailable);
+			} finally {
+				input.release();
 			}
-		}
-
-		public void startRecording()
-		{
-			mRecorder.startRecording();
-			waitStarted.release();
-		}
-		public void stopRecording()
-		{
-			sleep = true;
-			while( !stopped )
-			{
-				try{
-					Thread.sleep(100);
-				} catch (InterruptedException e) {}
-			}
-		}
-		public void pauseRecording()
-		{
-			if( !stopped )
-				mRecorder.stop();
-		}
-		public void resumeRecording()
-		{
-			if( !stopped )
-				mRecorder.startRecording();
-		}
-		public boolean isStopped()
-		{
-			return stopped;
 		}
 	}
 

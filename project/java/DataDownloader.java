@@ -21,48 +21,23 @@ freely, subject to the following restrictions:
 
 package net.sourceforge.clonekeenplus;
 
-import android.app.Activity;
 import android.content.Context;
-import android.os.Bundle;
-import android.view.MotionEvent;
-import android.view.KeyEvent;
-import android.view.Window;
-import android.view.WindowManager;
-import android.os.Environment;
-import android.view.View;
-
+import android.content.Intent;
+import android.content.res.Resources;
+import android.os.storage.OnObbStateChangeListener;
+import android.os.storage.StorageManager;
+import android.text.SpannedString;
+import android.util.Log;
 import android.widget.TextView;
-import java.net.URLConnection;
+import java.io.*;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.security.cert.*;
-import java.security.SecureRandom;
-import javax.net.ssl.HostnameVerifier;
-import javax.net.ssl.HttpsURLConnection;
-import java.util.zip.*;
-import java.io.*;
-import android.util.Log;
-
-import java.io.BufferedInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-
-import android.content.Context;
-import android.content.res.Resources;
+import java.net.URLConnection;
 import java.util.Arrays;
-import android.text.SpannedString;
-import android.app.AlertDialog;
-import android.content.DialogInterface;
-import android.content.Intent;
-
-import android.Manifest;
-import android.content.pm.PackageManager;
-
-import android.os.storage.StorageManager;
-import android.os.storage.OnObbStateChangeListener;
-import android.content.res.AssetManager;
-import android.content.pm.PackageManager;
-import android.content.pm.ApplicationInfo;
+import java.util.zip.CRC32;
+import java.util.zip.CheckedInputStream;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 class CountingInputStream extends BufferedInputStream
 {
@@ -344,52 +319,18 @@ class DataDownloader extends Thread
 			}
 			else if( url.indexOf("obb:") == 0 || url.indexOf("mnt:") == 0 ) // APK expansion file provided by Google Play
 			{
-				boolean tmpMountObb = ( url.indexOf("mnt:") == 0 );
-				url = getObbFilePath(url);
-				InputStream stream1 = null;
-
-				try {
-					stream1 = new FileInputStream(url);
-					stream1.read();
-					stream1.close();
-					Log.i("SDL", "Fetching file from expansion: " + url);
+				// App-owned OBB storage needs no broad storage permission on minSdk 24.
+				File directory = Parent.getObbDir();
+				String packageName = Parent.getPackageName();
+				File expansion = new File(directory, url.substring(4) + "." + packageName + ".obb");
+				if (directory != null && expansion.isFile() && expansion.canRead() && expansion.length() > 0) {
 					FileInExpansion = true;
-					MountObb = tmpMountObb;
+					MountObb = url.startsWith("mnt:");
+					url = expansion.getAbsolutePath();
 					break;
-				} catch( IOException ee ) {
-					Log.i("SDL", "Failed to open file, requesting storage read permission: " + url);
-
-					if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M)
-					{
-						int permissionCheck = Parent.checkSelfPermission(Manifest.permission.READ_EXTERNAL_STORAGE);
-						if (permissionCheck != PackageManager.PERMISSION_GRANTED && !Parent.readExternalStoragePermissionDialogAnswered)
-						{
-							Parent.requestPermissions(new String[]{Manifest.permission.READ_EXTERNAL_STORAGE}, 0);
-							while( !Parent.readExternalStoragePermissionDialogAnswered )
-							{
-								try{ Thread.sleep(300); } catch (InterruptedException e) {}
-							}
-						}
-					}
-				} catch( Exception eee ) {
-					Log.i("SDL", "Failed to open file: " + url);
-					downloadUrlIndex++;
-					continue;
 				}
-
-				try {
-					stream1 = new FileInputStream(url);
-					stream1.read();
-					stream1.close();
-					Log.i("SDL", "Fetching file from expansion: " + url);
-					FileInExpansion = true;
-					MountObb = tmpMountObb;
-					break;
-				} catch( Exception eee ) {
-					Log.i("SDL", "Failed to open file: " + url);
-					downloadUrlIndex++;
-					continue;
-				}
+				downloadUrlIndex++;
+				continue;
 			}
 			else if( url.indexOf("http://") == -1 && url.indexOf("https://") == -1 ) // File inside assets
 			{
@@ -865,13 +806,6 @@ class DataDownloader extends Thread
 	{
 		return outFilesDir + "/" + filename;
 	};
-
-	private String getObbFilePath(final String url)
-	{
-		// "obb:" or "mnt:" - same length
-		return Environment.getExternalStorageDirectory().getAbsolutePath() + "/Android/obb/" +
-				Parent.getPackageName() + "/" + url.substring("obb:".length()) + "." + Parent.getPackageName() + ".obb";
-	}
 
 	public StatusWriter Status;
 	public boolean DownloadComplete = false;

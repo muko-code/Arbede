@@ -21,14 +21,7 @@ freely, subject to the following restrictions:
 
 package net.sourceforge.clonekeenplus;
 
-import android.app.Activity;
 import android.content.Context;
-import android.os.Bundle;
-import android.view.MotionEvent;
-import android.view.KeyEvent;
-import android.view.Window;
-import android.view.WindowManager;
-import android.widget.TextView;
 import android.util.Log;
 import java.io.*;
 import android.app.AlertDialog;
@@ -37,44 +30,11 @@ import android.os.Environment;
 import android.os.StatFs;
 import java.util.Locale;
 import java.util.ArrayList;
-import java.util.Arrays;
-import java.util.zip.GZIPInputStream;
-import java.util.Collections;
-import android.content.Context;
-import android.content.res.Configuration;
-import android.content.res.Resources;
-import java.lang.String;
-import android.graphics.Matrix;
-import android.graphics.RectF;
-import android.view.ViewGroup;
-import android.widget.ImageView;
-import android.widget.FrameLayout;
-import android.graphics.drawable.BitmapDrawable;
-import android.graphics.BitmapFactory;
-import android.graphics.Bitmap;
-import android.widget.TextView;
-import android.widget.EditText;
-import android.widget.ScrollView;
-import android.widget.Button;
-import android.view.View;
-import android.widget.LinearLayout;
-import android.text.Editable;
-import android.text.SpannedString;
 import android.content.Intent;
-import android.app.PendingIntent;
-import android.app.AlarmManager;
 import android.util.DisplayMetrics;
 import android.net.Uri;
-import java.util.concurrent.Semaphore;
-import java.util.Arrays;
-import android.graphics.Color;
-import android.hardware.SensorEventListener;
-import android.hardware.SensorEvent;
-import android.hardware.Sensor;
-import android.widget.Toast;
 import android.content.pm.PackageManager;
 import android.os.Build;
-import android.content.Intent;
 import android.content.pm.PackageInfo;
 
 
@@ -692,10 +652,8 @@ public class Settings
 		nativeSetEnv( "ANDROID_PACKAGE_NAME", p.getPackageName() );
 		nativeSetEnv( "ANDROID_PACKAGE_PATH", p.getPackageCodePath() );
 		nativeSetEnv( "ANDROID_MY_OWN_APP_FILE", p.getPackageResourcePath() ); // This may be different from p.getPackageCodePath() on multi-user systems, but should still be the same .apk file
-		nativeSetEnv( "ANDROID_OBB_DIR", Environment.getExternalStorageDirectory().getAbsolutePath() + "/Android/obb/" + p.getPackageName() );
-		try {
-			nativeSetEnv( "ANDROID_OBB_DIR", p.getObbDir().getAbsolutePath() );
-		} catch (Exception eeeeeee) {}
+		File obb = p.getObbDir();
+		if (obb != null) nativeSetEnv("ANDROID_OBB_DIR", obb.getAbsolutePath());
 		if( p.ObbMountPath != null )
 		{
 			nativeSetEnv( "ANDROID_OBB_MOUNT_DIR", p.ObbMountPath );
@@ -785,13 +743,8 @@ public class Settings
 			@Override
 			public String path(final Context p)
 			{
-				if( p.getExternalFilesDir(null) == null )
-				{
-					if( Environment.getExternalStorageDirectory() == null )
-						return "/sdcard/Android/data/" + p.getPackageName() + "/files";
-					return Environment.getExternalStorageDirectory().getAbsolutePath() + "/Android/data/" + p.getPackageName() + "/files";
-				}
-				return p.getExternalFilesDir(null).getAbsolutePath();
+				File external = p.getExternalFilesDir(null);
+				return (external != null ? external : p.getFilesDir()).getAbsolutePath();
 			}
 			@Override
 			public void setEnv(final Context p)
@@ -996,6 +949,5 @@ public class Settings
 	public static native void nativeSetTouchscreenCalibration(int x1, int y1, int x2, int y2);
 	// libsdl_native_helpers.so, exists in both versions
 	public static native void  nativeSetEnv(final String name, final String value);
-	public static native int   nativeChmod(final String name, int mode);
 	public static native void  nativeChdir(final String dir);
 }

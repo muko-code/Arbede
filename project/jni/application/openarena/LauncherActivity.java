@@ -70,10 +70,18 @@ public final class LauncherActivity extends Activity {
     private String query = "", pending;
     private TextView roomAddress;
     private boolean starting;
+    private Object backCallback;
 
     @Override public void onCreate(Bundle state) {
         report = CrashReport.install(getFilesDir());
         super.onCreate(state);
+        if (Build.VERSION.SDK_INT >= 30) getWindow().setDecorFitsSystemWindows(false);
+        if (Build.VERSION.SDK_INT >= 33) {
+            android.window.OnBackInvokedCallback callback = this::navigateBack;
+            getOnBackInvokedDispatcher().registerOnBackInvokedCallback(
+                    android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT, callback);
+            backCallback = callback;
+        }
         // Make the previous trace available even if the layout or catalog fails again.
         if (!showCrash()) initializeMenu();
     }
@@ -132,9 +140,10 @@ public final class LauncherActivity extends Activity {
         View root = findViewById(R.id.arbede_root);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             if (Build.VERSION.SDK_INT >= 30) {
-                android.graphics.Insets safe = insets.getInsets(WindowInsets.Type.displayCutout()
-                        | WindowInsets.Type.ime() | WindowInsets.Type.systemBars());
-                view.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                android.graphics.Insets safe = insets.getInsetsIgnoringVisibility(
+                        WindowInsets.Type.displayCutout() | WindowInsets.Type.systemBars());
+                int keyboard = insets.getInsets(WindowInsets.Type.ime()).bottom;
+                view.setPadding(safe.left, safe.top, safe.right, Math.max(safe.bottom, keyboard));
             } else if (Build.VERSION.SDK_INT >= 28 && insets.getDisplayCutout() != null) {
                 android.view.DisplayCutout safe = insets.getDisplayCutout();
                 view.setPadding(safe.getSafeInsetLeft(), safe.getSafeInsetTop(),
@@ -162,7 +171,21 @@ public final class LauncherActivity extends Activity {
         resizeRail();
     }
 
+    private void navigateBack() {
+        if (crashDialog != null || content == null) return;
+        if (page == 0) {
+            finish();
+            return;
+        }
+        page = 0;
+        prefs.edit().putInt("page", page).apply();
+        render();
+    }
+
     @Override protected void onDestroy() {
+        if (Build.VERSION.SDK_INT >= 33 && backCallback != null)
+            getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
+                    (android.window.OnBackInvokedCallback) backCallback);
         if (crashDialog != null) crashDialog.dismiss();
         super.onDestroy();
     }
@@ -234,7 +257,7 @@ public final class LauncherActivity extends Activity {
     }
 
     private void start(String route) {
-        if (starting) return;
+        if (starting || pending != null) return;
         if (JOIN.equals(route) && !address(get("ip").trim())) {
             toast("Geçerli bir IPv4 adresi girin. Örnek 192.168.1.5:27960");
             return;
@@ -247,9 +270,25 @@ public final class LauncherActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 37 && local
                 && checkSelfPermission(LOCAL_NETWORK) != PackageManager.PERMISSION_GRANTED) {
             pending = route;
-            requestPermissions(new String[]{LOCAL_NETWORK}, 1);
+            new AlertDialog.Builder(this)
+                    .setTitle("Yerel ağ erişimi")
+                    .setMessage("Aynı ağdaki oyunculara bağlanmak veya oda kurmak için yerel ağ izni gerekiyor.")
+                    .setNegativeButton("Vazgeç", (dialog, button) -> pending = null)
+                    .setOnCancelListener(dialog -> pending = null)
+                    .setPositiveButton("Devam et", (dialog, button) -> {
+                        try {
+                            requestPermissions(new String[]{LOCAL_NETWORK}, 1);
+                        } catch (SecurityException | IllegalArgumentException denied) {
+                            pending = null;
+                            toast("Yerel ağ izni istenemedi. Uygulama izinlerini kontrol edin.");
+                        }
+                    }).show();
             return;
         }
+        launch(route);
+    }
+
+    private void launch(String route) {
         starting = true;
         Intent game = new Intent(this, MainActivity.class);
         Bundle options = new Bundle();
@@ -270,7 +309,9 @@ public final class LauncherActivity extends Activity {
         if (code != 1 || pending == null) return;
         String route = pending;
         pending = null;
-        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED) start(route);
+        if (permissions.length > 0 && LOCAL_NETWORK.equals(permissions[0])
+                && results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED
+                && checkSelfPermission(LOCAL_NETWORK) == PackageManager.PERMISSION_GRANTED) launch(route);
         else toast("LAN bağlantısı için yerel ağ izni gerekiyor.");
     }
 

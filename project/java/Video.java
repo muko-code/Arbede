@@ -22,53 +22,29 @@ freely, subject to the following restrictions:
 package net.sourceforge.clonekeenplus;
 
 import javax.microedition.khronos.opengles.GL10;
-import javax.microedition.khronos.opengles.GL11;
-import javax.microedition.khronos.opengles.GL11Ext;
 
 import javax.microedition.khronos.egl.EGL10;
-import javax.microedition.khronos.egl.EGL11;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.egl.EGLContext;
 import javax.microedition.khronos.egl.EGLDisplay;
 import javax.microedition.khronos.egl.EGLSurface;
 
-import java.io.File;
 import java.io.InputStream;
-import java.util.concurrent.locks.ReentrantLock;
 import java.lang.reflect.Method;
-import java.util.LinkedList;
-import java.nio.ByteBuffer;
-import java.nio.ByteOrder;
 import java.util.zip.GZIPInputStream;
 
-import android.os.Bundle;
 import android.os.Build;
-import android.os.Environment;
 import android.util.DisplayMetrics;
 import android.util.Log;
 import android.content.Context;
-import android.content.res.Resources;
-import android.content.res.AssetManager;
 import android.app.Activity;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
 import android.view.InputDevice;
-import android.view.Window;
-import android.view.WindowManager;
-import android.widget.TextView;
 import android.widget.Toast;
-import android.graphics.Bitmap;
-import android.graphics.drawable.BitmapDrawable;
-import android.app.PendingIntent;
-import android.app.AlarmManager;
 import android.content.Intent;
-import android.view.View;
-import android.view.Display;
 import android.net.Uri;
-import android.Manifest;
-import android.content.pm.PackageManager;
 import android.hardware.input.InputManager;
-import android.graphics.Rect;
 
 
 abstract class DifferentTouchInput
@@ -631,13 +607,6 @@ class DemoRenderer extends GLSurfaceView_SDL.Renderer
 	public void onSurfaceChanged(GL10 gl, int w, int h)
 	{
 		Log.i("SDL", "libSDL: DemoRenderer.onSurfaceChanged(): paused " + mPaused + " mFirstTimeStart " + mFirstTimeStart + " w " + w + " h " + h);
-		if( w < h && Globals.HorizontalOrientation )
-		{
-			// Sometimes when Android awakes from lockscreen, portrait orientation is kept
-			int x = w;
-			w = h;
-			h = x;
-		}
 		mWidth = w - w % 2;
 		mHeight = h - h % 2;
 		mGl = gl;
@@ -664,15 +633,6 @@ class DemoRenderer extends GLSurfaceView_SDL.Renderer
 					return; // Avoid running this function multiple times in a row
 				int ww = w - w % 2;
 				int hh = h - h % 2;
-				View topView = context.getWindow().peekDecorView();
-				if (topView != null && Globals.ImmersiveMode)
-				{
-					ww = topView.getWidth() - topView.getWidth() % 2;
-					hh = topView.getHeight() - topView.getHeight() % 2;
-				}
-
-				Display display = context.getWindowManager().getDefaultDisplay();
-
 				if (mWidth != 0 && mHeight != 0 && (mWidth != ww || mHeight != hh))
 				{
 					Log.i("SDL", "libSDL: DemoRenderer.onWindowResize(): screen size changed from " + mWidth + "x" + mHeight + " to " + ww + "x" + hh);
@@ -706,7 +666,7 @@ class DemoRenderer extends GLSurfaceView_SDL.Renderer
 		mGlContextLost = false;
 
 		if( Globals.CompatibilityHacksStaticInit )
-			MainActivity.LoadApplicationLibrary(context);
+			MainActivity.LoadApplicationLibrary();
 		while( !MainActivity.ApplicationLibraryLoaded )
 			try { Thread.sleep(200); } catch (InterruptedException eeee) {}
 
@@ -1075,17 +1035,14 @@ class DemoGLSurfaceView extends GLSurfaceView_SDL {
 		return true;
 	}
 
-	// Android 16 enables predictive back by default for targetSdk 36 and higher,
-	// and then KEYCODE_BACK is no longer delivered to onKeyDown()/onKeyUp().
-	// MainActivity calls this from its OnBackInvokedCallback instead.
-	// Returns false when the app did not handle the key, so the caller can fall
-	// back to the default behaviour, the same way super.onKeyUp() would.
-	public boolean deliverBackKey()
+	public void deliverBackKey()
 	{
-		if( nativeKey( KeyEvent.KEYCODE_BACK, 1, 0, 0 ) == 0 )
-			return false;
-		nativeKey( KeyEvent.KEYCODE_BACK, 0, 0, 0 );
-		return true;
+		int key = KeyEvent.KEYCODE_BACK;
+		if (nativeKey(key, 1, 0, 0) == 0) {
+			key = KeyEvent.KEYCODE_ESCAPE;
+			nativeKey(key, 1, 0, 0);
+		}
+		nativeKey(key, 0, 0, 0);
 	}
 
 	@Override

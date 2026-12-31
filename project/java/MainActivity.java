@@ -22,10 +22,8 @@ freely, subject to the following restrictions:
 package net.sourceforge.clonekeenplus;
 
 import android.app.Activity;
-import android.app.Service;
 import android.content.Context;
 import android.os.Bundle;
-import android.os.IBinder;
 import android.view.MotionEvent;
 import android.view.KeyEvent;
 import android.view.Window;
@@ -34,78 +32,41 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.TextView;
 import android.widget.EditText;
-import android.text.Editable;
 import android.widget.Button;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.FrameLayout;
 import android.widget.RelativeLayout;
 import androidx.constraintlayout.widget.ConstraintLayout;
-import androidx.constraintlayout.widget.Guideline;
 import androidx.constraintlayout.widget.ConstraintSet;
 import android.graphics.drawable.Drawable;
-import android.graphics.Color;
 import android.content.res.Configuration;
 import android.content.pm.ApplicationInfo;
-import android.app.Notification;
-import android.app.NotificationManager;
-import android.app.PendingIntent;
 import android.content.Intent;
 import android.view.View.OnKeyListener;
-import android.view.MenuItem;
-import android.view.Menu;
 import android.view.Gravity;
-import android.text.method.TextKeyListener;
 import java.util.LinkedList;
-import java.io.SequenceInputStream;
-import java.io.BufferedInputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.io.FileOutputStream;
-import java.io.File;
-import java.io.FileInputStream;
-import java.util.zip.ZipEntry;
-import java.util.zip.ZipInputStream;
-import java.util.zip.CheckedInputStream;
-import java.util.zip.CRC32;
-import java.util.Set;
 import android.text.SpannedString;
-import java.io.BufferedReader;
-import java.io.BufferedInputStream;
-import java.io.InputStreamReader;
 import android.view.inputmethod.InputMethodManager;
 import android.content.pm.PackageInfo;
 import android.content.pm.PackageManager;
-import android.os.Handler;
-import android.os.Message;
 import android.os.SystemClock;
 import java.util.concurrent.Semaphore;
 import android.content.pm.ActivityInfo;
 import android.view.Display;
-import android.util.DisplayMetrics;
 import android.text.InputType;
 import android.util.Log;
 import android.view.Surface;
 import android.app.ProgressDialog;
 import android.app.KeyguardManager;
-import android.view.ViewTreeObserver;
-import android.graphics.Rect;
-import android.view.InputDevice;
 import android.inputmethodservice.KeyboardView;
 import android.inputmethodservice.Keyboard;
-import android.app.Notification;
-import android.app.PendingIntent;
 import java.util.TreeSet;
 import android.app.UiModeManager;
 import android.Manifest;
-import android.content.pm.PermissionInfo;
 import java.util.Arrays;
-import java.util.zip.ZipFile;
-import java.util.ArrayList;
 import android.os.Environment;
 import android.net.Uri;
-import androidx.core.view.WindowCompat;
 
 
 public class MainActivity extends Activity
@@ -277,7 +238,7 @@ public class MainActivity extends Activity
 					p.runOnUiThread(cb);
 					loaded.acquireUninterruptibly();
 					if(!Globals.CompatibilityHacksStaticInit)
-						p.LoadApplicationLibrary(p);
+						LoadApplicationLibrary();
 				}
 
 				if( !Settings.settingsChanged )
@@ -297,21 +258,25 @@ public class MainActivity extends Activity
 			}
 		};
 		(new Thread(new Callback(this))).start();
-		if( Globals.CreateService )
+		if (Globals.CreateService && DummyService.notificationsAllowed(this))
 		{
 			Log.v("SDL", "Starting dummy service - displaying notification");
 			Intent intent = new Intent(this, DummyService.class);
-			startService(intent);
+			try {
+				startService(intent);
+			} catch (SecurityException | IllegalStateException denied) {
+				Log.w("SDL", "Service unavailable", denied);
+			}
 		}
 		cloudSave = new CloudSave(this);
-		// Request SD card permission right during start, because game devs don't care about runtime permissions and stuff
 		try
 		{
-			if( Globals.AccessSdCard && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.M )
+			if (Globals.AccessSdCard)
 			{
 				PackageInfo info = getPackageManager().getPackageInfo(getPackageName(), PackageManager.GET_PERMISSIONS | PackageManager.GET_META_DATA);
 				Log.v("SDL", "SD card permission 1: " + getPackageName() + " perms " + info.requestedPermissions + " name " + info.packageName + " ver " + info.versionName);
-				if( info.requestedPermissions != null && Arrays.asList(info.requestedPermissions).contains(Manifest.permission.WRITE_EXTERNAL_STORAGE) )
+				if (android.os.Build.VERSION.SDK_INT <= 29 && info.requestedPermissions != null
+						&& Arrays.asList(info.requestedPermissions).contains(Manifest.permission.WRITE_EXTERNAL_STORAGE))
 				{
 					Log.v("SDL", "SD card permission 4 (WRITE): REQUEST");
 					int permissionCheck = checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE);
@@ -394,7 +359,9 @@ public class MainActivity extends Activity
 			{
 				if( Globals.AutoDetectOrientation )
 					Globals.HorizontalOrientation = isCurrentOrientationHorizontal();
-				while( isCurrentOrientationHorizontal() != Globals.HorizontalOrientation ||
+				// A resized window may never match the requested orientation.
+				int retries = 4;
+				while( (!isInMultiWindowMode() && retries-- > 0 && isCurrentOrientationHorizontal() != Globals.HorizontalOrientation) ||
 						((KeyguardManager)getSystemService(Context.KEYGUARD_SERVICE)).inKeyguardRestrictedInputMode() )
 				{
 					Log.d("SDL", "libSDL: Waiting for screen orientation to change to " + (Globals.HorizontalOrientation ? "landscape" : "portrait") + ", and for disabling lockscreen mode");
@@ -406,27 +373,9 @@ public class MainActivity extends Activity
 						Log.i("SDL", "libSDL: Application paused, cancelling SDL initialization until it will be brought to foreground");
 						return;
 					}
-					DimSystemStatusBar.dim(_videoLayout, getWindow());
 				}
-				runOnUiThread(new Runnable()
-				{
-					public void run()
-					{
-						// Hide navigation buttons, and sleep a bit so OS will process the event.
-						// Do not check the display size in a loop - we may have several displays of different sizes,
-						// so app may stuck in infinite loop
-						DisplayMetrics dm = new DisplayMetrics();
-						getWindowManager().getDefaultDisplay().getMetrics(dm);
-						if( android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT && Globals.ImmersiveMode &&
-							(_videoLayout.getHeight() != dm.widthPixels || _videoLayout.getWidth() != dm.heightPixels) )
-						{
-							DimSystemStatusBar.dim(_videoLayout, getWindow());
-							try {
-								Thread.sleep(300);
-							} catch( Exception e ) {}
-						}
-						initSDLInternal();
-					}
+				runOnUiThread(() -> {
+					if (!_isPaused && !isFinishing() && !isDestroyed()) initSDLInternal();
 				});
 			}
 		})).start();
@@ -454,6 +403,7 @@ public class MainActivity extends Activity
 		mGLView = new DemoGLSurfaceView(this);
 		SetLayerType.get().setLayerType(mGLView);
 		registerBackInvokedCallback();
+		if (resumed) mAudioThread.foreground(true);
 		// Add TV screen borders, if needed
 		if( isRunningOnOUYA() && Globals.TvBorders )
 		{
@@ -536,67 +486,18 @@ public class MainActivity extends Activity
 			_ad.getView().setLayoutParams(new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.RIGHT));
 		}
 		DimSystemStatusBar.dim(_videoLayout, getWindow());
-		//DimSystemStatusBar.dim(mGLView, getWindow());
 
-		Rect r = new Rect();
-		_videoLayout.getWindowVisibleDisplayFrame(r);
-		mGLView.nativeScreenVisibleRect(r.left, r.top, r.right, r.bottom);
-		_videoLayout.getViewTreeObserver().addOnGlobalLayoutListener(new ViewTreeObserver.OnGlobalLayoutListener()
-		{
-			public void onGlobalLayout()
-			{
-				final Rect r = new Rect();
-				//_videoLayout.getWindowVisibleDisplayFrame(r);
-				final int xy[] = new int[] { 0, 0 };
-				_videoLayout.getLocationInWindow(xy);
-				r.left = xy[0];
-				r.top = xy[1];
-				r.right = r.left + _videoLayout.getWidth();
-				r.bottom = r.top + _videoLayout.getHeight();
-				//boolean cutoutLeft = false, cutoutTop = false;
-				if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P && Globals.ImmersiveMode)
-				{
-					if (getWindow().getDecorView() != null && getWindow().getDecorView().getRootWindowInsets() != null &&
-						getWindow().getDecorView().getRootWindowInsets().getDisplayCutout() != null)
-					{
-						android.view.DisplayCutout cutout = getWindow().getDecorView().getRootWindowInsets().getDisplayCutout();
-						Log.v("SDL", "Detected display cutout");
-						// TODO: do something with it
-						//if (cutout.getBoundingRectLeft().width() > 0)
-						//	cutoutLeft = true;
-						//if (cutout.getBoundingRectTop().height() > 0)
-						//	cutoutTop = true;
-					}
-				}
-				final int heightDiff = _videoLayout.getRootView().getHeight() - _videoLayout.getHeight(); // Take system bar into consideration
-				final int widthDiff = _videoLayout.getRootView().getWidth() - _videoLayout.getWidth(); // Nexus 5 has system bar at the right side
-				Log.v("SDL", "Main window visible region changed: " + r.left + ":" + r.top + ":" + r.width() + ":" + r.height() + " -> " +
-						(r.left + widthDiff) + ":" + (r.top + heightDiff) + ":" + r.width() + ":" + r.height());
-				Log.v("SDL", "videoLayout: " + _videoLayout.getLeft() + ":" + _videoLayout.getTop() + ":" + _videoLayout.getWidth() + ":" + _videoLayout.getHeight() +
-						" videoLayout.getRootView() " + _videoLayout.getRootView().getLeft() + ":" + _videoLayout.getRootView().getTop() + ":" +
-						_videoLayout.getRootView().getWidth() + ":" + _videoLayout.getRootView().getHeight());
-				_videoLayout.postDelayed( new Runnable()
-				{
-					public void run()
-					{
-						DimSystemStatusBar.dim(_videoLayout, getWindow());
-						mGLView.nativeScreenVisibleRect(r.left + widthDiff, r.top + heightDiff, r.width(), r.height());
-					}
-				}, 300 );
-				_videoLayout.postDelayed( new Runnable()
-				{
-					public void run()
-					{
-						DimSystemStatusBar.dim(_videoLayout, getWindow());
-						mGLView.nativeScreenVisibleRect(r.left + widthDiff, r.top + heightDiff, r.width(), r.height());
-					}
-				}, 600 );
-			}
+		// Touch events and the visible rectangle use the same surface-local origin.
+		mGLView.addOnLayoutChangeListener((view, l, t, r, b, ol, ot, or, ob) -> {
+			if (r > l && b > t)
+				DemoGLSurfaceView.nativeScreenVisibleRect(0, 0, r - l, b - t);
 		});
 	}
 
 	@Override
 	protected void onPause() {
+		resumed = false;
+		if (mAudioThread != null) mAudioThread.foreground(false);
 		if( downloader != null )
 		{
 			synchronized( downloader )
@@ -607,18 +508,17 @@ public class MainActivity extends Activity
 		_isPaused = true;
 		if( mGLView != null )
 			mGLView.onPause();
-		//if( _ad.getView() != null )
-		//	_ad.getView().onPause();
 		super.onPause();
 	}
 
 	@Override
 	protected void onResume() {
 		super.onResume();
+		resumed = true;
+		if (mGLView != null) mAudioThread.foreground(true);
 		if( mGLView != null )
 		{
 			DimSystemStatusBar.dim(_videoLayout, getWindow());
-			//DimSystemStatusBar.dim(mGLView, getWindow());
 			mGLView.onResume();
 		}
 		else
@@ -633,8 +533,6 @@ public class MainActivity extends Activity
 				}
 			}
 		}
-		//if( _ad.getView() != null )
-		//	_ad.getView().onResume();
 		_isPaused = false;
 		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
 		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
@@ -645,32 +543,15 @@ public class MainActivity extends Activity
 	@Override
 	public void onWindowFocusChanged (boolean hasFocus) {
 		super.onWindowFocusChanged(hasFocus);
-		Log.i("SDL", "libSDL: onWindowFocusChanged: " + hasFocus + " - sending onPause/onResume");
-		if (hasFocus == false)
-		{
-			onPause();
-		}
-		else
-		{
-			onResume();
-		}
+		if (hasFocus && mGLView != null && !_isPaused)
+			DimSystemStatusBar.dim(_videoLayout, getWindow());
 	}
 
-	public boolean isPaused()
-	{
-		return _isPaused;
-	}
-
-	// Predictive back is opt-in on Android 13 and 14, where our callback stays
-	// dormant and KEYCODE_BACK keeps arriving at DemoGLSurfaceView.onKeyUp().
-	// Android 16 turns it on by default for targetSdk 36 and higher, and then
-	// the key never reaches the view, so the back button silently stops working
-	// - it cannot close the on-screen keyboard or leave the app anymore.
 	private Object backInvokedCallback = null;
 
 	private void registerBackInvokedCallback()
 	{
-		if( android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.TIRAMISU )
+		if (android.os.Build.VERSION.SDK_INT < 33 || backInvokedCallback != null)
 			return;
 		android.window.OnBackInvokedCallback callback = new android.window.OnBackInvokedCallback()
 		{
@@ -686,32 +567,26 @@ public class MainActivity extends Activity
 
 	private void unregisterBackInvokedCallback()
 	{
-		if( backInvokedCallback == null )
+		if (android.os.Build.VERSION.SDK_INT < 33 || backInvokedCallback == null)
 			return;
 		getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(
 			(android.window.OnBackInvokedCallback) backInvokedCallback );
 		backInvokedCallback = null;
 	}
 
-	// Mirrors the KEYCODE_BACK branch of DemoGLSurfaceView.onKeyUp().
-	// The mouse button case is not handled here: a right click remapped to BACK
-	// still arrives as a key event, so onKeyUp() keeps taking care of it.
-	void handleBackInvoked()
+	private void handleBackInvoked()
 	{
-		if( keyboardWithoutTextInputShown )
-		{
-			showScreenKeyboardWithoutTextInputField(0); // Hide keyboard
-			return;
-		}
-		if( mGLView != null && mGLView.deliverBackKey() )
-			return;
-		finish();
+		if (keyboardWithoutTextInputShown || _screenKeyboard instanceof EditText)
+			hideScreenKeyboard();
+		else if (mGLView != null)
+			mGLView.deliverBackKey();
 	}
 
 	@Override
 	protected void onDestroy()
 	{
 		unregisterBackInvokedCallback();
+		if (mAudioThread != null) mAudioThread.close();
 		if( downloader != null )
 		{
 			synchronized( downloader )
@@ -722,10 +597,8 @@ public class MainActivity extends Activity
 		if( mGLView != null )
 			mGLView.exitApp();
 		super.onDestroy();
-		try{
-			Thread.sleep(2000); // The event is sent asynchronously, allow app to save it's state, and call exit() itself.
-		} catch (InterruptedException e) {}
-		System.exit(0);
+		if (mGLView == null) System.exit(0);
+		else new android.os.Handler(getMainLooper()).postDelayed(() -> System.exit(0), 2000);
 	}
 
 	@Override
@@ -736,8 +609,9 @@ public class MainActivity extends Activity
 
 	@Override
 	protected void onStop() {
-		super.onStart();
+		if (mAudioThread != null) mAudioThread.foreground(false);
 		cloudSave.onStop();
+		super.onStop();
 	}
 
 	@Override
@@ -944,8 +818,7 @@ public class MainActivity extends Activity
 					getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN);
 					_inputManager.hideSoftInputFromWindow(mGLView.getWindowToken(), 0);
 					DimSystemStatusBar.dim(_videoLayout, getWindow());
-					//DimSystemStatusBar.dim(mGLView, getWindow());
-					mGLView.captureMouse(true);
+							mGLView.captureMouse(true);
 				}
 			});
 		}
@@ -1266,202 +1139,9 @@ public class MainActivity extends Activity
 			Log.i("SDL", "libSDL: Cannot load GLESv3 or GLESv2 lib");
 		}
 
-		String [] SupportedAbis = { android.os.Build.CPU_ABI };
-		if (android.os.Build.CPU_ABI2 != null && !android.os.Build.CPU_ABI2.equals(""))
-		{
-			SupportedAbis = new String [] { android.os.Build.CPU_ABI, android.os.Build.CPU_ABI2 };
-		}
-		if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.LOLLIPOP)
-		{
-			SupportedAbis = android.os.Build.SUPPORTED_ABIS;
-		}
-		// Load all libraries
-		try
-		{
-			for(String l_unmapped : Globals.AppLibraries)
-			{
-				String l = GetMappedLibraryName(l_unmapped);
-				try
-				{
-					String libname = System.mapLibraryName(l);
-					File libpath = new File(getFilesDir().getAbsolutePath() + "/../lib/" + libname);
-					//Log.i("SDL", "libSDL: loading lib " + libpath.getAbsolutePath());
-					System.load(libpath.getPath());
-					Log.i("SDL", "libSDL: loaded lib " + libpath.getAbsolutePath());
-				}
-				catch( UnsatisfiedLinkError e )
-				{
-					//Log.i("SDL", "libSDL: error loading lib " + l + ": " + e.toString());
-					try
-					{
-						String libname = System.mapLibraryName(l);
-						File libpath = new File(getFilesDir().getAbsolutePath() + "/" + libname);
-						//Log.i("SDL", "libSDL: loading lib " + libpath.getAbsolutePath());
-						System.load(libpath.getPath());
-						Log.i("SDL", "libSDL: loaded lib " + libpath.getAbsolutePath());
-					}
-					catch( UnsatisfiedLinkError ee )
-					{
-						//Log.i("SDL", "libSDL: error loading lib " + l + ": " + ee.toString());
-						System.loadLibrary(l);
-						Log.i("SDL", "libSDL: loaded lib " + l + " from System.loadLibrary(l)");
-					}
-				}
-			}
-		}
-		catch ( UnsatisfiedLinkError e )
-		{
-			Log.i("SDL", "libSDL: Error: " + e.toString());
-		}
-
-		ZipFile myApk = null;
-		try
-		{
-			myApk = new ZipFile(getPackageResourcePath());
-		}
-		catch( IOException eeeeeeeee ) {}
-
-		ArrayList<String> a = new ArrayList<String>();
-		for( String arch: SupportedAbis )
-		{
-			a.add("binaries-" + arch + ".zip");
-		}
-		a.add("binaries.zip");
-		String [] binaryZipNames = a.toArray(new String[0]);
-
-		for( String binaryZip: binaryZipNames )
-		{
-			try {
-				InputStream in = null;
-				try
-				{
-					//Log.i("SDL", "libSDL: Trying to extract binaries from assets/" + binaryZip);
-					if( in == null )
-						in = getAssets().open(binaryZip);
-					Log.i("SDL", "libSDL: Found binaries at assets/" + binaryZip);
-				}
-				catch( Exception eee ) {}
-
-				if( binaryZip.equals("binaries.zip") )
-				{
-					for( String arch: SupportedAbis )
-					{
-						try
-						{
-							if( in == null && myApk != null )
-							{
-								//Log.i("SDL", "libSDL: Trying to extract binaries from lib/" + arch + "/" + binaryZip);
-								in = myApk.getInputStream(myApk.getEntry("lib/" + arch + "/" + binaryZip));
-								Log.i("SDL", "libSDL: Found binaries at lib/" + arch + "/" + binaryZip);
-							}
-						}
-						catch( Exception eeee ) {}
-					}
-				}
-
-				if( in == null )
-					throw new RuntimeException("libSDL: Extracting binaries failed");
-
-				ZipInputStream zip = new ZipInputStream(in);
-
-				File libDir = getFilesDir();
-				try
-				{
-					libDir.mkdirs();
-				}
-				catch( SecurityException ee ) { };
-
-				byte[] buf = new byte[16384];
-				while(true)
-				{
-					ZipEntry entry = null;
-					entry = zip.getNextEntry();
-					//if( entry != null )
-					//	Log.i("SDL", "Extracting binary " + entry.getName());
-					if( entry == null )
-					{
-						Log.i("SDL", "Extracting binaries finished");
-						break;
-					}
-					if( entry.isDirectory() )
-					{
-						File outDir = new File( libDir.getAbsolutePath() + "/" + entry.getName() );
-						if( !outDir.getCanonicalPath().startsWith(libDir.getAbsolutePath() + "/") )
-						{
-							Log.i("SDL", "Security exception: " + outDir.getCanonicalPath());
-							return;
-						}
-						if( !(outDir.exists() && outDir.isDirectory()) )
-							outDir.mkdirs();
-						continue;
-					}
-
-					OutputStream out = null;
-					String path = libDir.getAbsolutePath() + "/" + entry.getName();
-					try
-					{
-						File outDir = new File( path.substring(0, path.lastIndexOf("/") ));
-						if( !outDir.getCanonicalPath().startsWith(libDir.getAbsolutePath() + "/") )
-						{
-							Log.i("SDL", "Security exception: " + outDir.getCanonicalPath());
-							return;
-						}
-						if( !(outDir.exists() && outDir.isDirectory()) )
-							outDir.mkdirs();
-					}
-					catch( SecurityException eeeeeee ) { };
-
-					try
-					{
-						CheckedInputStream check = new CheckedInputStream( new FileInputStream(path), new CRC32() );
-						while( check.read(buf, 0, buf.length) > 0 ) {};
-						check.close();
-						if( check.getChecksum().getValue() != entry.getCrc() )
-						{
-							File ff = new File(path);
-							ff.delete();
-							throw new Exception();
-						}
-						Log.i("SDL", "File '" + path + "' exists and passed CRC check - not overwriting it");
-						continue;
-					} catch( Exception eeeeee ) { }
-
-					Log.i("SDL", "Saving to file '" + path + "'");
-					if( !(new File(path).getCanonicalPath().startsWith(libDir.getAbsolutePath() + "/")) )
-					{
-						Log.i("SDL", "Security exception: " + path);
-						return;
-					}
-
-					out = new FileOutputStream( path );
-					int len = zip.read(buf);
-					while (len >= 0)
-					{
-						if(len > 0)
-							out.write(buf, 0, len);
-						len = zip.read(buf);
-					}
-
-					out.flush();
-					out.close();
-					Settings.nativeChmod(path, 0755);
-					//String chmod[] = { "/system/bin/chmod", "0755", path };
-					//Runtime.getRuntime().exec(chmod).waitFor();
-				}
-				break;
-			}
-			catch ( Exception eee )
-			{
-				//Log.i("SDL", "libSDL: Error: " + eee.toString());
-			}
-		}
-		try
-		{
-			if (myApk != null)
-				myApk.close();
-		}
-		catch( IOException eeeeeeeeee ) {}
-	};
+		for (String library : Globals.AppLibraries)
+			System.loadLibrary(GetMappedLibraryName(library));
+	}
 
 	public static String GetMappedLibraryName(final String s)
 	{
@@ -1473,40 +1153,11 @@ public class MainActivity extends Activity
 		return s;
 	}
 
-	public static void LoadApplicationLibrary(final Context context)
+	public static void LoadApplicationLibrary()
 	{
 		Settings.nativeChdir(Globals.DataDir);
-		for(String l: Globals.AppMainLibraries)
-		{
-			Log.i("SDL", "libSDL: loading library " + l);
-			try
-			{
-				String libname = System.mapLibraryName(l);
-				File libpath = new File(context.getFilesDir().getAbsolutePath() + "/../lib/" + libname);
-				//Log.i("SDL", "libSDL: loading lib " + libpath.getAbsolutePath());
-				System.load(libpath.getPath());
-				Log.i("SDL", "libSDL: loaded library " + libpath.getPath());
-			}
-			catch( UnsatisfiedLinkError e )
-			{
-				//Log.i("SDL", "libSDL: error loading lib " + l + ": " + e.toString());
-				try
-				{
-					String libname = System.mapLibraryName(l);
-					File libpath = new File(context.getFilesDir().getAbsolutePath() + "/" + libname);
-					//Log.i("SDL", "libSDL: loading lib " + libpath.getAbsolutePath());
-					System.load(libpath.getPath());
-					Log.i("SDL", "libSDL: loaded library " + libpath.getPath());
-				}
-				catch( UnsatisfiedLinkError ee )
-				{
-					//Log.i("SDL", "libSDL: error loading lib " + l + ": " + ee.toString());
-					System.loadLibrary(l);
-					Log.i("SDL", "libSDL: loaded library " + l);
-				}
-			}
-		}
-		Log.v("SDL", "libSDL: loaded all libraries");
+		for (String library : Globals.AppMainLibraries)
+			System.loadLibrary(GetMappedLibraryName(library));
 		ApplicationLibraryLoaded = true;
 	}
 
@@ -1578,11 +1229,6 @@ public class MainActivity extends Activity
 		{
 			Log.i("SDL", "libSDL: Record audio permission: " + (grantResults[0] == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
 		}
-		if (Manifest.permission.READ_EXTERNAL_STORAGE.equals(permissions[0]))
-		{
-			Log.i("SDL", "libSDL: Read external storage permission: " + (grantResults[0] == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
-			readExternalStoragePermissionDialogAnswered = true;
-		}
 		if (Manifest.permission.WRITE_EXTERNAL_STORAGE.equals(permissions[0]))
 		{
 			Log.i("SDL", "libSDL: Write external storage permission: " + (grantResults[0] == PackageManager.PERMISSION_GRANTED ? "GRANTED" : "DENIED"));
@@ -1601,7 +1247,8 @@ public class MainActivity extends Activity
 	public FrameLayout getVideoLayout() { return _videoLayout; }
 
 	DemoGLSurfaceView mGLView = null;
-	private static AudioThread mAudioThread = null;
+	private volatile AudioThread mAudioThread;
+	private boolean resumed;
 	private static DataDownloader downloader = null;
 
 	private TextView _tv = null;
@@ -1617,14 +1264,13 @@ public class MainActivity extends Activity
 	private String _screenKeyboardHintMessage = null;
 	static boolean keyboardWithoutTextInputShown = false;
 	private boolean sdlInited = false;
-	public static boolean ApplicationLibraryLoaded = false;
+	public static volatile boolean ApplicationLibraryLoaded = false;
 
 	boolean _isPaused = false;
 	private InputMethodManager _inputManager = null;
 
 	public LinkedList<Integer> textInput = new LinkedList<Integer> ();
 	public static MainActivity instance = null;
-	public boolean readExternalStoragePermissionDialogAnswered = false;
 	public boolean writeExternalStoragePermissionDialogAnswered = false;
 
 	public String ObbMountPath = null;
@@ -1636,39 +1282,28 @@ class DimSystemStatusBar
 {
 	public static void dim(final View view, final Window window)
 	{
-		if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.KITKAT && Globals.ImmersiveMode)
-		{
-			// Immersive mode, I already hear curses when system bar reappears mid-game from the slightest swipe at the bottom of the screen
-			//Log.i("SDL", "libSDL: Enabling fullscreen, Android SDK " + android.os.Build.VERSION.SDK_INT + " VERSION_CODES.P " + android.os.Build.VERSION_CODES.P);
-			if( android.os.Build.VERSION.SDK_INT >= 35 )
-			{
-				if (!Globals.DrawInDisplayCutout)
-					WindowCompat.setDecorFitsSystemWindows(window, true);
-			}
-			else if( android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.P )
-			{
-				//Log.i("SDL", "libSDL: Setting display cutout mode to SHORT_EDGES");
-				if (Globals.DrawInDisplayCutout)
-					window.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
-				else
-					window.getAttributes().layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
-			}
-			if (view != null)
-			{
-				view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LOW_PROFILE
-											| View.SYSTEM_UI_FLAG_FULLSCREEN
-											| View.SYSTEM_UI_FLAG_LAYOUT_STABLE
-											| View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
-											| View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
-											| View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
+		if (!Globals.ImmersiveMode) return;
+		int api = android.os.Build.VERSION.SDK_INT;
+		if (api >= 28 && Globals.DrawInDisplayCutout) {
+			WindowManager.LayoutParams attrs = window.getAttributes();
+			int mode = api >= 30 ? WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+					: WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+			if (attrs.layoutInDisplayCutoutMode != mode) {
+				attrs.layoutInDisplayCutoutMode = mode;
+				window.setAttributes(attrs);
 			}
 		}
-		else
-		{
-			if (view != null)
-			{
-				view.setSystemUiVisibility(android.view.View.SYSTEM_UI_FLAG_LOW_PROFILE);
+		if (api >= 30) {
+			window.setDecorFitsSystemWindows(false);
+			android.view.WindowInsetsController bars = window.getInsetsController();
+			if (bars != null) {
+				bars.setSystemBarsBehavior(android.view.WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+				bars.hide(android.view.WindowInsets.Type.systemBars());
 			}
+		} else if (view != null) {
+			view.setSystemUiVisibility(View.SYSTEM_UI_FLAG_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+					| View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+					| View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION);
 		}
 	}
 }

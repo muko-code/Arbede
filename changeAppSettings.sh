@@ -346,9 +346,6 @@ AppRecordsAudio=$AppRecordsAudio
 # Application needs read/write access SD card. Always disable it, unless you want to access user photos and downloads. (y) / (n)
 AccessSdCard=$AccessSdCard
 
-# Application needs to read it's own OBB file. Enable this if you are using Play Store expansion files. (y) / (n)
-ReadObbFile=$ReadObbFile
-
 # Application needs Internet access. If you disable it, you'll have to bundle all your data files inside .apk (y) / (n)
 AccessInternet=$AccessInternet
 
@@ -959,17 +956,8 @@ case "$MinimumScreenSize" in
 		;;
 esac
 
-if [ "$AccessSdCard" = "true" ]; then
-	$SEDI "/==NOT_EXTERNAL_STORAGE==/ d" project/AndroidManifest.xml
-	$SEDI "/==READ_OBB==/ d" project/AndroidManifest.xml
-else
-	if [ "$ReadObbFile" = "y" ]; then
-		$SEDI "/==EXTERNAL_STORAGE==/ d" project/AndroidManifest.xml # Disabled by default
-		$SEDI "/==NOT_EXTERNAL_STORAGE==/ d" project/AndroidManifest.xml
-	else
-		$SEDI "/==EXTERNAL_STORAGE==/ d" project/AndroidManifest.xml # Disabled by default
-		$SEDI "/==READ_OBB==/ d" project/AndroidManifest.xml
-	fi
+if [ "$AccessSdCard" != "true" ]; then
+	$SEDI "/==EXTERNAL_STORAGE==/ d" project/AndroidManifest.xml
 fi
 
 if [ "$AccessInternet" = "n" ]; then
@@ -1006,6 +994,7 @@ if [ "$CreateService" = "y" ] ; then
 else
 	CreateService=false
 	$SEDI "/==FOREGROUND_SERVICE==/ d" project/AndroidManifest.xml
+	$SEDI '/<service android:name="\.DummyService"/,/<\/service>/d' project/AndroidManifest.xml
 fi
 
 GLESLib=-lGLESv1_CM
