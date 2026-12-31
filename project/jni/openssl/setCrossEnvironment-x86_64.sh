@@ -63,6 +63,7 @@ LDFLAGS="
 -Wl,--no-undefined
 -Wl,-z,noexecstack
 -Qunused-arguments
+-Wl,-z,max-page-size=16384
 -Wl,-z,relro
 -Wl,-z,now
 -latomic

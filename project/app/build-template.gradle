@@ -33,7 +33,7 @@ android {
 
     packagingOptions {
         jniLibs {
-            useLegacyPackaging true // ==EXTRACT_NATIVE_LIBS==
+            useLegacyPackaging = false // ==EXTRACT_NATIVE_LIBS==
         }
     }
 

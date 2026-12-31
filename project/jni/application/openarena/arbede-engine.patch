@@ -79,3 +79,125 @@ index f238662..66131d2 100644
 +		VM_Call( uivm, UI_MOUSE_EVENT, CL_HudX(dx), CL_HudY(dy) );
  	} else if( cgvm ) {
  		CL_AdjustCrosshairPosNearEdges( &dx, &dy );
+diff --git a/code/client/cl_main.c b/code/client/cl_main.c
+--- a/code/client/cl_main.c
++++ b/code/client/cl_main.c
+@@ -25,7 +25,5 @@
+ #include <limits.h>
+ #include <arpa/inet.h>
+-#include <SDL_thread.h>
+ #include <sys/types.h>
+-#include <sys/wait.h>
+ 
+ #include "../sys/sys_local.h"
+@@ -5004,40 +5002,4 @@
+ }
+ 
+-static SDL_Thread * upnpThread = NULL;
+-static volatile enum { UPNP_INIT, UPNP_FAILED, UPNP_ACTIVE } upnpStatus = UPNP_INIT;
+-
+-static int upnpThreadFunc(void * data)
+-{
+-	int port = (int) data;
+-	char cmd[1024], cmd2[1024], cmd3[1024];
+-	if (!getenv("LIBDIR"))
+-		return 1;
+-	remove("upnp.log");
+-	Com_sprintf( cmd, sizeof( cmd ), "%s/libupnpc.so -e OpenArena -a myself %d %d udp 300 >>upnp.log 2>&1", getenv("LIBDIR"), port, port );
+-	Com_sprintf( cmd2, sizeof( cmd2 ), "%s/libupnpc.so -e OpenArena -l >>upnp.log 2>&1", getenv("LIBDIR") );
+-	Com_sprintf( cmd3, sizeof( cmd3 ), "%s/libupnpc.so -e OpenArena -s >>upnp.log 2>&1", getenv("LIBDIR") );
+-	int status = system(cmd);
+-	if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+-		printf("\n=== UPnP active ===\n");
+-		system("echo === UPnP active === >>upnp.log");
+-		upnpStatus = UPNP_ACTIVE;
+-		while (qtrue) {
+-			// Continue until the process is killed
+-			SDL_Delay(60 * 1000);
+-			system(cmd);
+-			system(cmd2);
+-			system(cmd3);
+-		}
+-	}
+-	upnpStatus = UPNP_FAILED;
+-	printf("\n=== UPnP failed ===\n");
+-	system("echo === UPnP failed, reading active connections === >>upnp.log");
+-	system(cmd2);
+-	system(cmd3);
+-	return 0;
+-}
+-
+-static qboolean natTypeUpnpChecked = qfalse;
+-
+ void CL_DetermineNatType_f( void ) {
+ 	static int timeout = 0;
+@@ -5048,7 +5010,4 @@
+ 	if (cl_natType->integer == NAT_TYPE_PROCESSING_INIT)
+ 	{
+-		if (!upnpThread) {
+-			upnpThread = SDL_CreateThread(&upnpThreadFunc, (void *)Cvar_VariableIntegerValue("net_port"));
+-		}
+ 		Cvar_SetValue( "cl_natType", NAT_TYPE_PROCESSING_GETMYADDR );
+ 		timeout = cls.realtime;
+@@ -5152,7 +5111,6 @@
+ 			if (retries >= NAT_MASTER_RETRIES || (cl_publicAddressPreservedByNAT->integer <= -2 && retries >= 3)) // Two ping with two replies are enough
+ 			{
+-				Com_Printf( "CL_DetermineNatType_f: Error: masterserver %s did not return our address, checking UPnP\n", Cvar_VariableString(MASTER1_CVAR) );
+-				Cvar_SetValue( "cl_natType", NAT_TYPE_PROCESSING_UPNP );
+-				timeout = cls.realtime + NAT_MASTER_TIMEOUT * NAT_MASTER_RETRIES; // 5 seconds are enough
++				Com_Printf( "CL_DetermineNatType_f: Error: masterserver %s did not return our address\n", Cvar_VariableString(MASTER1_CVAR) );
++				Cvar_SetValue( "cl_natType", NAT_TYPE_BAD );
+ 				return;
+ 			}
+@@ -5175,29 +5133,3 @@
+ 		}
+ 	}
+-
+-	if (cl_natType->integer == NAT_TYPE_PROCESSING_UPNP)
+-	{
+-		if (cl_publicAddressPreservedByNAT->integer == 1)
+-		{
+-			Com_Printf( "CL_DetermineNatType_f: our public address matches, NAT is port restricted or better\n" );
+-			Cvar_SetValue( "cl_natType", NAT_TYPE_GOOD );
+-			return;
+-		}
+-		else if (upnpStatus == UPNP_ACTIVE && !natTypeUpnpChecked)
+-		{
+-			Com_Printf( "CL_DetermineNatType_f: UPnP is active, checking NAT again\n" );
+-			natTypeUpnpChecked = qtrue;
+-			Cvar_SetValue( "cl_natType", NAT_TYPE_PROCESSING_GETMYADDR );
+-			Cvar_Set( "cl_publicAddress", "" );
+-			Cvar_Set( "cl_natGetinfoChallenge", "" );
+-			Cvar_SetValue( "cl_publicAddressPreservedByNAT", 0 );
+-			return;
+-		}
+-		else if (cls.realtime >= timeout || upnpStatus == UPNP_FAILED || natTypeUpnpChecked)
+-		{
+-			Com_Printf( "CL_DetermineNatType_f: Error: masterserver %s did not return our address, NAT is symmetric\n", Cvar_VariableString(MASTER1_CVAR) );
+-			Cvar_SetValue( "cl_natType", NAT_TYPE_BAD );
+-			return;
+-		}
+-	}
+ }
+diff --git a/code/sys/sys_main.c b/code/sys/sys_main.c
+--- a/code/sys/sys_main.c
++++ b/code/sys/sys_main.c
+@@ -638,8 +638,4 @@
+ 	Sys_SetBinaryPath( Sys_Dirname( argv[ 0 ] ) );
+ 	Sys_SetDefaultInstallPath( DEFAULT_BASEDIR );
+-#ifdef __ANDROID__
+-	if( getenv( "LIBDIR" ) ) // Shared libraries on Android are inside /data/data/<java.app.name>/files, which is not on SD card.
+-		Sys_SetBinaryPath( getenv( "LIBDIR" ) );
+-#endif
+ 
+ 	// Concatenate the command line for passing to Com_Init
+diff --git a/code/qcommon/q_shared.h b/code/qcommon/q_shared.h
+--- a/code/qcommon/q_shared.h
++++ b/code/qcommon/q_shared.h
+@@ -1399,5 +1399,5 @@
+ enum { TOUCHSCREEN_FIRE_BUTTON, TOUCHSCREEN_TAP_TO_FIRE, TOUCHSCREEN_FLOATING_CROSSHAIR, TOUCHSCREEN_SHOOT_UNDER_FINGER, TOUCHSCREEN_AIM_UNDER_FINGER };
+ enum { VOIP_DISABLED, VOIP_ENABLED, VOIP_LISTEN_ONLY };
+-enum { NAT_TYPE_PROCESSING_INIT, NAT_TYPE_PROCESSING_GETMYADDR, NAT_TYPE_PROCESSING_HEARTBEAT, NAT_TYPE_PROCESSING_FAKEREG, NAT_TYPE_PROCESSING_UPNP, NAT_TYPE_PROCESSING, NAT_TYPE_GOOD, NAT_TYPE_BAD };
++enum { NAT_TYPE_PROCESSING_INIT, NAT_TYPE_PROCESSING_GETMYADDR, NAT_TYPE_PROCESSING_HEARTBEAT, NAT_TYPE_PROCESSING_FAKEREG, NAT_TYPE_PROCESSING = 5, NAT_TYPE_GOOD, NAT_TYPE_BAD };
+ 
+ #define	MAX_GLOBAL_SERVERS				4096
