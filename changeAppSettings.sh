@@ -932,7 +932,9 @@ cat project/app/build-template.gradle | \
 	sed 's/ndkVersion .*/ndkVersion "'"${NDK_VER}"'"/' > \
 	project/app/build.gradle
 
-if [ "$ExtractNativeLibs" != "y" ]; then
+if [ "$ExtractNativeLibs" = "y" ]; then
+	$SEDI "/==EXTRACT_NATIVE_LIBS==/ s/false/true/" project/app/build.gradle
+elif [ "$ExtractNativeLibs" != "n" ]; then
 	$SEDI "/==EXTRACT_NATIVE_LIBS==/ d" project/app/build.gradle
 fi
 

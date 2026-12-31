@@ -95,10 +95,19 @@ else
 	done
 fi
 
-FIRSTARCH=`echo $ARCH_LIST | sed 's/ .*//'`
+# The compatibility patch expects 32-bit input and is only needed for mixed builds.
+arch32=
+arch64=
+for arch in $ARCH_LIST; do
+	case "$arch" in
+		armeabi-v7a|x86) arch32=${arch32:-$arch} ;;
+		arm64-v8a|x86_64) arch64=${arch64:-$arch} ;;
+	esac
+done
 rm -rf include
-echo "cp -r -L build/$FIRSTARCH/include ./"
-cp -r -L build/$FIRSTARCH/include ./ || exit 1
-patch -p1 < opensslconf.h.patch || exit 1
+cp -r -L "build/${arch32:-$arch64}/include" ./ || exit 1
+if [ -n "$arch32" ] && [ -n "$arch64" ]; then
+	patch -p1 < opensslconf.h.patch || exit 1
+fi
 
 rm -rf build

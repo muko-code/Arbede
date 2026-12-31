@@ -12,3 +12,8 @@ APP_PIE := true # This feature makes executables incompatible to Android API 15 
 SDL_EXCLUDE_LIBGCC := -Wl,--exclude-libs,libgcc.a
 SDL_EXCLUDE_LIBUNWIND := -Wl,--exclude-libs,libunwind.a
 APP_LDFLAGS = $(if $(filter clang%, $(NDK_TOOLCHAIN_VERSION)), $(SDL_EXCLUDE_LIBGCC) $(if $(filter armeabi%, $(APP_ABI)), $(SDL_EXCLUDE_LIBUNWIND)))
+
+ifeq ($(SDL_JAVA_PACKAGE_PATH),com_mukocode_arbede)
+APP_SUPPORT_FLEXIBLE_PAGE_SIZES := true
+APP_LDFLAGS += -Wl,-z,max-page-size=16384
+endif

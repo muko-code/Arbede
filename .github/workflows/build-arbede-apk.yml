@@ -39,7 +39,7 @@ jobs:
           # r28+ aligns 64-bit ELF segments for 16 KB pages by default, including
           # standalone Clang links (OpenSSL) and the bundled libc++_shared.so.
           revision=$(sed -n 's/^Pkg.Revision *= *//p' "$ANDROID_NDK_LATEST_HOME/source.properties")
-          echo "NDK $revision"
+          echo "::notice::NDK $revision"
           if [[ ! "$revision" =~ ^[0-9]+\. ]] || (( ${revision%%.*} < 28 )); then
             echo "::error::Arbede requires NDK r28 or newer for 16 KB pages"
             exit 1
@@ -88,13 +88,11 @@ jobs:
               cmp - "vm/build/release-linux-$(uname -m)/baseq3/vm/$module.qvm"
           done
 
-      - name: Provide OpenSSL cross-tool names for all Android ABIs
+      - name: Provide OpenSSL cross-tool names for both 64-bit ABIs
         run: |
           ndk_bin="$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin"
           compat=$(mktemp -d "$RUNNER_TEMP/openssl-bin.XXXXXXXX")
-          # openssl/config.patch uses API 21 suffixes. GNU ARM tools also use arm-.
-          targets=(armv7a-linux-androideabi arm-linux-androideabi aarch64-linux-android
-                   i686-linux-android x86_64-linux-android)
+          targets=(aarch64-linux-android x86_64-linux-android)
           for tool in ar ranlib strip nm objcopy objdump readelf; do
             src="$ndk_bin/llvm-$tool"
             if [[ ! -x "$src" ]]; then
@@ -112,7 +110,6 @@ jobs:
         run: |
           echo "sdk.dir=$ANDROID_SDK_ROOT" > project/local.properties
           ./changeAppSettings.sh -a
-          # Let build.sh pack the native helpers before aligning and signing below.
           ./build.sh -z release
 
       - name: Align and sign APK
@@ -173,13 +170,12 @@ jobs:
           unzip -p Arbede.apk "$banner" > "$RUNNER_TEMP/banner.png"
           compare -metric AE "$icons/../banner.png" "$RUNNER_TEMP/banner.png" null:
           manifest=$(aapt dump xmltree Arbede.apk AndroidManifest.xml)
-          # An omitted extractNativeLibs defaults to true.
-          if grep -Eq 'android:extractNativeLibs.*\(type 0x12\)0x0+$' <<< "$manifest"; then
-            echo "::error::Native extraction disabled, cannot execute upnpc from LIBDIR"
+          if ! grep -Eq 'android:extractNativeLibs.*\(type 0x12\)0x0+$' <<< "$manifest"; then
+            echo "::error::Expected android:extractNativeLibs=false"
             exit 1
           fi
           unzip -tq Arbede.apk
-          python3 project/jni/application/openarena/verify_native.py Arbede.apk
+          python3 project/jni/application/openarena/verify_native.py Arbede.apk | tee -a "$GITHUB_STEP_SUMMARY"
           unzip -p Arbede.apk assets/pak7-android.pk3 |
             cmp - project/jni/application/openarena/AndroidData/pak7-android.pk3
 

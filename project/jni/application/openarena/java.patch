@@ -403,6 +403,12 @@
 +		intent.putExtras(p.getIntent());
  		p.startActivity(intent);
  		System.exit(0);
+@@ -678,5 +680,4 @@
+ 		nativeSetEnv( "APPDIR", p.getFilesDir().getAbsolutePath() );
+ 		nativeSetEnv( "SECURE_STORAGE_DIR", p.getFilesDir().getAbsolutePath() );
+-		nativeSetEnv( "LIBDIR", p.getApplicationInfo().nativeLibraryDir );
+ 		nativeSetEnv( "DATADIR", Globals.DataDir );
+ 		nativeSetEnv( "UNSECURE_STORAGE_DIR", Globals.DataDir );
 --- a/DataDownloader.java
 +++ b/DataDownloader.java
 @@ -129,4 +129,5 @@

@@ -3,6 +3,10 @@
 ARCHES="arm64-v8a armeabi-v7a x86 x86_64"
 
 if [ "$1" = "pack-binaries" -o "$1" = "pack-binaries-bundle" ]; then
+	# In-place native libraries must go through Gradle, even on incremental builds.
+	if grep -qx 'ExtractNativeLibs=n' jni/application/src/AndroidAppSettings.cfg; then
+		exit 0
+	fi
 	[ -e jni/application/src/AndroidData/lib ] || exit 0
 	[ -e jni/application/src/AndroidData/binaries*.zip ] && {
 		echo "Error: binaries.zip no longer supported in Android 10"

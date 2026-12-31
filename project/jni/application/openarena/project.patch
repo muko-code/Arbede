@@ -52,3 +52,9 @@
 +    sourceSets.main.res.srcDir '../jni/application/openarena/res'
      namespace 'com.mukocode.arbede'
      compileSdk 37
+@@ -11,4 +12,5 @@
+         applicationId "com.mukocode.arbede"
+         minSdk 24
++        ndk { abiFilters 'arm64-v8a', 'x86_64' }
+         targetSdk 37
+     }
