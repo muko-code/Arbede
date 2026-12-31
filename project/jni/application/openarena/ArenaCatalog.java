@@ -20,7 +20,8 @@ import java.util.zip.ZipFile;
 final class ArenaCatalog {
     private static final String[] TYPES = ("ffa tourney single team ctf oneflag overload harvester "
             + "elimination ctfelimination lms dd dom").split(" ");
-    private static final Pattern RECORD = Pattern.compile("\\{([^{}]*)}");
+    // Android's ICU rejects a bare closing brace, even where desktop Java accepts it.
+    private static final Pattern RECORD = Pattern.compile("\\{([^{}]*)\\}");
     private static final Pattern FIELD = Pattern.compile(
             "(?i)(?:^|\\s)\"?(map|type)\"?\\s+(?:\"([^\"]*)\"|([^\\s}]+))");
     private static final Pattern PLAYER = Pattern.compile("models/players/([a-z0-9_-]{1,48})/lower\\.md3");
@@ -83,12 +84,17 @@ final class ArenaCatalog {
     static ArenaCatalog read(File... directories) {
         ArenaCatalog catalog = new ArenaCatalog();
         for (File dir : directories) {
-            File[] packs = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ROOT).endsWith(".pk3"));
+            File[] packs;
+            try {
+                packs = dir.listFiles((parent, name) -> name.toLowerCase(Locale.ROOT).endsWith(".pk3"));
+            } catch (SecurityException unavailable) {
+                continue;
+            }
             if (packs == null) continue;
             for (File pack : packs) {
                 try {
                     catalog.scan(pack);
-                } catch (IOException | IllegalArgumentException ignored) {
+                } catch (IOException | IllegalArgumentException | SecurityException ignored) {
                     // A partial download must not hide the other packs.
                 }
             }

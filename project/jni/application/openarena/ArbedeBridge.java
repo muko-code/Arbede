@@ -20,6 +20,11 @@ import java.util.zip.ZipFile;
 final class ArbedeBridge {
     static volatile String commandLine = "SDL_app";
 
+    static void libraryFailure(MainActivity game, UnsatisfiedLinkError error) {
+        CrashReport.install(game.getFilesDir()).save(Thread.currentThread(), error);
+        game.runOnUiThread(game::finish);
+    }
+
     static boolean settings(MainActivity game) {
         return GameOptions.SDL.equals(game.getIntent().getStringExtra("route"));
     }

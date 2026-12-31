@@ -11,7 +11,7 @@ import java.util.zip.ZipOutputStream;
 import static com.mukocode.arbede.GameOptions.*;
 
 // From openarena/, with a JDK only:
-// javac -d /tmp/arbede-test GameOptions.java ArenaCatalog.java LaunchConfig.java tests/LauncherTest.java
+// javac -d /tmp/arbede-test GameOptions.java ArenaCatalog.java LaunchConfig.java CrashReport.java tests/LauncherTest.java
 // java -ea -cp /tmp/arbede-test com.mukocode.arbede.LauncherTest
 public final class LauncherTest {
     private static void entry(ZipOutputStream zip, String name, String content) throws Exception {
@@ -54,8 +54,46 @@ public final class LauncherTest {
         }
     }
 
+    private static void startup() throws Exception {
+        assert savedIndex("1", 5) == 0 && savedIndex(-1, 5) == 0;
+        assert savedIndex(5, 5) == 0 && savedIndex(4, 5) == 4;
+        assert !validPreference("g_gametype", "13") && !validPreference("g_gametype", "2");
+        assert !validPreference("g_spSkill", "0") && !validPreference("g_spSkill", 3);
+        assert !validPreference("score", "1.5") && !validPreference("score", "999999999999");
+        assert validPreference("g_spSkill", "5") && validPreference("g_gametype", "12");
+        PLAYER.forEach((key, value) -> { assert validPreference(key, value) : key; });
+        RULES.forEach((key, value) -> { assert validPreference(key, value) : key; });
+
+        Path dir = Files.createTempDirectory("arbede-crash");
+        Path file = dir.resolve("arbede_crash.txt");
+        Thread.UncaughtExceptionHandler original = Thread.getDefaultUncaughtExceptionHandler();
+        Throwable[] forwarded = new Throwable[1];
+        try {
+            Thread.setDefaultUncaughtExceptionHandler((thread, error) -> forwarded[0] = error);
+            CrashReport report = CrashReport.install(dir.toFile());
+            assert report == CrashReport.install(dir.toFile());
+            assert report.read() == null;
+            Error failure = new ExceptionInInitializerError(new IllegalArgumentException("örnek"));
+            Thread worker = new Thread(() -> { throw failure; }, "test-launcher");
+            worker.start();
+            worker.join();
+            assert forwarded[0] == failure && Files.isRegularFile(file);
+            String trace = report.read();
+            assert trace.contains("test-launcher") && trace.contains("ExceptionInInitializerError");
+            assert trace.contains("Caused by: java.lang.IllegalArgumentException: örnek");
+            assert trace.contains("LauncherTest.startup") && trace.equals(report.read());
+            report.clear();
+            assert report.read() == null && !Files.exists(file);
+        } finally {
+            Thread.setDefaultUncaughtExceptionHandler(original);
+            Files.deleteIfExists(file);
+            Files.delete(dir);
+        }
+    }
+
     public static void main(String[] args) throws Exception {
         if (!LauncherTest.class.desiredAssertionStatus()) throw new AssertionError("Run with -ea");
+        startup();
         catalog();
         Map<String, String> prefs = new HashMap<>();
         prefs.put("g_spSkill", "5");

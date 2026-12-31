@@ -2,6 +2,8 @@ package com.mukocode.arbede;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
@@ -44,6 +46,7 @@ import java.net.Inet4Address;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.function.Consumer;
 
 import static android.view.ViewGroup.LayoutParams.MATCH_PARENT;
@@ -57,7 +60,10 @@ public final class LauncherActivity extends Activity {
     private static final String LOCAL_NETWORK = "android.permission.ACCESS_LOCAL_NETWORK";
     private static final int WHITE = 0xfff5f7fb, SILVER = 0xffbac2d0, EMBER = 0xffff804b;
     private SharedPreferences prefs;
-    private ArenaCatalog catalog = ArenaCatalog.read();
+    private ArenaCatalog catalog;
+    private CrashReport report;
+    private AlertDialog crashDialog;
+    private final Button[] pages = new Button[PAGES.length];
     private LinearLayout nav, content;
     private TextView heading;
     private int page, tab, panel, scanId;
@@ -66,10 +72,59 @@ public final class LauncherActivity extends Activity {
     private boolean starting;
 
     @Override public void onCreate(Bundle state) {
+        report = CrashReport.install(getFilesDir());
         super.onCreate(state);
+        // Make the previous trace available even if the layout or catalog fails again.
+        if (!showCrash()) initializeMenu();
+    }
+
+    private boolean showCrash() {
+        if (crashDialog != null) return true;
+        String trace = report.read();
+        if (trace == null) return false;
+        crashDialog = new AlertDialog.Builder(this)
+                .setTitle("Arbede • Hata raporu")
+                .setMessage(trace)
+                .setCancelable(false)
+                .setNeutralButton("Kopyala", null)
+                .setPositiveButton("Devam et", (dialog, which) -> {
+                    report.clear();
+                    crashDialog = null;
+                    if (content == null) {
+                        initializeMenu();
+                        scanCatalog();
+                    }
+                }).show();
+        TextView message = crashDialog.findViewById(android.R.id.message);
+        if (message != null) message.setTextIsSelectable(true);
+        crashDialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(v -> {
+            ClipboardManager clipboard = getSystemService(ClipboardManager.class);
+            try {
+                if (clipboard != null) {
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Arbede", trace));
+                    toast("Hata raporu kopyalandı.");
+                    return;
+                }
+            } catch (SecurityException denied) {
+                // The message remains selectable if clipboard access is restricted.
+            }
+            toast("Pano kullanılamıyor. Metni seçerek kopyalayabilirsiniz.");
+        });
+        return true;
+    }
+
+    private void initializeMenu() {
+        catalog = ArenaCatalog.read();
         prefs = getSharedPreferences("arbede", MODE_PRIVATE);
-        page = prefs.getInt("page", 0);
-        tab = prefs.getInt("tab", 0);
+        Map<String, ?> saved = prefs.getAll();
+        page = savedIndex(saved.get("page"), PAGES.length);
+        tab = savedIndex(saved.get("tab"), TABS.length);
+        SharedPreferences.Editor repairs = prefs.edit();
+        saved.forEach((key, value) -> {
+            if (!validPreference(key, value))
+                repairs.remove(key);
+        });
+        repairs.apply();
         setContentView(R.layout.arbede_launcher);
         nav = findViewById(R.id.nav);
         content = findViewById(R.id.content);
@@ -93,11 +148,13 @@ public final class LauncherActivity extends Activity {
         for (int i = 0; i < PAGES.length; i++) {
             final int index = i;
             Button button = button(nav, PAGES[i], () -> {
-                getSystemService(InputMethodManager.class).hideSoftInputFromWindow(nav.getWindowToken(), 0);
+                InputMethodManager keyboard = getSystemService(InputMethodManager.class);
+                if (keyboard != null) keyboard.hideSoftInputFromWindow(nav.getWindowToken(), 0);
                 page = index;
                 prefs.edit().putInt("page", page).apply();
                 render();
             });
+            pages[i] = button;
             button.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         }
         nav.addView(new View(this), new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
@@ -105,8 +162,14 @@ public final class LauncherActivity extends Activity {
         resizeRail();
     }
 
+    @Override protected void onDestroy() {
+        if (crashDialog != null) crashDialog.dismiss();
+        super.onDestroy();
+    }
+
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
+        if (content == null) return;
         resizeRail();
         render();
     }
@@ -136,13 +199,22 @@ public final class LauncherActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         starting = false;
+        if (showCrash()) return;
         if (roomAddress != null) roomAddress.setText(wifi());
+        scanCatalog();
+    }
+
+    private void scanCatalog() {
         int generation = ++scanId;
         new Thread(() -> {
             List<File> paths = new ArrayList<>();
             addPaths(paths, getFilesDir());
-            for (File dir : getExternalFilesDirs(null))
-                if (dir != null) addPaths(paths, dir);
+            try {
+                for (File dir : getExternalFilesDirs(null))
+                    if (dir != null) addPaths(paths, dir);
+            } catch (SecurityException unavailable) {
+                // Internal data and the offline catalog are still usable.
+            }
             ArenaCatalog found = ArenaCatalog.read(paths.toArray(new File[0]));
             runOnUiThread(() -> {
                 if (generation != scanId || isDestroyed() || starting) return;
@@ -218,7 +290,7 @@ public final class LauncherActivity extends Activity {
         content.removeAllViews();
         heading.setText(PAGES[page]);
         for (int i = 0; i < PAGES.length; i++) {
-            Button item = (Button) nav.getChildAt(i + 1);
+            Button item = pages[i];
             item.setSelected(i == page);
             item.setTextColor(i == page ? EMBER : WHITE);
         }
@@ -582,7 +654,16 @@ public final class LauncherActivity extends Activity {
     }
 
     private String wifi() {
-        ConnectivityManager service = getSystemService(ConnectivityManager.class);
+        try {
+            ConnectivityManager service = getSystemService(ConnectivityManager.class);
+            if (service != null) return wifiAddress(service);
+        } catch (SecurityException denied) {
+            // Restoring the LAN page must also work without network access.
+        }
+        return "Yerel ağ bilgisine erişilemiyor";
+    }
+
+    private String wifiAddress(ConnectivityManager service) {
         for (Network network : service.getAllNetworks()) {
             NetworkCapabilities caps = service.getNetworkCapabilities(network);
             if (caps == null || !caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) continue;

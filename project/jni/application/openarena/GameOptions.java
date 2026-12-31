@@ -47,6 +47,30 @@ final class GameOptions {
         return result;
     }
 
+    static int savedIndex(Object value, int count) {
+        if (!(value instanceof Integer)) return 0;
+        int index = (Integer) value;
+        return index >= 0 && index < count ? index : 0;
+    }
+
+    // Older or restored preferences can have the wrong type or invalid array indices.
+    static boolean validPreference(String key, Object value) {
+        if (!PLAYER.containsKey(key) && !RULES.containsKey(key) && !OTHER.containsKey(key)
+                && !"sv_hostname".equals(key) && !"ip".equals(key)) return true;
+        if (!(value instanceof String)) return false;
+        String text = (String) value;
+        if ("name".equals(key) || "sv_hostname".equals(key) || "ip".equals(key)) return true;
+        if ("model".equals(key) || "map".equals(key)) return text.matches("[a-zA-Z0-9_-]{1,48}");
+        if (!text.matches("[0-9]{1,5}(\\.[0-9]{1,2})?")) return false;
+        if ("g_vampire".equals(key) || "sensitivity".equals(key) || "r_gamma".equals(key)
+                || "s_volume".equals(key) || "s_musicvolume".equals(key)) return true;
+        if (text.contains(".")) return false;
+        int index = Integer.parseInt(text);
+        if ("g_gametype".equals(key)) return index != 2 && index < MODES.length;
+        if ("g_spSkill".equals(key)) return index >= 1 && index <= SKILLS.length;
+        return true;
+    }
+
     static boolean address(String text) {
         if (!text.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}(:[0-9]{1,5})?")) return false;
         String[] parts = text.split(":");
