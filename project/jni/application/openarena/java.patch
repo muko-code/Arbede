@@ -12,7 +12,7 @@
 +		Globals.StartupMenuButtonTimeout = 0;
  
  		Log.i("SDL", "libSDL: Creating startup screen");
-@@ -211,6 +213,11 @@
+@@ -210,6 +212,11 @@
  				{
  					Log.i("SDL", "libSDL: Loading libraries");
 -					p.LoadLibraries();
@@ -26,7 +26,7 @@
 +					}
  					Log.i("SDL", "libSDL: Loading settings");
  					final Semaphore loaded = new Semaphore(0);
-@@ -221,4 +228,8 @@
+@@ -220,4 +227,8 @@
  						{
  							Settings.ProcessConfig(Parent);
 +							if (!Settings.settingsChanged && ArbedeBridge.settings(Parent)) {
@@ -35,7 +35,7 @@
 +							}
  							setScreenOrientation();
  							DimSystemStatusBar.dim(_videoLayout, getWindow());
-@@ -238,6 +249,12 @@
+@@ -237,6 +248,12 @@
  					p.runOnUiThread(cb);
  					loaded.acquireUninterruptibly();
 -					if(!Globals.CompatibilityHacksStaticInit)
@@ -50,7 +50,14 @@
 +					}
  				}
  
-@@ -506,7 +523,6 @@
+@@ -473,4 +490,6 @@
+ 			_videoLayout.addView(mGLView, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+ 		}
++		_videoLayout.addView(mGLView.touch, new FrameLayout.LayoutParams(
++				FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+ 		mGLView.captureMouse(true);
+ 		if( Globals.HideSystemMousePointer && android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N )
+@@ -505,7 +524,6 @@
  			}
  		}
 -		_isPaused = true;
@@ -59,19 +66,19 @@
 +			mGLView.releaseInputs();
  		super.onPause();
  	}
-@@ -520,5 +536,4 @@
+@@ -519,5 +537,4 @@
  		{
  			DimSystemStatusBar.dim(_videoLayout, getWindow());
 -			mGLView.onResume();
  		}
  		else
-@@ -534,5 +549,4 @@
+@@ -533,5 +550,4 @@
  			}
  		}
 -		_isPaused = false;
  		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
  		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
-@@ -544,6 +558,11 @@
+@@ -543,6 +559,11 @@
  	public void onWindowFocusChanged (boolean hasFocus) {
  		super.onWindowFocusChanged(hasFocus);
 -		if (hasFocus && mGLView != null && !_isPaused)
@@ -84,7 +91,7 @@
 +			mGLView.releaseInputs();
  	}
  
-@@ -605,4 +624,7 @@
+@@ -604,4 +625,7 @@
  	protected void onStart() {
  		super.onStart();
 +		_isPaused = false;
@@ -92,7 +99,7 @@
 +			mGLView.onResume();
  		cloudSave.onStart();
  	}
-@@ -611,4 +633,10 @@
+@@ -610,4 +634,10 @@
  	protected void onStop() {
  		if (mAudioThread != null) mAudioThread.foreground(false);
 +		_isPaused = true;
@@ -103,7 +110,7 @@
 +		}
  		cloudSave.onStop();
  		super.onStop();
-@@ -1267,5 +1295,5 @@
+@@ -1266,5 +1296,5 @@
  	public static volatile boolean ApplicationLibraryLoaded = false;
  
 -	boolean _isPaused = false;
@@ -112,13 +119,27 @@
  
 --- a/Video.java
 +++ b/Video.java
-@@ -104,4 +104,5 @@
+@@ -30,7 +30,5 @@
+ import javax.microedition.khronos.egl.EGLSurface;
+ 
+-import java.io.InputStream;
+ import java.lang.reflect.Method;
+-import java.util.zip.GZIPInputStream;
+ 
+ import android.os.Build;
+@@ -38,5 +36,4 @@
+ import android.util.Log;
+ import android.content.Context;
+-import android.app.Activity;
+ import android.view.MotionEvent;
+ import android.view.KeyEvent;
+@@ -104,4 +101,5 @@
  	private static class SingleTouchInput extends DifferentTouchInput
  	{
 +		private boolean down;
  		private static class Holder
  		{
-@@ -117,7 +118,13 @@
+@@ -117,7 +115,13 @@
  			int action = -1;
  			if( event.getAction() == MotionEvent.ACTION_DOWN )
 +			{
@@ -133,14 +154,14 @@
 +			}
  			if( event.getAction() == MotionEvent.ACTION_MOVE )
  				action = Mouse.SDL_FINGER_MOVE;
-@@ -132,5 +139,5 @@
+@@ -132,5 +136,5 @@
  		public static final int TOUCH_EVENTS_MAX = 16; // Max multitouch pointers
  
 -		private class touchEvent
 +		private static class touchEvent
  		{
  			public boolean down = false;
-@@ -141,9 +148,9 @@
+@@ -141,9 +145,9 @@
  		}
  		
 -		protected touchEvent touchEvents[];
@@ -153,14 +174,14 @@
 -			touchEvents = new touchEvent[TOUCH_EVENTS_MAX];
  			for( int i = 0; i < TOUCH_EVENTS_MAX; i++ )
  				touchEvents[i] = new touchEvent();
-@@ -207,5 +214,5 @@
+@@ -207,5 +211,5 @@
  				int pointerReleased = -1;
  				if( (event.getAction() & MotionEvent.ACTION_MASK) == MotionEvent.ACTION_POINTER_UP )
 -					pointerReleased = (event.getAction() & MotionEvent.ACTION_POINTER_INDEX_MASK) >> MotionEvent.ACTION_POINTER_INDEX_SHIFT;
 +					pointerReleased = event.getPointerId(event.getActionIndex());
  
  				for( int id = 0; id < TOUCH_EVENTS_MAX; id++ )
-@@ -229,6 +236,8 @@
+@@ -229,6 +233,8 @@
  					else
  					{
 -						if( pointerReleased == id && touchEvents[pointerReleased].down )
@@ -170,7 +191,7 @@
 +								continue;
  							action = Mouse.SDL_FINGER_UP;
  							touchEvents[id].down = false;
-@@ -266,4 +275,9 @@
+@@ -266,4 +272,9 @@
  		public void process(final MotionEvent event)
  		{
 +			if( event.getActionMasked() == MotionEvent.ACTION_CANCEL )
@@ -180,29 +201,44 @@
 +			}
  			int hwMouseEvent =  ((event.getSource() & InputDevice.SOURCE_MOUSE) == InputDevice.SOURCE_MOUSE || Globals.ForceHardwareMouse) ? Mouse.MOUSE_HW_INPUT_MOUSE :
  								((event.getSource() & InputDevice.SOURCE_STYLUS) == InputDevice.SOURCE_STYLUS) ? Mouse.MOUSE_HW_INPUT_STYLUS :
-@@ -325,5 +339,5 @@
+@@ -325,5 +336,5 @@
  		{
  			//Log.i("SDL", "Got motion event, type " + (int)(event.getAction()) + " X " + (int)event.getX() + " Y " + (int)event.getY() + " buttons " + buttonState + " source " + event.getSource());
 -			int buttonStateNew = event.getButtonState();
 +			int buttonStateNew = event.getActionMasked() == MotionEvent.ACTION_CANCEL ? 0 : event.getButtonState();
  			if( buttonStateNew != buttonState )
  			{
-@@ -682,5 +696,5 @@
+@@ -682,5 +693,5 @@
  			Thread.currentThread().setPriority( (Thread.NORM_PRIORITY + Thread.MIN_PRIORITY) / 2 ); // Lower than normal
  		// Calls main() and never returns, hehe - we'll call eglSwapBuffers() from native code
 -		String commandline = Globals.CommandLine;
 +		String commandline = ArbedeBridge.commandLine;
  		if( context.getIntent() != null && context.getIntent().getScheme() != null &&
  			context.getIntent().getScheme().compareTo(android.content.ContentResolver.SCHEME_FILE) == 0 &&
-@@ -962,4 +976,29 @@
- class DemoGLSurfaceView extends GLSurfaceView_SDL {
+@@ -698,4 +709,5 @@
+ 	public int swapBuffers() // Called from native code
+ 	{
++		context.mGLView.touch.frame();
+ 		if( ! super.SwapBuffers() && Globals.NonBlockingSwapBuffers )
+ 		{
+@@ -705,5 +717,4 @@
+ 		if(mGlContextLost) {
+ 			mGlContextLost = false;
+-			DemoGLSurfaceView.SetupTouchscreenKeyboardGraphics(context); // Reload on-screen buttons graphics
+ 			super.SwapBuffers();
+ 		}
+@@ -961,8 +972,36 @@
  
+ class DemoGLSurfaceView extends GLSurfaceView_SDL {
++	final TouchOverlay touch;
++
 +	private final android.util.SparseIntArray pressedKeys = new android.util.SparseIntArray();
 +	private boolean mouseBackDown;
 +	private boolean waitForDown;
 +
 +	// UI thread only. Repeated focus, pause and stop callbacks must be harmless.
 +	void releaseInputs() {
++		touch.reset();
 +		waitForDown = true;
 +		long now = android.os.SystemClock.uptimeMillis();
 +		MotionEvent cancel = MotionEvent.obtain(now, now, MotionEvent.ACTION_CANCEL, 0, 0, 0);
@@ -221,9 +257,13 @@
 +			mouseBackDown = false;
 +		}
 +	}
-+
+ 
  	public DemoGLSurfaceView(MainActivity context) {
  		super(context);
+ 		mParent = context;
++		touch = new TouchOverlay(context);
+ 		setEGLConfigChooser(Globals.VideoDepthBpp, Globals.NeedDepthBuffer, Globals.NeedStencilBuffer, Globals.NeedGles2, Globals.NeedGles3);
+ 		mRenderer = new DemoRenderer(context);
 @@ -989,4 +1028,5 @@
  			{
  				// Stupid Samsung and stupid Acer remaps right mouse button to BACK key
@@ -256,7 +296,16 @@
 +		if( nativeKey(keyCode, 0, event.getUnicodeChar(), gamepad) == 0 )
  			return super.onKeyUp(keyCode, event);
  
-@@ -1076,4 +1122,11 @@
+@@ -1071,4 +1117,8 @@
+ 			return true;
+ 		}
++		if (event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)) {
++			touch.handle(event);
++			return true;
++		}
+ 		if( android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.ICE_CREAM_SANDWICH )
+ 		{
+@@ -1076,4 +1126,11 @@
  				event.offsetLocation(-getX(), -getY());
  		}
 +		// Ignore late moves from a canceled gesture instead of synthesizing new downs.
@@ -268,6 +317,68 @@
 +			waitForDown = true;
  		DifferentTouchInput.touchInput.process(event);
  		return true;
+@@ -1195,61 +1252,4 @@
+ 		}
+ 	}
+-
+-	static byte [] loadRaw(Activity p, int res)
+-	{
+-		byte [] buf = new byte[65536 * 2];
+-		byte [] a = new byte[1048576 * 5]; // We need 5Mb buffer for Keen theme, and this Java code is inefficient
+-		int written = 0;
+-		try{
+-			InputStream is = new GZIPInputStream(p.getResources().openRawResource(res));
+-			int readed = 0;
+-			while( (readed = is.read(buf)) >= 0 )
+-			{
+-				if( written + readed > a.length )
+-				{
+-					byte [] b = new byte [written + readed];
+-					System.arraycopy(a, 0, b, 0, written);
+-					a = b;
+-				}
+-				System.arraycopy(buf, 0, a, written, readed);
+-				written += readed;
+-			}
+-		} catch(Exception e) {};
+-		byte [] b = new byte [written];
+-		System.arraycopy(a, 0, b, 0, written);
+-		return b;
+-	}
+-	
+-	static void SetupTouchscreenKeyboardGraphics(Activity p)
+-	{
+-		if( Globals.UseTouchscreenKeyboard )
+-		{
+-			if(Globals.TouchscreenKeyboardTheme < 0)
+-				Globals.TouchscreenKeyboardTheme = 0;
+-			if(Globals.TouchscreenKeyboardTheme > 9)
+-				Globals.TouchscreenKeyboardTheme = 9;
+-
+-			if( Globals.TouchscreenKeyboardTheme == 0 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.ultimatedroid));
+-			if( Globals.TouchscreenKeyboardTheme == 1 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.simpletheme));
+-			if( Globals.TouchscreenKeyboardTheme == 2 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.sun));
+-			if( Globals.TouchscreenKeyboardTheme == 3 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.keen));
+-			if( Globals.TouchscreenKeyboardTheme == 4 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.retro));
+-			if( Globals.TouchscreenKeyboardTheme == 5 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.gba));
+-			if( Globals.TouchscreenKeyboardTheme == 6 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.psx));
+-			if( Globals.TouchscreenKeyboardTheme == 7 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.snes));
+-			if( Globals.TouchscreenKeyboardTheme == 8 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.dualshock));
+-			if( Globals.TouchscreenKeyboardTheme == 9 )
+-				Settings.nativeSetupScreenKeyboardButtons(loadRaw(p, R.raw.n64));
+-		}
+-	}
+ 
+ 	DemoRenderer mRenderer;
 --- a/SettingsMenu.java
 +++ b/SettingsMenu.java
 @@ -163,5 +163,5 @@
@@ -287,6 +398,16 @@
 +				p.startDownloader();
  		}
  		else
+@@ -242,9 +245,7 @@
+ 				new SettingsMenuMisc.DownloadConfig(),
+ 				new SettingsMenuMisc.OptionalDownloadConfig(false),
+-				new SettingsMenuKeyboard.KeyboardConfigMainMenu(),
+ 				new SettingsMenuMouse.MouseConfigMainMenu(),
+ 				new SettingsMenuMisc.AudioConfig(),
+ 				new SettingsMenuKeyboard.RemapHwKeysConfig(),
+-				new SettingsMenuKeyboard.ScreenGesturesConfig(),
+ 				new SettingsMenuMisc.VideoSettingsConfig(),
+ 				new SettingsMenuMisc.CommandlineConfig(),
 --- a/RestartMainActivity.java
 +++ b/RestartMainActivity.java
 @@ -132,6 +132,7 @@
@@ -300,7 +421,21 @@
  					Thread.sleep(1000);
 --- a/Settings.java
 +++ b/Settings.java
-@@ -174,6 +174,6 @@
+@@ -47,5 +47,4 @@
+ 	static boolean settingsChanged = false;
+ 	static final int SETTINGS_FILE_VERSION = 5;
+-	static boolean convertButtonSizeFromOldSdlVersion = false;
+ 	static int settingsAppVersion = 0;
+ 
+@@ -151,6 +150,5 @@
+ 			out.writeBoolean(Globals.TvBorders);
+ 			out.writeBoolean(Globals.ForceHardwareMouse);
+-			convertButtonSizeFromOldSdlVersion = false;
+-			out.writeBoolean(convertButtonSizeFromOldSdlVersion);
++			out.writeBoolean(false); // Preserve the SDL settings file layout.
+ 			out.writeBoolean(Globals.DrawInDisplayCutout);
+ 
+@@ -174,6 +172,6 @@
  		}
  
 -		try {
@@ -309,35 +444,41 @@
 +				new FileInputStream(new File(p.getFilesDir(), SettingsFileName)))) {
  			if( settingsFile.readInt() != SETTINGS_FILE_VERSION )
  				throw new IOException();
-@@ -201,4 +201,6 @@
+@@ -184,5 +182,4 @@
+ 			Globals.UseTouchscreenKeyboard = settingsFile.readBoolean();
+ 			Globals.TouchscreenKeyboardSize = settingsFile.readInt();
+-			convertButtonSizeFromOldSdlVersion = true; // Will be changed to false if we read the remainder of the config file
+ 			Globals.AccelerometerSensitivity = settingsFile.readInt();
+ 			Globals.AccelerometerCenterPos = settingsFile.readInt();
+@@ -201,4 +198,6 @@
  			Globals.MoveMouseWithJoystickAccel = settingsFile.readInt();
  			int readKeysSize = settingsFile.readInt();
 +			if (readKeysSize < 0 || readKeysSize > Globals.RemapHwKeycode.length)
 +				throw new IOException("Invalid hardware key count");
  			for( int i = 0; i < readKeysSize; i++ )
  			{
-@@ -206,5 +208,5 @@
+@@ -206,5 +205,5 @@
  			}
  			int readScreenKbRemapKeysSize = settingsFile.readInt();
 -			if( readScreenKbRemapKeysSize > Globals.RemapScreenKbKeycode.length )
 +			if( readScreenKbRemapKeysSize < 0 || readScreenKbRemapKeysSize > Globals.RemapScreenKbKeycode.length )
  				throw new IOException();
  			for( int i = 0; i < readScreenKbRemapKeysSize; i++ )
-@@ -213,5 +215,5 @@
+@@ -213,5 +212,5 @@
  			}
  			int readScreenKbShownSize = settingsFile.readInt();
 -			if( readScreenKbShownSize > Globals.ScreenKbControlsShown.length )
 +			if( readScreenKbShownSize < 0 || readScreenKbShownSize > Globals.ScreenKbControlsShown.length )
  				throw new IOException();
  			for( int i = 0; i < readScreenKbShownSize; i++ )
-@@ -243,5 +245,5 @@
+@@ -243,5 +242,5 @@
  
  			int screenKbControlsLayoutSize = settingsFile.readInt();
 -			if( screenKbControlsLayoutSize > Globals.ScreenKbControlsLayout.length )
 +			if( screenKbControlsLayoutSize < 0 || screenKbControlsLayoutSize > Globals.ScreenKbControlsLayout.length )
  				throw new IOException();
  			for( int i = 0; i < screenKbControlsLayoutSize; i++ )
-@@ -258,5 +260,6 @@
+@@ -258,5 +257,6 @@
  			Globals.MultiThreadedVideo = settingsFile.readBoolean();
  
 -			Globals.OptionalDataDownload = new boolean[settingsFile.readInt()];
@@ -345,20 +486,95 @@
 +				throw new IOException("Download list changed");
  			for(int i = 0; i < Globals.OptionalDataDownload.length; i++)
  				Globals.OptionalDataDownload[i] = settingsFile.readBoolean();
-@@ -292,6 +295,4 @@
+@@ -288,10 +288,8 @@
+ 			Globals.TvBorders = settingsFile.readBoolean();
+ 			Globals.ForceHardwareMouse = settingsFile.readBoolean();
+-			convertButtonSizeFromOldSdlVersion = settingsFile.readBoolean();
++			settingsFile.readBoolean(); // Legacy button-size migration flag.
+ 			Globals.DrawInDisplayCutout = settingsFile.readBoolean();
  
  			Log.i("SDL", "libSDL: Settings.LoadConfig(): loaded settings successfully");
 -			settingsFile.close();
 -
  			return true;
  
-@@ -386,4 +387,5 @@
+@@ -324,55 +322,4 @@
+ 			Globals.RemapHwKeycode[i] = idx;
+ 		}
+-		for( int i = 0; i < Globals.RemapScreenKbKeycode.length; i++ )
+-		{
+-			int sdlKey = nativeGetKeymapKeyScreenKb(i);
+-			int idx = 0;
+-			for(int ii = 0; ii < SDL_Keys.values.length; ii++)
+-				if(SDL_Keys.values[ii] == sdlKey)
+-					idx = ii;
+-			Globals.RemapScreenKbKeycode[i] = idx;
+-		}
+-		Globals.ScreenKbControlsShown[0] = (Globals.AppNeedsArrowKeys || Globals.AppUsesJoystick);
+-		Globals.ScreenKbControlsShown[1] = Globals.AppNeedsTextInput;
+-		for( int i = 2; i < 8; i++ )
+-			Globals.ScreenKbControlsShown[i] = ( i - 2 < Globals.AppTouchscreenKeyboardKeysAmount );
+-		if( Globals.AppUsesSecondJoystick )
+-			Globals.ScreenKbControlsShown[8] = true;
+-		if( Globals.AppUsesThirdJoystick )
+-			Globals.ScreenKbControlsShown[9] = true;
+-		for( int i = 10; i < Globals.ScreenKbControlsShown.length; i++ )
+-			Globals.ScreenKbControlsShown[i] = ( i - 4 < Globals.AppTouchscreenKeyboardKeysAmount );
+-		for( int i = 0; i < Globals.RemapMultitouchGestureKeycode.length; i++ )
+-		{
+-			int sdlKey = nativeGetKeymapKeyMultitouchGesture(i);
+-			int idx = 0;
+-			for(int ii = 0; ii < SDL_Keys.values.length; ii++)
+-				if(SDL_Keys.values[ii] == sdlKey)
+-					idx = ii;
+-			Globals.RemapMultitouchGestureKeycode[i] = idx;
+-		}
+-		for( int i = 0; i < Globals.MultitouchGesturesUsed.length; i++ )
+-			Globals.MultitouchGesturesUsed[i] = true;
+-		// Adjust coordinates of on-screen buttons from 800x480
+-		int displayX = 800;
+-		int displayY = 480;
+-		try {
+-			DisplayMetrics dm = new DisplayMetrics();
+-			p.getWindowManager().getDefaultDisplay().getMetrics(dm);
+-			displayX = dm.widthPixels;
+-			displayY = dm.heightPixels;
+-		} catch (Exception eeeee) {}
+-		for( int i = 0; i < Globals.ScreenKbControlsLayout.length; i++ )
+-		{
+-			Globals.ScreenKbControlsLayout[i][0] *= (float)displayX / 800.0f;
+-			Globals.ScreenKbControlsLayout[i][2] *= (float)displayX / 800.0f;
+-			Globals.ScreenKbControlsLayout[i][1] *= (float)displayY / 480.0f;
+-			Globals.ScreenKbControlsLayout[i][3] *= (float)displayY / 480.0f;
+-			// Make them square
+-			int wh = Math.min( Globals.ScreenKbControlsLayout[i][2] - Globals.ScreenKbControlsLayout[i][0], Globals.ScreenKbControlsLayout[i][3] - Globals.ScreenKbControlsLayout[i][1] );
+-			Globals.ScreenKbControlsLayout[i][2] = Globals.ScreenKbControlsLayout[i][0] + wh;
+-			Globals.ScreenKbControlsLayout[i][3] = Globals.ScreenKbControlsLayout[i][1] + wh;
+-		}
+-
+ 		Log.i("SDL", "android.os.Build.MODEL: " + android.os.Build.MODEL);
+ 		if( (android.os.Build.MODEL.equals("GT-N7000") || android.os.Build.MODEL.equals("SGH-I717"))
+@@ -383,7 +330,7 @@
+ 			Globals.RemapHwKeycode[112] = SDL_1_2_Keycodes.SDLK_UNKNOWN;
+ 		}
+-		convertButtonSizeFromOldSdlVersion = false;
  
  		settingsLoaded = LoadConfig(p);
 +		ArbedeBridge.selectStorage(p);
  
  		if (settingsLoaded)
-@@ -420,46 +422,4 @@
+@@ -408,10 +355,4 @@
+ 		Log.i("SDL", "libSDL: settings cannot be loaded");
+ 		DeleteFilesOnUpgrade(p);
+-		if (convertButtonSizeFromOldSdlVersion && Globals.TouchscreenKeyboardSize + 1 < Globals.TOUCHSCREEN_KEYBOARD_CUSTOM)
+-		{
+-			Globals.TouchscreenKeyboardSize ++; // New default button size is bigger, but we are keeping old button size for existing installations
+-			//if (Globals.AppTouchscreenKeyboardKeysAmount <= 4 && Globals.TouchscreenKeyboardSize + 1 < Globals.TOUCHSCREEN_KEYBOARD_CUSTOM)
+-			//	Globals.TouchscreenKeyboardSize ++; // If there are only 4 buttons they are even bigger
+-		}
+ 		if( Globals.ResetSdlConfigForThisVersion && settingsAppVersion != 0 )
+ 		{
+@@ -420,46 +361,4 @@
  		}
  		
 -		if( Globals.DataDir.length() == 0 )
@@ -405,18 +621,86 @@
 -
  		Log.i("SDL", "libSDL: Settings.Load(): loading settings failed, running config dialog");
  		p.setScreenOrientation();
-@@ -525,4 +485,5 @@
+@@ -525,4 +424,5 @@
  
  		Intent intent = new Intent(p, RestartMainActivity.class);
 +		intent.putExtras(p.getIntent());
  		p.startActivity(intent);
  		System.exit(0);
-@@ -638,5 +599,4 @@
+@@ -583,43 +483,6 @@
+ 			nativeSetMultitouchUsed();
+ 		nativeSetAccelerometerSettings(Globals.AccelerometerSensitivity, Globals.AccelerometerCenterPos);
+-		if( Globals.UseTouchscreenKeyboard )
+-		{
+-			boolean screenKbReallyUsed = false;
+-			for( int i = 0; i < Globals.ScreenKbControlsShown.length; i++ )
+-				if( Globals.ScreenKbControlsShown[i] )
+-					screenKbReallyUsed = true;
+-			if( p.isRunningOnOUYA() )
+-				screenKbReallyUsed = false;
+-			if( screenKbReallyUsed )
+-			{
+-				nativeSetTouchscreenKeyboardUsed();
+-				nativeSetupScreenKeyboard(	Globals.TouchscreenKeyboardSize,
+-											Globals.TouchscreenKeyboardDrawSize,
+-											Globals.TouchscreenKeyboardTheme,
+-											Globals.TouchscreenKeyboardTransparency,
+-											Globals.FloatingScreenJoystick ? 1 : 0,
+-											Globals.AppTouchscreenKeyboardKeysAmount );
+-				DemoGLSurfaceView.SetupTouchscreenKeyboardGraphics(p);
+-				for( int i = 0; i < Globals.RemapScreenKbKeycode.length; i++ )
+-					nativeSetKeymapKeyScreenKb(i, SDL_Keys.values[Globals.RemapScreenKbKeycode[i]]);
+-				if( Globals.TouchscreenKeyboardSize == Globals.TOUCHSCREEN_KEYBOARD_CUSTOM )
+-				{
+-					for( int i = 0; i < Globals.ScreenKbControlsLayout.length; i++ )
+-						if( Globals.ScreenKbControlsLayout[i][0] < Globals.ScreenKbControlsLayout[i][2] )
+-							nativeSetScreenKbKeyLayout( i, Globals.ScreenKbControlsLayout[i][0], Globals.ScreenKbControlsLayout[i][1],
+-								Globals.ScreenKbControlsLayout[i][2], Globals.ScreenKbControlsLayout[i][3]);
+-				}
+-				for( int i = 0; i < Globals.ScreenKbControlsShown.length; i++ )
+-					nativeSetScreenKbKeyUsed(i, Globals.ScreenKbControlsShown[i] ? 1 : 0);
+-			}
+-			else
+-				Globals.UseTouchscreenKeyboard = false;
+-		}
+-
+ 		for( int i = 0; i < SDL_Keys.JAVA_KEYCODE_LAST; i++ )
+ 			nativeSetKeymapKey(i, SDL_Keys.values[Globals.RemapHwKeycode[i]]);
+-		for( int i = 0; i < Globals.RemapMultitouchGestureKeycode.length; i++ )
+-			nativeSetKeymapKeyMultitouchGesture(i, Globals.MultitouchGesturesUsed[i] ? SDL_Keys.values[Globals.RemapMultitouchGestureKeycode[i]] : 0);
+-		nativeSetMultitouchGestureSensitivity(Globals.MultitouchGestureSensitivity);
+ 		if( Globals.TouchscreenCalibration[2] > Globals.TouchscreenCalibration[0] )
+ 			nativeSetTouchscreenCalibration(Globals.TouchscreenCalibration[0], Globals.TouchscreenCalibration[1],
+@@ -638,5 +501,4 @@
  		nativeSetEnv( "APPDIR", p.getFilesDir().getAbsolutePath() );
  		nativeSetEnv( "SECURE_STORAGE_DIR", p.getFilesDir().getAbsolutePath() );
 -		nativeSetEnv( "LIBDIR", p.getApplicationInfo().nativeLibraryDir );
  		nativeSetEnv( "DATADIR", Globals.DataDir );
  		nativeSetEnv( "UNSECURE_STORAGE_DIR", Globals.DataDir );
+@@ -928,5 +790,4 @@
+ 	private static native void nativeSetAccelerometerUsed();
+ 	private static native void nativeSetMultitouchUsed();
+-	private static native void nativeSetTouchscreenKeyboardUsed();
+ 	private static native void nativeSetVideoLinearFilter();
+ 	private static native void nativeSetVideoDepth(int bpp, int gles2, int gles3);
+@@ -934,17 +795,7 @@
+ 	private static native void nativeSetVideoMultithreaded();
+ 	private static native void nativeSetVideoForceSoftwareMode();
+-	public static native void  nativeSetupScreenKeyboard(int size, int drawsize, int theme, int transparency, int floatingScreenJoystick, int buttonAmount);
+-	public static native void nativeSetupScreenKeyboardButtons(byte[] img);
+ 	private static native void nativeInitKeymap();
+ 	private static native int  nativeGetKeymapKey(int key);
+ 	private static native void nativeSetKeymapKey(int javakey, int key);
+-	private static native int  nativeGetKeymapKeyScreenKb(int keynum);
+-	private static native void nativeSetKeymapKeyScreenKb(int keynum, int key);
+-	private static native void nativeSetScreenKbKeyUsed(int keynum, int used);
+-	private static native void nativeSetScreenKbKeyLayout(int keynum, int x1, int y1, int x2, int y2);
+-	public static native int   nativeGetScreenKeyboardButtonLayout(int button, int coord);
+-	private static native int  nativeGetKeymapKeyMultitouchGesture(int keynum);
+-	private static native void nativeSetKeymapKeyMultitouchGesture(int keynum, int key);
+-	private static native void nativeSetMultitouchGestureSensitivity(int sensitivity);
+ 	public static native void nativeSetTouchscreenCalibration(int x1, int y1, int x2, int y2);
+ 	// libsdl_native_helpers.so, exists in both versions
 --- a/DataDownloader.java
 +++ b/DataDownloader.java
 @@ -169,4 +169,6 @@
@@ -470,3 +754,896 @@
 +				if( partialDownloadLen > 0 && response != null )
  				{
  					try {
+--- a/SettingsMenuKeyboard.java
++++ b/SettingsMenuKeyboard.java
+@@ -23,54 +23,6 @@
+ 
+-import android.app.Activity;
+-import android.content.Context;
+-import android.os.Bundle;
+-import android.view.MotionEvent;
+ import android.view.KeyEvent;
+-import android.view.Window;
+-import android.view.WindowManager;
+-import android.widget.TextView;
+-import android.util.Log;
+-import java.io.*;
+ import android.app.AlertDialog;
+ import android.content.DialogInterface;
+-import android.os.Environment;
+-import android.os.StatFs;
+-import java.util.Locale;
+-import java.util.ArrayList;
+-import java.util.Arrays;
+-import java.util.zip.GZIPInputStream;
+-import java.util.Collections;
+-import android.content.Context;
+-import android.content.res.Configuration;
+-import android.content.res.Resources;
+-import java.lang.String;
+-import android.graphics.Matrix;
+-import android.graphics.RectF;
+-import android.view.ViewGroup;
+-import android.widget.ImageView;
+-import android.widget.FrameLayout;
+-import android.graphics.drawable.BitmapDrawable;
+-import android.graphics.BitmapFactory;
+-import android.graphics.Bitmap;
+-import android.widget.TextView;
+-import android.widget.EditText;
+-import android.widget.ScrollView;
+-import android.widget.Button;
+ import android.view.View;
+-import android.view.Gravity;
+-import android.widget.LinearLayout;
+-import android.text.Editable;
+-import android.text.SpannedString;
+-import android.content.Intent;
+-import android.app.PendingIntent;
+-import android.app.AlarmManager;
+-import android.util.DisplayMetrics;
+-import android.net.Uri;
+-import java.util.concurrent.Semaphore;
+-import java.util.Arrays;
+-import android.graphics.Color;
+-import android.hardware.SensorEventListener;
+-import android.hardware.SensorEvent;
+-import android.hardware.Sensor;
+-import android.widget.Toast;
+ 
+@@ -79,193 +31,2 @@
+ {
+-	static class KeyboardConfigMainMenu extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.controls_screenkb);
+-		}
+-		boolean enabled()
+-		{
+-			return Globals.UseTouchscreenKeyboard;
+-		}
+-		void run (final MainActivity p)
+-		{
+-			Menu options[] =
+-			{
+-				new ScreenKeyboardThemeConfig(),
+-				new ScreenKeyboardSizeConfig(),
+-				new ScreenKeyboardDrawSizeConfig(),
+-				new ScreenKeyboardTransparencyConfig(),
+-				new RemapScreenKbConfig(),
+-				new CustomizeScreenKbLayout(),
+-				new ScreenKeyboardAdvanced(),
+-				new OkButton(),
+-			};
+-			showMenuOptionsList(p, options);
+-		}
+-	}
+-	
+-	static class ScreenKeyboardSizeConfig extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.controls_screenkb_size);
+-		}
+-		void run (final MainActivity p)
+-		{
+-			final CharSequence[] items = {	p.getResources().getString(R.string.controls_screenkb_large),
+-											p.getResources().getString(R.string.controls_screenkb_medium),
+-											p.getResources().getString(R.string.controls_screenkb_small),
+-											p.getResources().getString(R.string.controls_screenkb_tiny),
+-											p.getResources().getString(R.string.controls_screenkb_custom) };
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.controls_screenkb_size));
+-			builder.setSingleChoiceItems(items, Globals.TouchscreenKeyboardSize, new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item)
+-				{
+-					Globals.TouchscreenKeyboardSize = item;
+-					dialog.dismiss();
+-					if( Globals.TouchscreenKeyboardSize == Globals.TOUCHSCREEN_KEYBOARD_CUSTOM )
+-						new CustomizeScreenKbLayout().run(p);
+-					else
+-						goBack(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+-
+-	static class ScreenKeyboardDrawSizeConfig extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.controls_screenkb_drawsize);
+-		}
+-		void run (final MainActivity p)
+-		{
+-			final CharSequence[] items = {	p.getResources().getString(R.string.controls_screenkb_large),
+-											p.getResources().getString(R.string.controls_screenkb_medium),
+-											p.getResources().getString(R.string.controls_screenkb_small),
+-											p.getResources().getString(R.string.controls_screenkb_tiny) };
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.controls_screenkb_drawsize));
+-			builder.setSingleChoiceItems(items, Globals.TouchscreenKeyboardDrawSize, new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					Globals.TouchscreenKeyboardDrawSize = item;
+-
+-					dialog.dismiss();
+-					goBack(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+-
+-	static class ScreenKeyboardThemeConfig extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.controls_screenkb_theme);
+-		}
+-		void run (final MainActivity p)
+-		{
+-			final CharSequence[] items = {
+-				p.getResources().getString(R.string.controls_screenkb_by, "Ultimate Droid", "Sean Stieber"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Simple Theme", "Beholder"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Sun", "Sirea"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Keen", "Gerstrong"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Retro", "Santiago Radeff"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Gba", "from RetroArch"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Psx", "from RetroArch"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "Snes", "from RetroArch"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "DualShock", "from RetroArch"),
+-				p.getResources().getString(R.string.controls_screenkb_by, "N64", "from RetroArch")
+-				};
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.controls_screenkb_theme));
+-			builder.setSingleChoiceItems(items, Globals.TouchscreenKeyboardTheme, new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					Globals.TouchscreenKeyboardTheme = item;
+-
+-					dialog.dismiss();
+-					goBack(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+-
+-	static class ScreenKeyboardTransparencyConfig extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.controls_screenkb_transparency);
+-		}
+-		void run (final MainActivity p)
+-		{
+-			final CharSequence[] items = {	p.getResources().getString(R.string.controls_screenkb_trans_0),
+-											p.getResources().getString(R.string.controls_screenkb_trans_1),
+-											p.getResources().getString(R.string.controls_screenkb_trans_2),
+-											p.getResources().getString(R.string.controls_screenkb_trans_3),
+-											p.getResources().getString(R.string.controls_screenkb_trans_4) };
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.controls_screenkb_transparency));
+-			builder.setSingleChoiceItems(items, Globals.TouchscreenKeyboardTransparency, new DialogInterface.OnClickListener()
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					Globals.TouchscreenKeyboardTransparency = item;
+-
+-					dialog.dismiss();
+-					goBack(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+-	
+ 	static class RemapHwKeysConfig extends Menu
+@@ -294,55 +55,9 @@
+ 				p.getVideoLayout().setOnKeyListener(null);
+-				int keyIndex = keyCode;
+-				if( keyIndex < 0 )
+-					keyIndex = 0;
+-				if( keyIndex > SDL_Keys.JAVA_KEYCODE_LAST )
+-					keyIndex = 0;
+-
+-				final int KeyIndexFinal = keyIndex;
+-				CharSequence[] items = {
+-					SDL_Keys.names[Globals.RemapScreenKbKeycode[0]],
+-					SDL_Keys.names[Globals.RemapScreenKbKeycode[1]],
+-					SDL_Keys.names[Globals.RemapScreenKbKeycode[2]],
+-					SDL_Keys.names[Globals.RemapScreenKbKeycode[3]],
+-					SDL_Keys.names[Globals.RemapScreenKbKeycode[4]],
+-					SDL_Keys.names[Globals.RemapScreenKbKeycode[5]],
+-					p.getResources().getString(R.string.remap_hwkeys_select_more_keys),
+-				};
+-				
+-				for( int i = 0; i < Math.min(6, Globals.AppTouchscreenKeyboardKeysNames.length); i++ )
+-					items[i] = Globals.AppTouchscreenKeyboardKeysNames[i].replace("_", " ");
+-
+-				AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-				builder.setTitle(R.string.remap_hwkeys_select_simple);
+-				builder.setItems(items, new DialogInterface.OnClickListener()
+-				{
+-					public void onClick(DialogInterface dialog, int item)
+-					{
+-						dialog.dismiss();
+-						if( item >= 6 )
+-							ShowAllKeys(KeyIndexFinal);
+-						else
+-						{
+-							Globals.RemapHwKeycode[KeyIndexFinal] = Globals.RemapScreenKbKeycode[item];
+-							goBack(p);
+-						}
+-					}
+-				});
+-				builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-				{
+-					public void onCancel(DialogInterface dialog)
+-					{
+-						goBack(p);
+-					}
+-				});
+-				AlertDialog alert = builder.create();
+-				alert.setOwnerActivity(p);
+-				alert.show();
+-				return true;
+-			}
+-			public void ShowAllKeys(final int KeyIndex)
+-			{
++				if (keyCode < 0 || keyCode >= Globals.RemapHwKeycode.length) {
++					goBack(p);
++					return true;
++				}
+ 				AlertDialog.Builder builder = new AlertDialog.Builder(p);
+ 				builder.setTitle(R.string.remap_hwkeys_select);
+-				builder.setSingleChoiceItems(SDL_Keys.namesSorted, SDL_Keys.namesSortedBackIdx[Globals.RemapHwKeycode[KeyIndex]], new DialogInterface.OnClickListener()
++				builder.setSingleChoiceItems(SDL_Keys.namesSorted, SDL_Keys.namesSortedBackIdx[Globals.RemapHwKeycode[keyCode]], new DialogInterface.OnClickListener()
+ 				{
+@@ -350,3 +65,3 @@
+ 					{
+-						Globals.RemapHwKeycode[KeyIndex] = SDL_Keys.namesSortedIdx[item];
++						Globals.RemapHwKeycode[keyCode] = SDL_Keys.namesSortedIdx[item];
+ 
+@@ -366,523 +81,2 @@
+ 				alert.show();
+-			}
+-		}
+-	}
+-
+-	static class RemapScreenKbConfig extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.remap_screenkb);
+-		}
+-		//boolean enabled() { return true; };
+-		void run (final MainActivity p)
+-		{
+-			CharSequence[] items = {
+-				p.getResources().getString(R.string.remap_screenkb_joystick),
+-				p.getResources().getString(R.string.remap_screenkb_button_text),
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 1",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 2",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 3",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 4",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 5",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 6",
+-				p.getResources().getString(R.string.remap_screenkb_joystick) + " 2",
+-				p.getResources().getString(R.string.remap_screenkb_joystick) + " 3",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 7",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 8",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 9",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 10",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 11",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 12",
+-			};
+-
+-			boolean defaults[] = Arrays.copyOf(Globals.ScreenKbControlsShown, Globals.ScreenKbControlsShown.length);
+-
+-			for( int i = 0; i < Math.min(6, Globals.AppTouchscreenKeyboardKeysNames.length); i++ )
+-				items[i+2] = items[i+2] + " - " + Globals.AppTouchscreenKeyboardKeysNames[i].replace("_", " ");
+-			for( int i = 6; i < Math.min(12, Globals.AppTouchscreenKeyboardKeysNames.length); i++ )
+-				items[i+4] = items[i+4] + " - " + Globals.AppTouchscreenKeyboardKeysNames[i].replace("_", " ");
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.remap_screenkb));
+-			builder.setMultiChoiceItems(items, defaults, new DialogInterface.OnMultiChoiceClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item, boolean isChecked) 
+-				{
+-					Globals.ScreenKbControlsShown[item] = isChecked;
+-				}
+-			});
+-			builder.setPositiveButton(p.getResources().getString(R.string.ok), new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					dialog.dismiss();
+-					showRemapScreenKbConfig2(p, 0);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-
+-		static void showRemapScreenKbConfig2(final MainActivity p, final int currentButton)
+-		{
+-			CharSequence[] items = {
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 1",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 2",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 3",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 4",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 5",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 6",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 7",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 8",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 9",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 10",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 11",
+-				p.getResources().getString(R.string.remap_screenkb_button) + " 12",
+-			};
+-
+-			for( int i = 0; i < Math.min(12, Globals.AppTouchscreenKeyboardKeysNames.length); i++ )
+-				items[i] = items[i] + " - " + Globals.AppTouchscreenKeyboardKeysNames[i].replace("_", " ");
+-
+-			if( currentButton >= Globals.RemapScreenKbKeycode.length )
+-			{
+-				goBack(p);
+-				return;
+-			}
+-			if( currentButton < 6 && ! Globals.ScreenKbControlsShown[currentButton + 2] )
+-			{
+-				showRemapScreenKbConfig2(p, currentButton + 1);
+-				return;
+-			}
+-			if( currentButton >= 6 && ! Globals.ScreenKbControlsShown[currentButton + 4] )
+-			{
+-				showRemapScreenKbConfig2(p, currentButton + 1);
+-				return;
+-			}
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(items[currentButton]);
+-			builder.setSingleChoiceItems(SDL_Keys.namesSorted, SDL_Keys.namesSortedBackIdx[Globals.RemapScreenKbKeycode[currentButton]], new DialogInterface.OnClickListener()
+-			{
+-				public void onClick(DialogInterface dialog, int item)
+-				{
+-					Globals.RemapScreenKbKeycode[currentButton] = SDL_Keys.namesSortedIdx[item];
+-
+-					dialog.dismiss();
+-					showRemapScreenKbConfig2(p, currentButton + 1);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+-	
+-	static class ScreenGesturesConfig extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.remap_screenkb_button_gestures);
+-		}
+-		//boolean enabled() { return true; };
+-		void run (final MainActivity p)
+-		{
+-			CharSequence[] items = {
+-				p.getResources().getString(R.string.remap_screenkb_button_zoomin),
+-				p.getResources().getString(R.string.remap_screenkb_button_zoomout),
+-				p.getResources().getString(R.string.remap_screenkb_button_rotateleft),
+-				p.getResources().getString(R.string.remap_screenkb_button_rotateright),
+-			};
+-
+-			boolean defaults[] = { 
+-				Globals.MultitouchGesturesUsed[0],
+-				Globals.MultitouchGesturesUsed[1],
+-				Globals.MultitouchGesturesUsed[2],
+-				Globals.MultitouchGesturesUsed[3],
+-			};
+-			
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.remap_screenkb_button_gestures));
+-			builder.setMultiChoiceItems(items, defaults, new DialogInterface.OnMultiChoiceClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item, boolean isChecked) 
+-				{
+-					Globals.MultitouchGesturesUsed[item] = isChecked;
+-				}
+-			});
+-			builder.setPositiveButton(p.getResources().getString(R.string.ok), new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					dialog.dismiss();
+-					showScreenGesturesConfig2(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-
+-		static void showScreenGesturesConfig2(final MainActivity p)
+-		{
+-			final CharSequence[] items = {
+-				p.getResources().getString(R.string.accel_slow),
+-				p.getResources().getString(R.string.accel_medium),
+-				p.getResources().getString(R.string.accel_fast),
+-				p.getResources().getString(R.string.accel_veryfast)
+-			};
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(R.string.remap_screenkb_button_gestures_sensitivity);
+-			builder.setSingleChoiceItems(items, Globals.MultitouchGestureSensitivity, new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					Globals.MultitouchGestureSensitivity = item;
+-
+-					dialog.dismiss();
+-					showScreenGesturesConfig3(p, 0);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-
+-		static void showScreenGesturesConfig3(final MainActivity p, final int currentButton)
+-		{
+-			CharSequence[] items = {
+-				p.getResources().getString(R.string.remap_screenkb_button_zoomin),
+-				p.getResources().getString(R.string.remap_screenkb_button_zoomout),
+-				p.getResources().getString(R.string.remap_screenkb_button_rotateleft),
+-				p.getResources().getString(R.string.remap_screenkb_button_rotateright),
+-			};
+-			
+-			if( currentButton >= Globals.RemapMultitouchGestureKeycode.length )
+-			{
+-				goBack(p);
+-				return;
+-			}
+-			if( ! Globals.MultitouchGesturesUsed[currentButton] )
+-			{
+-				showScreenGesturesConfig3(p, currentButton + 1);
+-				return;
+-			}
+-
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(items[currentButton]);
+-			builder.setSingleChoiceItems(SDL_Keys.namesSorted, SDL_Keys.namesSortedBackIdx[Globals.RemapMultitouchGestureKeycode[currentButton]], new DialogInterface.OnClickListener()
+-			{
+-				public void onClick(DialogInterface dialog, int item)
+-				{
+-					Globals.RemapMultitouchGestureKeycode[currentButton] = SDL_Keys.namesSortedIdx[item];
+-
+-					dialog.dismiss();
+-					showScreenGesturesConfig3(p, currentButton + 1);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+-
+-	static class CustomizeScreenKbLayout extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.screenkb_custom_layout);
+-		}
+-		//boolean enabled() { return true; };
+-		void run (final MainActivity p)
+-		{
+-			p.setText(p.getResources().getString(R.string.screenkb_custom_layout_help));
+-			if (Globals.ImmersiveMode)
+-				DimSystemStatusBar.dim(p.getVideoLayout(), p.getWindow());
+-			p.getVideoLayout().getHandler().postDelayed(new Runnable()
+-			{
+-				public void run()
+-				{
+-					CustomizeScreenKbLayoutTool tool = new CustomizeScreenKbLayoutTool(p);
+-					Globals.TouchscreenKeyboardSize = Globals.TOUCHSCREEN_KEYBOARD_CUSTOM;
+-				}
+-			}, 200);
+-		}
+-
+-		static class CustomizeScreenKbLayoutTool implements View.OnTouchListener, View.OnKeyListener
+-		{
+-			MainActivity p;
+-			FrameLayout layout = null;
+-			ImageView imgs[] = new ImageView[Globals.ScreenKbControlsLayout.length];
+-			Bitmap bmps[] = new Bitmap[Globals.ScreenKbControlsLayout.length];
+-			ImageView boundary = null;
+-			Bitmap boundaryBmp = null;
+-			int currentButton = 0;
+-			int buttons[] = {
+-				R.drawable.dpad,
+-				R.drawable.keyboard,
+-				R.drawable.b1,
+-				R.drawable.b2,
+-				R.drawable.b3,
+-				R.drawable.b4,
+-				R.drawable.b5,
+-				R.drawable.b6,
+-				R.drawable.dpad,
+-				R.drawable.dpad,
+-				R.drawable.b1,
+-				R.drawable.b2,
+-				R.drawable.b3,
+-				R.drawable.b4,
+-				R.drawable.b5,
+-				R.drawable.b6,
+-			};
+-			int oldX = 0, oldY = 0;
+-			boolean resizing = false;
+-
+-			public CustomizeScreenKbLayoutTool(MainActivity _p) 
+-			{
+-				if( buttons.length != Globals.ScreenKbControlsLayout.length )
+-				{
+-					Log.i("SDL", "Assertion failed: buttons.length != Globals.ScreenKbControlsLayout.length" );
+-					throw new RuntimeException("Assertion failed: buttons.length != Globals.ScreenKbControlsLayout.length");
+-				}
+-
+-				p = _p;
+-				layout = new FrameLayout(p);
+-				p.getVideoLayout().addView(layout);
+-				layout.setFocusable(true);
+-				layout.setFocusableInTouchMode(true);
+-				layout.requestFocus();
+-				layout.setOnTouchListener(this);
+-				layout.setOnKeyListener(this);
+-				boundary = new ImageView(p);
+-				boundary.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+-				boundary.setScaleType(ImageView.ScaleType.MATRIX);
+-				boundaryBmp = BitmapFactory.decodeResource( p.getResources(), R.drawable.rectangle );
+-				boundary.setImageBitmap(boundaryBmp);
+-				layout.addView(boundary);
+-				currentButton = -1;
+-
+-				final int displayX = p.getVideoLayout().getWidth();
+-				final int displayY = p.getVideoLayout().getHeight();
+-
+-				if( Globals.TouchscreenKeyboardSize != Globals.TOUCHSCREEN_KEYBOARD_CUSTOM )
+-				{
+-					DemoRenderer.nativeResize(displayX, displayY, 0);
+-					Settings.nativeSetJoystickUsed( Globals.AppUsesThirdJoystick ? 3 : (Globals.AppUsesSecondJoystick ? 2 : (Globals.AppUsesJoystick ? 1 : 0)) );
+-					Settings.nativeSetupScreenKeyboard(	Globals.TouchscreenKeyboardSize,
+-														Globals.TouchscreenKeyboardDrawSize,
+-														Globals.TouchscreenKeyboardTheme,
+-														Globals.TouchscreenKeyboardTransparency,
+-														Globals.FloatingScreenJoystick ? 1 : 0,
+-														Globals.AppTouchscreenKeyboardKeysAmount );
+-					for( int i = 0; i < Globals.ScreenKbControlsLayout.length; i++ )
+-					{
+-						Globals.ScreenKbControlsLayout[i][0] = Settings.nativeGetScreenKeyboardButtonLayout(i, 0);
+-						Globals.ScreenKbControlsLayout[i][1] = Settings.nativeGetScreenKeyboardButtonLayout(i, 1);
+-						Globals.ScreenKbControlsLayout[i][2] = Settings.nativeGetScreenKeyboardButtonLayout(i, 2);
+-						Globals.ScreenKbControlsLayout[i][3] = Settings.nativeGetScreenKeyboardButtonLayout(i, 3);
+-					}
+-				}
+-
+-				for( int i = 0; i < Globals.ScreenKbControlsLayout.length; i++ )
+-				{
+-					if( ! Globals.ScreenKbControlsShown[i] )
+-						continue;
+-					if( currentButton == -1 )
+-						currentButton = i;
+-					Log.i("SDL", "Screen kb button " + i + " coords " + Globals.ScreenKbControlsLayout[i][0] + ":" + Globals.ScreenKbControlsLayout[i][1] + ":" + Globals.ScreenKbControlsLayout[i][2] + ":" + Globals.ScreenKbControlsLayout[i][3] );
+-
+-					imgs[i] = new ImageView(p);
+-					imgs[i].setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.FILL_PARENT, ViewGroup.LayoutParams.FILL_PARENT));
+-					imgs[i].setScaleType(ImageView.ScaleType.MATRIX);
+-					bmps[i] = BitmapFactory.decodeResource( p.getResources(), buttons[i] );
+-					imgs[i].setImageBitmap(bmps[i]);
+-					imgs[i].setAlpha(128);
+-					layout.addView(imgs[i]);
+-					Matrix m = new Matrix();
+-					RectF src = new RectF(0, 0, bmps[i].getWidth(), bmps[i].getHeight());
+-					RectF dst = new RectF(Globals.ScreenKbControlsLayout[i][0], Globals.ScreenKbControlsLayout[i][1],
+-											Globals.ScreenKbControlsLayout[i][2], Globals.ScreenKbControlsLayout[i][3]);
+-					m.setRectToRect(src, dst, Matrix.ScaleToFit.FILL);
+-					imgs[i].setImageMatrix(m);
+-				}
+-				boundary.bringToFront();
+-				if( currentButton == -1 )
+-					onKey( null, KeyEvent.KEYCODE_BACK, null ); // All buttons disabled - do not show anything
+-				else
+-					setupButton(currentButton);
+-
+-				final Button backButton = new Button(p);
+-				backButton.setLayoutParams(new ViewGroup.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+-				backButton.setText(android.R.string.ok);
+-				//backButton.setTop(displayY / 30);
+-				//backButton.setLeft(displayX / 2);
+-				backButton.setOnClickListener(new View.OnClickListener()
+-				{
+-					public void onClick(View v)
+-					{
+-						p.getVideoLayout().removeView(layout);
+-						layout = null;
+-						goBack(p);
+-					}
+-				});
+-				layout.addView(backButton, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT,
+-																			Gravity.TOP | Gravity.CENTER_HORIZONTAL));
+-				layout.getHandler().postDelayed(new Runnable()
+-				{
+-					public void run()
+-					{
+-						//backButton.setLeft(displayX / 2 - backButton.getWidth() / 2);
+-						//backButton.setLeft(displayX / 2);
+-					}
+-				}, 200);
+-			}
+-			
+-			void setupButton(int i)
+-			{
+-				Matrix m = new Matrix();
+-				RectF src = new RectF(0, 0, bmps[i].getWidth(), bmps[i].getHeight());
+-				RectF dst = new RectF(Globals.ScreenKbControlsLayout[i][0], Globals.ScreenKbControlsLayout[i][1],
+-										Globals.ScreenKbControlsLayout[i][2], Globals.ScreenKbControlsLayout[i][3]);
+-				m.setRectToRect(src, dst, Matrix.ScaleToFit.FILL);
+-				imgs[i].setImageMatrix(m);
+-				m = new Matrix();
+-				src = new RectF(0, 0, boundaryBmp.getWidth(), boundaryBmp.getHeight());
+-				m.setRectToRect(src, dst, Matrix.ScaleToFit.FILL);
+-				boundary.setImageMatrix(m);
+-				String buttonText = "";
+-				if( i >= 2 && i <= 7 )
+-					buttonText = p.getResources().getString(R.string.remap_screenkb_button) + (i - 2);
+-				if( i >= 2 && i - 2 < Globals.AppTouchscreenKeyboardKeysNames.length )
+-					buttonText = Globals.AppTouchscreenKeyboardKeysNames[i - 2].replace("_", " ");
+-				if( i == 0 )
+-					buttonText = "Joystick";
+-				if( i == 1 )
+-					buttonText = "Text input";
+-				if( i == 8 )
+-					buttonText = "Joystick 2";
+-				if( i == 9 )
+-					buttonText = "Joystick 3";
+-				if( i >= 10 && i <= 15 )
+-					buttonText = p.getResources().getString(R.string.remap_screenkb_button) + (i - 4);
+-				if( i >= 10 && i - 4 < Globals.AppTouchscreenKeyboardKeysNames.length )
+-					buttonText = Globals.AppTouchscreenKeyboardKeysNames[i - 4].replace("_", " ");
+-				p.setText(p.getResources().getString(R.string.screenkb_custom_layout_help) + "\n" + buttonText);
+-			}
+-
+-			@Override
+-			public boolean onTouch(View v, MotionEvent ev)
+-			{
+-				if( ev.getAction() == MotionEvent.ACTION_DOWN )
+-				{
+-					oldX = (int)ev.getX();
+-					oldY = (int)ev.getY();
+-					resizing = true;
+-					for( int i = 0; i < Globals.ScreenKbControlsLayout.length; i++ )
+-					{
+-						if( ! Globals.ScreenKbControlsShown[i] )
+-							continue;
+-						if( Globals.ScreenKbControlsLayout[i][0] <= oldX &&
+-							Globals.ScreenKbControlsLayout[i][2] >= oldX &&
+-							Globals.ScreenKbControlsLayout[i][1] <= oldY &&
+-							Globals.ScreenKbControlsLayout[i][3] >= oldY )
+-						{
+-							currentButton = i;
+-							setupButton(currentButton);
+-							resizing = false;
+-							break;
+-						}
+-					}
+-				}
+-				if( ev.getAction() == MotionEvent.ACTION_MOVE )
+-				{
+-					int dx = (int)ev.getX() - oldX;
+-					int dy = (int)ev.getY() - oldY;
+-					if( resizing )
+-					{
+-						// Resize slowly, with 1/3 of movement speed
+-						dx /= 6;
+-						dy /= 6;
+-						if( Globals.ScreenKbControlsLayout[currentButton][0] <= Globals.ScreenKbControlsLayout[currentButton][2] + dx*2 )
+-						{
+-							Globals.ScreenKbControlsLayout[currentButton][0] -= dx;
+-							Globals.ScreenKbControlsLayout[currentButton][2] += dx;
+-						}
+-						if( Globals.ScreenKbControlsLayout[currentButton][1] <= Globals.ScreenKbControlsLayout[currentButton][3] + dy*2 )
+-						{
+-							Globals.ScreenKbControlsLayout[currentButton][1] += dy;
+-							Globals.ScreenKbControlsLayout[currentButton][3] -= dy;
+-						}
+-						dx *= 6;
+-						dy *= 6;
+-					}
+-					else
+-					{
+-						Globals.ScreenKbControlsLayout[currentButton][0] += dx;
+-						Globals.ScreenKbControlsLayout[currentButton][2] += dx;
+-						Globals.ScreenKbControlsLayout[currentButton][1] += dy;
+-						Globals.ScreenKbControlsLayout[currentButton][3] += dy;
+-					}
+-					oldX += dx;
+-					oldY += dy;
+-					Matrix m = new Matrix();
+-					RectF src = new RectF(0, 0, bmps[currentButton].getWidth(), bmps[currentButton].getHeight());
+-					RectF dst = new RectF(Globals.ScreenKbControlsLayout[currentButton][0], Globals.ScreenKbControlsLayout[currentButton][1],
+-											Globals.ScreenKbControlsLayout[currentButton][2], Globals.ScreenKbControlsLayout[currentButton][3]);
+-					m.setRectToRect(src, dst, Matrix.ScaleToFit.FILL);
+-					imgs[currentButton].setImageMatrix(m);
+-					m = new Matrix();
+-					src = new RectF(0, 0, boundaryBmp.getWidth(), boundaryBmp.getHeight());
+-					m.setRectToRect(src, dst, Matrix.ScaleToFit.FILL);
+-					boundary.setImageMatrix(m);
+-				}
+-				return true;
+-			}
+-
+-			@Override
+-			public boolean onKey(View v, int keyCode, KeyEvent event)
+-			{
+-				if( keyCode == KeyEvent.KEYCODE_BACK )
+-				{
+-					p.getVideoLayout().removeView(layout);
+-					layout = null;
+-					goBack(p);
+-				}
+ 				return true;
+@@ -891,51 +85,2 @@
+ 	}
+-
+-	static class ScreenKeyboardAdvanced extends Menu
+-	{
+-		String title(final MainActivity p)
+-		{
+-			return p.getResources().getString(R.string.advanced);
+-		}
+-		//boolean enabled() { return true; };
+-		void run (final MainActivity p)
+-		{
+-			CharSequence[] items = {
+-				p.getResources().getString(R.string.screenkb_floating_joystick),
+-			};
+-
+-			boolean defaults[] = {
+-				Globals.FloatingScreenJoystick,
+-			};
+-			
+-			AlertDialog.Builder builder = new AlertDialog.Builder(p);
+-			builder.setTitle(p.getResources().getString(R.string.advanced));
+-			builder.setMultiChoiceItems(items, defaults, new DialogInterface.OnMultiChoiceClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item, boolean isChecked) 
+-				{
+-					if( item == 0 )
+-						Globals.FloatingScreenJoystick = isChecked;
+-				}
+-			});
+-			builder.setPositiveButton(p.getResources().getString(R.string.ok), new DialogInterface.OnClickListener() 
+-			{
+-				public void onClick(DialogInterface dialog, int item) 
+-				{
+-					dialog.dismiss();
+-					goBack(p);
+-				}
+-			});
+-			builder.setOnCancelListener(new DialogInterface.OnCancelListener()
+-			{
+-				public void onCancel(DialogInterface dialog)
+-				{
+-					goBack(p);
+-				}
+-			});
+-			AlertDialog alert = builder.create();
+-			alert.setOwnerActivity(p);
+-			alert.show();
+-		}
+-	}
+ }
+-

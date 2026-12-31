@@ -65,12 +65,15 @@ jobs:
             sudo apt-get install -y imagemagick
           fi
 
-      - name: Test launcher and arena catalog
+      - name: Test launcher, arena catalog and touch input
         working-directory: project/jni/application/openarena
         run: |
           classes=$(mktemp -d)
-          javac --release 11 -d "$classes" GameOptions.java ArenaCatalog.java LaunchConfig.java CrashReport.java tests/LauncherTest.java
+          javac --release 11 -d "$classes" GameOptions.java ArenaCatalog.java LaunchConfig.java CrashReport.java TouchAxes.java tests/LauncherTest.java tests/TouchAxesTest.java
           java -ea -cp "$classes" com.mukocode.arbede.LauncherTest
+          java -ea -cp "$classes" com.mukocode.arbede.TouchAxesTest
+          gcc -std=c11 -pthread -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" tests/touch_input_test.c -lm -o "$classes/touch_input_test"
+          "$classes/touch_input_test"
 
       - name: Package OpenArena game logic
         working-directory: project/jni/application/openarena

@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 from zipfile import ZIP_STORED, ZipFile
+from zlib import crc32
 
 
 # ELF e_machine values for the two supported 64-bit targets.
@@ -37,6 +38,13 @@ def check_elf(data, name, abi, available, scratch):
     info = subprocess.check_output(
         ["readelf", "-h", "-lW", "-d", scratch], text=True, env={**os.environ, "LC_ALL": "C"}
     )
+    if name.endswith("/libapplication.so"):
+        symbols = subprocess.check_output(["readelf", "--dyn-syms", "-W", scratch], text=True)
+        exports = {fields[-1] for line in symbols.splitlines()
+                   if len(fields := line.split()) >= 8 and fields[6] != "UND"}
+        for method in ("generation", "submit", "clear"):
+            if "Java_com_mukocode_arbede_TouchOverlay_" + method not in exports:
+                raise ValueError(f"{name}: missing touch JNI export {method}")
     loads = [line.split() for line in info.splitlines() if line.strip().startswith("LOAD ")]
     if not loads or " DYNAMIC " not in info:
         raise ValueError(f"{name}: missing loadable or dynamic segment")
@@ -62,6 +70,12 @@ def verify(apk, ndk):
     # whenever any native object references it through DT_NEEDED.
     platform = {lib for lib, since in system_libs.items() if int(since) <= 24}
     with ZipFile(apk) as archive, tempfile.TemporaryDirectory() as temp:
+        # AAPT can rename resources, so match shared SDL themes by uncompressed content.
+        raw = Path(__file__).resolve().parents[3] / "res/raw"
+        entries = {(entry.file_size, entry.CRC) for entry in archive.infolist()}
+        for theme in raw.glob("*.raw"):
+            if (theme.stat().st_size, crc32(theme.read_bytes())) in entries:
+                raise ValueError(f"Obsolete SDL theme in APK: {theme.name}")
         libraries = {abi: set() for abi in ABIS}
         for entry in archive.infolist():
             name = entry.filename
