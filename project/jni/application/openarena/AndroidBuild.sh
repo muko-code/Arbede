@@ -8,11 +8,20 @@ LOCAL_PATH=`cd $LOCAL_PATH && pwd`
 # Do not generate shared game logic libs - QVM files are used instead
 # ../setEnvironment-armeabi.sh sh -c "cd vm/build/release-android-$1/baseq3 && \$STRIP --strip-unneeded *.so && zip ../../../../AndroidData/binaries.zip *.so"
 
-mkdir -p AndroidData/lib/$1
-cp -f upnpc-$1 AndroidData/lib/$1/libupnpc.so
+# The bundled arm64 and x86_64 helpers are copies of the 32-bit executables.
+# copyAssets.sh packs everything in AndroidData/lib, including stale files.
+case "$1" in
+	armeabi-v7a|x86)
+		mkdir -p "AndroidData/lib/$1" || exit 1
+		cp -f "upnpc-$1" "AndroidData/lib/$1/libupnpc.so" || exit 1
+		;;
+	arm64-v8a|x86_64)
+		rm -f "AndroidData/lib/$1/libupnpc.so" || exit 1
+		;;
+esac
 
 env PATH=`pwd`/..:$PATH CFLAGS="-Oz -flto=thin" \
-LDFLAGS="-L$LOCAL_PATH/../../../obj/local/$1 -Oz -flto=thin -lGLESv1_CM" \
+LDFLAGS="-Wl,-z,max-page-size=16384 -L$LOCAL_PATH/../../../obj/local/$1 -Oz -flto=thin -lGLESv1_CM" \
 ../setEnvironment-$1.sh make -j8 -C engine release V=1 \
 PLATFORM=android ARCH=$1 USE_GLES=1 USE_LOCAL_HEADERS=0 BUILD_CLIENT_SMP=0 \
 USE_OPENAL=1 USE_OPENAL_DLOPEN=0 USE_VOIP=1 USE_CURL=1 USE_CURL_DLOPEN=0 USE_CODEC_VORBIS=1 USE_MUMBLE=0 USE_FREETYPE=1 \
