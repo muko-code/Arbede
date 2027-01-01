@@ -23,31 +23,62 @@ public final class StartupTest {
             ArenaCatalog stock = ArenaCatalog.read(dir.toFile());
             assert stock.models.contains("ayumi") && stock.supports("oa_dm1", 0);
             assert stock.supports("oa_ctf4ish", 4) && !stock.supports("oa_ctf4ish", 0);
+            assert !stock.tiers.isEmpty() && stock.tiers.size() % ArenaCatalog.ARENAS_PER_TIER == 0;
             for (int i = 0; i <= 12; i++) {
                 int mode = i;
                 assert stock.maps.keySet().stream().anyMatch(map -> stock.supports(map, mode));
             }
             try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(pack))) {
-                entry(zip, "scripts/arenas.txt", "{map arena1 type \"ffa team\"} // {map ghost}");
+                entry(zip, "scripts/arenas.txt",
+                        "{map arena1 longname \"^1Arena One\" type \"ffa single team\"} // {map ghost}\n"
+                        + "{map arena2 longname \"Arena Two\" type \"ffa single\"}\n"
+                        + "{map arena3 longname \"Arena Three\" type \"ffa single\"}\n"
+                        + "{map arena4 longname \"Arena Four\" type \"ffa single\"}\n"
+                        + "{map tier2a longname \"Tier Two A\" type \"ffa single\"}\n"
+                        + "{map tier2b longname \"Tier Two B\" type \"ffa single\"}\n"
+                        + "{map tier2c longname \"Tier Two C\" type \"ffa single\"}\n"
+                        + "{map tier2d longname \"Tier Two D\" type \"ffa single\"}");
                 entry(zip, "scripts/test.arena", "{\"map\" \"arena1\" type \"lms, dom\"}\n"
-                        + "{ map arena2 type ctf } {map \"bad;quit\"} {map missing}");
-                entry(zip, "maps/arena1.bsp", "");
-                entry(zip, "maps/arena2.bsp", "");
-                entry(zip, "maps/unlisted.bsp", "");
+                        + "{ map ctf1 longname \"Space CTF\" type ctf } {map \"bad;quit\"} {map missing}");
+                for (String m : new String[]{"arena1", "arena2", "arena3", "arena4",
+                        "tier2a", "tier2b", "tier2c", "tier2d", "ctf1", "unlisted"})
+                    entry(zip, "maps/" + m + ".bsp", "");
                 entry(zip, "levelshots/Arena1.JPG", "");
-                entry(zip, "levelshots/arena2.tga", "");
+                entry(zip, "levelshots/ctf1.tga", "");
                 entry(zip, "models/players/robot/lower.md3", "");
             }
             ArenaCatalog live = ArenaCatalog.read(dir.toFile());
-            assert ArenaCatalog.COLUMNS == 3 && live.shelf(-1).size() == 3;
-            assert live.shots.get("arena1").entry.endsWith("JPG") && live.shots.containsKey("arena2");
-            assert live.shelf(4).equals(java.util.List.of("arena2"));
+            // 3-column map grid filtering checks (All, FFA, Team, CTF).
+            assert ArenaCatalog.COLUMNS == 3 && live.shelf(-1).size() == 10;
+            assert live.shelf(0).size() == 8;
             assert live.shelf(3).equals(java.util.List.of("arena1"));
+            assert live.shelf(4).equals(java.util.List.of("ctf1"));
+            assert live.displayName("arena1").equals("ARENA ONE");
+            assert live.displayName("ctf1").equals("SPACE CTF");
+            assert live.displayName("unlisted").equals("UNLISTED");
+            assert live.shots.get("arena1").entry.endsWith("JPG") && live.shots.containsKey("ctf1");
             assert live.models.size() == 1 && live.models.contains("robot");
-            assert live.maps.size() == 3 && live.supports("arena1", 3);
             assert live.maps.get("unlisted") == 0;
             assert live.supports("arena1", 10) && live.supports("arena1", 12);
-            assert live.supports("arena2", 4) && !live.supports("arena2", 0);
+            assert live.supports("ctf1", 4) && !live.supports("ctf1", 0);
+
+            // Tier progression & lock rules (g_spScores1..5).
+            assert live.tiers.size() == 8;
+            ArenaCatalog.TierProgress fresh = new ArenaCatalog.TierProgress("\n\n\n\n\n3\n");
+            assert fresh.skill == 3;
+            assert fresh.unlockedTier(live.tiers) == 0;
+            assert fresh.isUnlocked(live.tiers.get(0), live.tiers);
+            assert fresh.isUnlocked(live.tiers.get(3), live.tiers);
+            assert !fresh.isUnlocked(live.tiers.get(4), live.tiers);
+
+            // Winning all 4 arenas in Tier 1 unlocks Tier 2.
+            ArenaCatalog.TierProgress tier2 = new ArenaCatalog.TierProgress(
+                    "\\l0\\1\\l1\\1\n\\l2\\1\n\\l3\\1\n\n\n4\n");
+            assert tier2.skill == 4;
+            assert tier2.bestRank(0) == 1 && tier2.bestSkill(2) == 2 && tier2.bestSkill(3) == 3;
+            assert tier2.unlockedTier(live.tiers) == 1;
+            assert tier2.isUnlocked(live.tiers.get(4), live.tiers);
+            assert tier2.isUnlocked(live.tiers.get(7), live.tiers);
         } finally {
             Files.deleteIfExists(pack);
             Files.deleteIfExists(bad);
@@ -62,6 +93,9 @@ public final class StartupTest {
         assert create >= 0 && content > create && activity.indexOf("DimSystemStatusBar.dim(", create) > content
                 : "Install the game content before hiding system bars";
         assert !activity.contains(".getInsetsController()") : "PhoneWindow may not have a DecorView yet";
+
+        String panelSrc = Files.readString(Path.of("TacticalPanel.java"));
+        assert panelSrc.contains("registerOnBackInvokedCallback") : "Predictive Back callback must remain wired";
 
         Path dir = Files.createTempDirectory("arbede-crash");
         Path file = dir.resolve("arbede_crash.txt");
@@ -90,12 +124,11 @@ public final class StartupTest {
         }
     }
 
-    public static void main(String[] args) throws Exception {
-        if (!StartupTest.class.desiredAssertionStatus()) throw new AssertionError("Run with -ea");
-        startup();
-        catalog();
+    private static void creativeVisibilityAndBack() {
         MenuState menu = new MenuState();
         assert menu.page == LOADING && menu.items() == null && menu.back() == 0;
+        assert !menu.showCreativeTools();
+
         menu.sync(HOME, false);
         assert menu.back() == QUIT && menu.items().length == 4;
         for (int page : new int[]{SINGLE, MULTI, OPTIONS}) {
@@ -108,31 +141,73 @@ public final class StartupTest {
         }
         menu.sync(LEGACY, false);
         assert menu.items() == null && menu.back() == 0;
+
+        // Normal Mod match: Creative Tools MUST remain hidden in Pause Menu.
         menu.sync(HOME, false);
         menu.open(SINGLE);
-        menu.sync(JOINING, false);
-        assert menu.panel == 0 && menu.back() == LEAVE;
+        menu.beginMatch(false, false, false, false, null);
         menu.sync(MAP_LOADING, false);
-        assert menu.back() == LEAVE;
+        assert menu.panel == 0 && menu.back() == LEAVE && !menu.showCreativeTools();
         menu.sync(0, true);
-        assert menu.page == GAME && menu.panel == 0 && menu.items() == null && menu.back() == 0;
+        assert menu.page == GAME && menu.consumeCreativeEntry() == null && !menu.showCreativeTools();
+        menu.sync(PAUSE, false);
+        assert menu.items().length == 5 && !menu.showCreativeTools();
+        assert !menu.toggleGod() && !menu.toggleNoclip();
+
+        // LAN / Multiplayer match: Creative Tools MUST remain hidden in Pause Menu.
+        menu.sync(HOME, false);
+        menu.open(MULTI);
+        menu.beginMatch(false, false, false, false, null);
+        menu.sync(JOINING, false);
+        assert menu.back() == LEAVE && !menu.showCreativeTools();
+        menu.sync(0, true);
+        menu.sync(PAUSE, false);
+        assert !menu.showCreativeTools();
+
+        // Özel Oda (Creative) match: entry commands queued, Creative Tools visible ONLY in Pause Menu.
+        menu.sync(HOME, false);
+        menu.open(SINGLE);
+        menu.beginMatch(true, true, false, true, "god\ngive all\n");
+        menu.sync(MAP_LOADING, false);
+        assert !menu.showCreativeTools();
+        menu.sync(0, true);
+        assert !menu.showCreativeTools();
+        assert "god\ngive all\n".equals(menu.consumeCreativeEntry());
+        assert menu.consumeCreativeEntry() == null;
+        menu.sync(PAUSE, false);
+        assert menu.showCreativeTools() && menu.creativeGod && !menu.creativeNoclip;
+        assert !menu.toggleGod() && menu.toggleNoclip();
+        menu.onRestart();
+        menu.sync(0, true);
+        assert "noclip\ngive all\n".equals(menu.consumeCreativeEntry());
+
+        // Returning to HOME clears creative session state.
+        menu.sync(HOME, false);
+        assert !menu.creativeMatch && !menu.showCreativeTools();
+
+        // Predictive Back nesting inside GAME & PAUSE panels.
+        menu.sync(0, true);
         menu.open(CONTROLS);
         menu.open(EDITOR);
         menu.back();
         assert menu.panel == CONTROLS;
         menu.back();
-        assert menu.page == GAME;
+        assert menu.page == GAME && menu.panel == 0;
         menu.sync(PAUSE, false);
-        assert menu.items().length == 5;
         for (int modal : new int[]{OPTIONS, EDITOR}) {
             menu.open(modal);
             assert menu.back() == 0 && menu.panel == 0;
             assert menu.page == PAUSE && menu.back() == RESUME;
         }
-        menu.sync(0, true);
-        menu.sync(PAUSE, false);
         menu.sync(HOME, false);
         assert menu.page == HOME && menu.back() == QUIT;
-        System.out.println("Menu, startup and catalog checks passed");
+    }
+
+    public static void main(String[] args) throws Exception {
+        if (!StartupTest.class.desiredAssertionStatus()) throw new AssertionError("Run with -ea");
+        startup();
+        catalog();
+        creativeVisibilityAndBack();
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back and catalog checks passed");
     }
 }

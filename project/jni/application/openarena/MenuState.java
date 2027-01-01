@@ -11,12 +11,63 @@ final class MenuState {
     private static final int[] PAUSE_ITEMS = {RESUME, OPTIONS, EDITOR, RESTART, LEAVE};
     int page = LOADING;
     int panel;
+    boolean creativeMatch;
+    boolean creativeGod, creativeNoclip, creativeGiveAll;
+    private String pendingCreativeCmd;
     private int parent;
 
     void sync(int engine, boolean playing) {
         int next = playing ? GAME : engine;
         if (page != next) close();
+        if (next == HOME) clearCreative();
         page = next;
+    }
+
+    void beginMatch(boolean creative, boolean god, boolean noclip, boolean giveAll, String entryCmd) {
+        creativeMatch = creative;
+        creativeGod = creative && god;
+        creativeNoclip = creative && noclip;
+        creativeGiveAll = creative && giveAll;
+        pendingCreativeCmd = creative && entryCmd != null && !entryCmd.isEmpty() ? entryCmd : null;
+    }
+
+    void onRestart() {
+        if (!creativeMatch) return;
+        StringBuilder cmd = new StringBuilder();
+        if (creativeGod) cmd.append("god\n");
+        if (creativeNoclip) cmd.append("noclip\n");
+        if (creativeGiveAll) cmd.append("give all\n");
+        pendingCreativeCmd = cmd.length() > 0 ? cmd.toString() : null;
+    }
+
+    void clearCreative() {
+        creativeMatch = false;
+        creativeGod = false;
+        creativeNoclip = false;
+        creativeGiveAll = false;
+        pendingCreativeCmd = null;
+    }
+
+    String consumeCreativeEntry() {
+        String cmd = pendingCreativeCmd;
+        pendingCreativeCmd = null;
+        return cmd;
+    }
+
+    boolean showCreativeTools() {
+        return page == PAUSE && creativeMatch;
+    }
+
+    boolean toggleGod() {
+        if (!creativeMatch) return false;
+        creativeGod = !creativeGod;
+        return creativeGod;
+    }
+
+    boolean toggleNoclip() {
+        if (!creativeMatch) return false;
+        creativeNoclip = !creativeNoclip;
+        return creativeNoclip;
     }
 
     int[] items() {

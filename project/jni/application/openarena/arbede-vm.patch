@@ -373,7 +373,7 @@ index 7fbe61f..69e39d1 100644
  		}
  		attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
 diff --git a/code/q3_ui/ui_atoms.c b/code/q3_ui/ui_atoms.c
-index 985f4a3..43b2ffd 100644
+index 985f4a3..6262c2f 100644
 --- a/code/q3_ui/ui_atoms.c
 +++ b/code/q3_ui/ui_atoms.c
 @@ -804,4 +804,12 @@ static void NeedCDKeyAction( qboolean result ) {
@@ -462,22 +462,57 @@ index 985f4a3..43b2ffd 100644
 -	UI_BotSelectMenu_Cache();
  	UI_CDKeyMenu_Cache();
  	UI_ModsMenu_Cache();
-@@ -1009,14 +992,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
+@@ -993,4 +976,33 @@ void UI_Cache_f( void ) {
+ 
+ 
++static void UI_RecordPostgame( void ) {
++	int n, numClients, playerClientNum, playerGameRank = 8, level;
++	const char *arena;
++	char map[MAX_QPATH], info[MAX_INFO_STRING];
++
++	trap_GetConfigString( CS_SERVERINFO, info, sizeof(info) );
++	Q_strncpyz( map, Info_ValueForKey( info, "mapname" ), sizeof(map) );
++	arena = UI_GetArenaInfoByMap( map );
++	if ( !arena ) return;
++	level = atoi( Info_ValueForKey( arena, "num" ) );
++
++	numClients = atoi( UI_Argv( 1 ) );
++	playerClientNum = atoi( UI_Argv( 2 ) );
++	if ( numClients > MAX_CLIENTS ) numClients = MAX_CLIENTS;
++	for ( n = 0; n < numClients; n++ ) {
++		if ( atoi( UI_Argv( 8 + n * 3 + 1 ) ) == playerClientNum ) {
++			playerGameRank = ( atoi( UI_Argv( 8 + n * 3 + 2 ) ) & ~RANK_TIED_FLAG ) + 1;
++			break;
++		}
++	}
++	UI_SetBestScore( level, playerGameRank );
++	if ( atoi( UI_Argv( 3 ) ) >= 50 ) UI_LogAwardData( AWARD_ACCURACY, 1 );
++	if ( atoi( UI_Argv( 4 ) ) ) UI_LogAwardData( AWARD_IMPRESSIVE, atoi( UI_Argv( 4 ) ) );
++	if ( atoi( UI_Argv( 5 ) ) ) UI_LogAwardData( AWARD_EXCELLENT, atoi( UI_Argv( 5 ) ) );
++	if ( atoi( UI_Argv( 6 ) ) ) UI_LogAwardData( AWARD_GAUNTLET, atoi( UI_Argv( 6 ) ) );
++	UI_LogAwardData( AWARD_FRAGS, atoi( UI_Argv( 7 ) ) );
++	if ( atoi( UI_Argv( 8 ) ) ) UI_LogAwardData( AWARD_PERFECT, 1 );
++}
++
+ /*
+ =================
+@@ -1009,11 +1021,11 @@ qboolean UI_ConsoleCommand( int realTime ) {
  	Menu_Cache();
  
 -	if ( Q_stricmp (cmd, "levelselect") == 0 ) {
 -		UI_SPLevelMenu_f();
--		return qtrue;
--	}
--
++	if ( Q_stricmp (cmd, "postgame") == 0 ) {
++		UI_RecordPostgame();
+ 		return qtrue;
+ 	}
+ 
 -	if ( Q_stricmp (cmd, "postgame") == 0 ) {
 -		UI_SPPostgameMenu_f();
--		return qtrue;
--	}
--
- 	if ( Q_stricmp (cmd, "ui_cache") == 0 ) {
- 		UI_Cache_f();
-@@ -1034,14 +1007,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
++	if ( Q_stricmp (cmd, "arbede_resetsp") == 0 ) {
++		UI_NewGame();
+ 		return qtrue;
+ 	}
+@@ -1034,14 +1046,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
  	}
  
 -	if ( Q_stricmp (cmd, "iamacheater") == 0 ) {
@@ -492,7 +527,7 @@ index 985f4a3..43b2ffd 100644
 -
  	if ( Q_stricmp (cmd, "ui_cdkey") == 0 ) {
  		UI_CDKeyMenu_f();
-@@ -1066,9 +1029,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
+@@ -1066,9 +1068,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
  	}
          
 -        if ( Q_stricmp (cmd, "ui_writemappools") == 0) {
@@ -502,7 +537,7 @@ index 985f4a3..43b2ffd 100644
 -
  	return qfalse;
  }
-@@ -1098,19 +1056,10 @@ void UI_Init( void ) {
+@@ -1098,19 +1095,10 @@ void UI_Init( void ) {
  	uis.xscale = uis.glconfig.vidWidth * (1.0/640.0);
  	uis.yscale = uis.glconfig.vidHeight * (1.0/480.0);
 -	uis.xbias = 0;
@@ -526,7 +561,7 @@ index 985f4a3..43b2ffd 100644
 +	uis.ybias = (uis.glconfig.vidHeight - SCREEN_HEIGHT * uis.yscale) * 0.5f;
  
  	// initialize the menu system
-@@ -1175,5 +1124,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
+@@ -1175,5 +1163,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
  
  void UI_DrawBackgroundPic( qhandle_t hShader ) {
 -	trap_R_DrawStretchPic( 0.0, 0.0, uis.glconfig.vidWidth, uis.glconfig.vidHeight, 0, 0, 1, 1, hShader );
@@ -538,14 +573,14 @@ index 985f4a3..43b2ffd 100644
 +		SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale, 0, 0, 1, 1, hShader );
  }
  
-@@ -1229,6 +1183,4 @@ UI_Refresh
+@@ -1229,6 +1222,4 @@ UI_Refresh
  void UI_Refresh( int realtime )
  {
 -	int i;
 -	float oldXscale, oldYscale, halfScreenBias;
  	uis.frametime = realtime - uis.realtime;
  	uis.realtime  = realtime;
-@@ -1240,51 +1192,30 @@ void UI_Refresh( int realtime )
+@@ -1240,51 +1231,30 @@ void UI_Refresh( int realtime )
  	UI_UpdateCvars();
  
 -	uis.xbias = 0;

@@ -29,11 +29,14 @@ final class ArenaMenu extends View {
     private final Typeface heavy = Typeface.create("sans-serif-black", Typeface.NORMAL);
     private final Path frame = new Path();
     private final String[] names = new String[EDITOR + 1];
+    private final String[] creativeLabels = new String[3];
+    private final String creativeHeading;
     private final float dp;
     private float left, first, width, height, step, titleY;
+    private float toolTop, toolHeight, toolWidth, toolGap;
     private Shader shade, metal, glass;
     private String title;
-    private int pressed = -1, pointer = -1, focus = -1;
+    private int pressed = -1, pressedTool = -1, pointer = -1, focus = -1;
     private boolean networkPending;
 
     ArenaMenu(MainActivity host, TouchOverlay touch) {
@@ -49,6 +52,10 @@ final class ArenaMenu extends View {
         names[RESTART] = host.getString(R.string.menu_restart);
         names[LEAVE] = host.getString(R.string.menu_home);
         names[EDITOR] = host.getString(R.string.menu_hud);
+        creativeHeading = host.getString(R.string.arb_creative_tools);
+        creativeLabels[0] = host.getString(R.string.arb_creative_god);
+        creativeLabels[1] = host.getString(R.string.arb_creative_noclip);
+        creativeLabels[2] = host.getString(R.string.arb_creative_weapons);
         setVisibility(GONE);
         setClickable(true);
     }
@@ -56,6 +63,12 @@ final class ArenaMenu extends View {
     void sync(int page, boolean playing) {
         state.sync(page, playing);
         if (state.panel == 0) touch.closePanel();
+        if (state.page == GAME) {
+            String entry = state.consumeCreativeEntry();
+            if (entry != null) postDelayed(() -> {
+                if (state.page == GAME) touch.send(APPLY, entry);
+            }, 300);
+        }
         networkPending = false;
         refresh();
     }
@@ -66,7 +79,7 @@ final class ArenaMenu extends View {
     }
 
     private void refresh() {
-        pressed = pointer = focus = -1;
+        pressed = pressedTool = pointer = focus = -1;
         setVisibility(state.panel != 0 || state.items() == null ? GONE : VISIBLE);
         geometry();
         invalidate();
@@ -91,8 +104,10 @@ final class ArenaMenu extends View {
         }
         if (action == SINGLE || action == MULTI || action == OPTIONS || action == EDITOR)
             open(action);
-        else
+        else {
+            if (action == RESTART) state.onRestart();
             touch.send(action, null);
+        }
     }
 
     void open(int action) {
@@ -163,17 +178,28 @@ final class ArenaMenu extends View {
         float h = getHeight() - bounds.safe.top - bounds.safe.bottom;
         if (w <= 0 || h <= 0) return;
         boolean paused = state.page == PAUSE;
+        boolean creative = state.showCreativeTools();
         title = host.getString(paused ? R.string.menu_pause :
                 state.page == JOINING ? R.string.menu_joining :
                 state.page == MAP_LOADING ? R.string.menu_loading : R.string.menu_brand);
         left = bounds.safe.left + .056f * w;
         width = Math.min(.41f * w, Math.max(.275f * w, Math.min(246 * dp, .49f * h)));
         height = Math.min(54 * dp, Math.max(48 * dp, .1f * h));
-        height = Math.min(height, h / (paused ? 7.6f : 6.5f));
-        step = height * 1.24f;
+        height = Math.min(height, h / (creative ? 9.2f : paused ? 7.6f : 6.5f));
+        step = height * (creative ? 1.18f : 1.24f);
         float total = (state.items().length - 1) * step + height;
-        first = bounds.safe.top + Math.min(h * (paused ? .275f : .38f), h * .94f - total);
+        float extra = creative ? height * 1.45f : 0;
+        first = bounds.safe.top + Math.min(h * (creative ? .21f : paused ? .275f : .38f), h * .94f - total - extra);
         titleY = first - Math.min(.13f * h, .41f * first - .41f * bounds.safe.top);
+        if (creative) {
+            toolHeight = Math.max(34 * dp, height * .82f);
+            toolGap = 8 * dp;
+            float rowWidth = Math.min(w - (left - bounds.safe.left) - 16 * dp, Math.max(width, 320 * dp));
+            toolWidth = (rowWidth - toolGap * 2) / 3f;
+            toolTop = first + total + Math.max(18 * dp, height * .52f);
+        } else {
+            toolHeight = toolWidth = toolTop = 0;
+        }
         float cut = height * .21f;
         frame.reset();
         frame.moveTo(cut, 0);
@@ -193,6 +219,20 @@ final class ArenaMenu extends View {
 
     private void line(Canvas canvas, float x1, float y1, float x2, float y2) {
         canvas.drawLine(x1, y1, x2, y2, paint);
+    }
+
+    private void triggerTool(int index) {
+        if (!state.showCreativeTools()) return;
+        if (index == 0) {
+            state.toggleGod();
+            touch.send(APPLY, "god\n");
+        } else if (index == 1) {
+            state.toggleNoclip();
+            touch.send(APPLY, "noclip\n");
+        } else if (index == 2) {
+            touch.send(APPLY, "give all\n");
+        }
+        invalidate();
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -255,12 +295,49 @@ final class ArenaMenu extends View {
             c.drawText(label, width / 2, (height - paint.ascent() - paint.descent()) / 2, paint);
             c.restore();
         }
+        if (state.showCreativeTools() && toolWidth > 0) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setTextAlign(Paint.Align.LEFT);
+            paint.setTextSize(10.5f * dp);
+            paint.setColor(AMBER);
+            c.drawText(creativeHeading, left, toolTop - 6 * dp, paint);
+            float radius = toolHeight * .5f;
+            paint.setTextAlign(Paint.Align.CENTER);
+            for (int i = 0; i < 3; i++) {
+                float tx = left + i * (toolWidth + toolGap);
+                boolean on = (i == 0 && state.creativeGod) || (i == 1 && state.creativeNoclip);
+                boolean down = pressedTool == i;
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(down ? 0xee9a531a : on ? 0x55e88a2e : 0xcc12151a);
+                c.drawRoundRect(tx, toolTop, tx + toolWidth, toolTop + toolHeight, radius, radius, paint);
+                paint.setStyle(Paint.Style.STROKE);
+                paint.setStrokeWidth((on || down ? 1.5f : 1f) * dp);
+                paint.setColor(on || down ? AMBER : 0x88c8cfd8);
+                c.drawRoundRect(tx, toolTop, tx + toolWidth, toolTop + toolHeight, radius, radius, paint);
+                paint.setStyle(Paint.Style.FILL);
+                paint.setColor(on || down ? 0xfffff4e8 : 0xffe4e8ee);
+                String label = creativeLabels[i];
+                paint.setTextSize(11.5f * dp);
+                paint.setTextSize(paint.getTextSize() * Math.min(1, toolWidth * .84f / paint.measureText(label)));
+                c.drawText(label, tx + toolWidth * .5f,
+                        toolTop + (toolHeight - paint.ascent() - paint.descent()) * .5f, paint);
+            }
+        }
     }
 
     private int hit(float x, float y) {
         if (x < left || x > left + width || y < first || step <= 0) return -1;
         int index = (int)((y - first) / step);
         return index < state.items().length && y - first - index * step <= height ? index : -1;
+    }
+
+    private int hitTool(float x, float y) {
+        if (!state.showCreativeTools() || toolWidth <= 0 || y < toolTop || y > toolTop + toolHeight) return -1;
+        for (int i = 0; i < 3; i++) {
+            float tx = left + i * (toolWidth + toolGap);
+            if (x >= tx && x <= tx + toolWidth) return i;
+        }
+        return -1;
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
@@ -272,15 +349,23 @@ final class ArenaMenu extends View {
             focus = -1;
             pointer = event.getPointerId(index);
             pressed = hit(event.getX(index), event.getY(index));
+            pressedTool = pressed < 0 ? hitTool(event.getX(index), event.getY(index)) : -1;
         } else if (action == MotionEvent.ACTION_CANCEL) {
-            pointer = pressed = -1;
+            pointer = pressed = pressedTool = -1;
         } else if (pointer >= 0) {
             int i = event.findPointerIndex(pointer);
-            if (i < 0 || pressed != hit(event.getX(i), event.getY(i))) pressed = -1;
+            if (i < 0) {
+                pressed = pressedTool = -1;
+            } else {
+                if (pressed != hit(event.getX(i), event.getY(i))) pressed = -1;
+                if (pressedTool != hitTool(event.getX(i), event.getY(i))) pressedTool = -1;
+            }
             if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) && index == i) {
                 int choice = pressed;
-                pointer = pressed = -1;
+                int tool = pressedTool;
+                pointer = pressed = pressedTool = -1;
                 if (choice >= 0) select(items[choice]);
+                else if (tool >= 0) triggerTool(tool);
             }
         }
         invalidate();

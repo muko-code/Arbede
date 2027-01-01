@@ -1560,3 +1560,17 @@ index 9d4d99c..73a6812 100644
 +	s_effectsVolume = Cvar_Get("s_effectsVolume", "1", CVAR_ARCHIVE);
  	s_alGain = Cvar_Get( "s_alGain", "1.0", CVAR_ARCHIVE );
  	s_alSources = Cvar_Get( "s_alSources", "96", CVAR_ARCHIVE );
+diff --git a/code/server/sv_ccmds.c b/code/server/sv_ccmds.c
+index 363051a..e3d7fa5 100644
+--- a/code/server/sv_ccmds.c
++++ b/code/server/sv_ccmds.c
+@@ -197,7 +197,7 @@ static void SV_Map_f( void ) {
+ 		} else {
+ 			cheat = qfalse;
+-			killBots = qfalse;
++			killBots = sv_gametype->integer == GT_SINGLE_PLAYER;
+ 		}
+-		if( sv_gametype->integer == GT_SINGLE_PLAYER ) {
++		if( cheat && sv_gametype->integer == GT_SINGLE_PLAYER ) {
+ 			Cvar_SetValue( "g_gametype", GT_FFA );
+ 		}
