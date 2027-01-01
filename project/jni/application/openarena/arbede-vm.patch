@@ -1,8 +1,52 @@
+diff --git a/Makefile b/Makefile
+index 3a3e855..0602908 100644
+--- a/Makefile
++++ b/Makefile
+@@ -1847,19 +1847,12 @@ Q3UIOBJ_ = \
+   $(B)/baseq3/ui/ui_cinematics.o \
+   $(B)/baseq3/ui/ui_confirm.o \
+   $(B)/baseq3/ui/ui_connect.o \
+-  $(B)/baseq3/ui/ui_controls2.o \
+   $(B)/baseq3/ui/ui_credits.o \
+   $(B)/baseq3/ui/ui_demo2.o \
+-  $(B)/baseq3/ui/ui_display.o \
+-  $(B)/baseq3/ui/ui_firstconnect.o \
+   $(B)/baseq3/ui/ui_gameinfo.o \
+-  $(B)/baseq3/ui/ui_ingame.o \
+   $(B)/baseq3/ui/ui_loadconfig.o \
+-  $(B)/baseq3/ui/ui_menu.o \
+   $(B)/baseq3/ui/ui_mfield.o \
+   $(B)/baseq3/ui/ui_mods.o \
+-  $(B)/baseq3/ui/ui_network.o \
+-  $(B)/baseq3/ui/ui_options.o \
+   $(B)/baseq3/ui/ui_password.o \
+   $(B)/baseq3/ui/ui_playermodel.o \
+   $(B)/baseq3/ui/ui_players.o \
+@@ -1869,18 +1862,8 @@ Q3UIOBJ_ = \
+   $(B)/baseq3/ui/ui_removebots.o \
+   $(B)/baseq3/ui/ui_saveconfig.o \
+   $(B)/baseq3/ui/ui_serverinfo.o \
+-  $(B)/baseq3/ui/ui_servers2.o \
+-  $(B)/baseq3/ui/ui_setup.o \
+-  $(B)/baseq3/ui/ui_sound.o \
+-  $(B)/baseq3/ui/ui_sparena.o \
+-  $(B)/baseq3/ui/ui_specifyserver.o \
+-  $(B)/baseq3/ui/ui_splevel.o \
+-  $(B)/baseq3/ui/ui_sppostgame.o \
+-  $(B)/baseq3/ui/ui_spskill.o \
+-  $(B)/baseq3/ui/ui_startserver.o \
+   $(B)/baseq3/ui/ui_team.o \
+   $(B)/baseq3/ui/ui_teamorders.o \
+-  $(B)/baseq3/ui/ui_video.o \
+   $(B)/baseq3/ui/ui_votemenu.o \
+   $(B)/baseq3/ui/ui_votemenu_fraglimit.o \
+   $(B)/baseq3/ui/ui_votemenu_timelimit.o \
 diff --git a/code/cgame/cg_draw.c b/code/cgame/cg_draw.c
 index a0e40bf..f74cb2b 100644
 --- a/code/cgame/cg_draw.c
 +++ b/code/cgame/cg_draw.c
-@@ -25,4 +25,11 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -24,6 +24,13 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ // active (after loading) gameplay
  
  #include "cg_local.h"
 +#include "../../../arbede_hud.h"
@@ -14,21 +58,27 @@ index a0e40bf..f74cb2b 100644
 +}
  
  #ifdef MISSIONPACK
-@@ -1160,5 +1167,5 @@ Lots of stuff
+ #include "../ui/ui_shared.h"
+@@ -1159,7 +1166,7 @@ Lots of stuff
+ 	#else
                  
                      w = CG_DrawStrlen( st );
 -                    CG_DrawStringExt( 320 - w * cw/2, 70, st, colorWhite,
 +                    CG_DrawStringExt( 320 - w * cw/2, ARBEDE_STATUS(CG_HudTop()) + 52, st, colorWhite,
  				qfalse, qtrue, cw, (int)(cw * 1.5), 0 );
  	#endif
-@@ -1386,5 +1393,5 @@ static void CG_DrawUpperRight(stereoFrame_t stereoFrame)
+ 	}
+@@ -1385,7 +1392,7 @@ static void CG_DrawUpperRight(stereoFrame_t stereoFrame)
+ {
  	float	y;
  
 -	y = 0;
 +	y = CG_HudTop();
  
  	if ( cgs.gametype >= GT_TEAM && cgs.ffa_gt!=1 && cg_drawTeamOverlay.integer == 1 ) {
-@@ -1987,10 +1994,10 @@ static void CG_DrawReward( void ) {
+ 		y = CG_DrawTeamOverlay( y, qtrue, qtrue );
+@@ -1986,19 +1993,19 @@ static void CG_DrawReward( void ) {
+ 	*/
  
  	if ( cg.rewardCount[0] >= 10 ) {
 -		y = 56;
@@ -41,14 +91,17 @@ index a0e40bf..f74cb2b 100644
 +		CG_DrawStringExt( x, y+ICON_SIZE-8, buf, color, qfalse, qtrue,
  								SMALLCHAR_WIDTH, SMALLCHAR_HEIGHT, 0 );
  	}
-@@ -1999,5 +2006,5 @@ static void CG_DrawReward( void ) {
+ 	else {
+ 
  		count = cg.rewardCount[0];
  
 -		y = 56;
 +		y = CG_HudTop() - 8;
  		x = 320 - count * ICON_SIZE/2;
  		for ( i = 0 ; i < count ; i++ ) {
-@@ -2291,4 +2298,10 @@ static void CG_DrawCenterString( void ) {
+ 			CG_DrawPic( x + ICON_SIZE / 4, y + ICON_SIZE / 4, ICON_SIZE / 2, ICON_SIZE / 2, cg.rewardShader[0] );
+@@ -2290,6 +2297,12 @@ static void CG_DrawCenterString( void ) {
+ 	start = cg.centerPrint;
  
  	y = cg.centerPrintY - cg.centerPrintLines * BIGCHAR_HEIGHT / 2;
 +	{
@@ -59,14 +112,18 @@ index a0e40bf..f74cb2b 100644
 +	}
  
  	while ( 1 ) {
-@@ -2317,5 +2330,5 @@ static void CG_DrawCenterString( void ) {
+ 		char linebuffer[1024];
+@@ -2316,7 +2329,7 @@ static void CG_DrawCenterString( void ) {
+ 		CG_DrawStringExt( x, y, linebuffer, color, qfalse, qtrue,
  			cg.centerPrintCharWidth, (int)(cg.centerPrintCharWidth * 1.5), 0 );
  
 -		y += cg.centerPrintCharWidth * 1.5;
 +		y += cg.centerPrintCharWidth * 1.5 + 3;
  #endif
  		while ( *start && ( *start != '\n' ) ) {
-@@ -2565,7 +2578,9 @@ static void CG_GetCrosshairShader(qhandle_t *hShaderPtr, vec4_t color, vec4_t co
+ 			start++;
+@@ -2564,9 +2577,11 @@ static void CG_GetCrosshairShader(qhandle_t *hShaderPtr, vec4_t color, vec4_t co
+ 		}
  	}
  
 -	x = cg_crosshairX.integer;
@@ -79,53 +136,65 @@ index a0e40bf..f74cb2b 100644
 +	h *= cgs.screenYScale;
  
  	if (ca < 0) {
-@@ -3006,5 +3021,5 @@ static qboolean CG_DrawFollow( void ) {
+ 		ca = 0;
+@@ -3005,13 +3020,13 @@ static qboolean CG_DrawFollow( void ) {
+ 	color[3] = 1;
  
  
 -	CG_DrawBigString( 320 - 9 * 8, 24, "following", 1.0F );
 +	CG_DrawBigString( 320 - 9 * 8, ARBEDE_STATUS(CG_HudTop()), "following", 1.0F );
  
  	name = cgs.clientinfo[ cg.snap->ps.clientNum ].name;
-@@ -3012,5 +3027,5 @@ static qboolean CG_DrawFollow( void ) {
+ 
  	x = 0.5 * ( 640 - GIANT_WIDTH * CG_DrawStrlen( name ) );
  
 -	CG_DrawStringExt( x, 40, name, color, qtrue, qtrue, GIANT_WIDTH, GIANT_HEIGHT, 0 );
 +	CG_DrawStringExt( x, ARBEDE_STATUS(CG_HudTop()) + 20, name, color, qtrue, qtrue, GIANT_WIDTH, GIANT_HEIGHT, 0 );
  
  	return qtrue;
-@@ -3113,5 +3128,5 @@ static void CG_DrawWarmup( void ) {
+ }
+@@ -3112,7 +3127,7 @@ static void CG_DrawWarmup( void ) {
+ 	if ( sec < 0 ) {
  		s = "Waiting for players";		
  		w = CG_DrawStrlen( s ) * BIGCHAR_WIDTH;
 -		CG_DrawBigString(320 - w / 2, 24, s, 1.0F);
 +		CG_DrawBigString(320 - w / 2, ARBEDE_STATUS(CG_HudTop()), s, 1.0F);
  		cg.warmupCount = 0;
  		return;
-@@ -3144,5 +3159,5 @@ static void CG_DrawWarmup( void ) {
+ 	}
+@@ -3143,7 +3158,7 @@ static void CG_DrawWarmup( void ) {
+ 			} else {
  				cw = GIANT_WIDTH;
  			}
 -			CG_DrawStringExt( 320 - w * cw/2, 20,s, colorWhite, 
 +			CG_DrawStringExt( 320 - w * cw/2, ARBEDE_STATUS(CG_HudTop()),s, colorWhite,
  					qfalse, qtrue, cw, (int)(cw * 1.5f), 0 );
  #endif
-@@ -3184,5 +3199,5 @@ static void CG_DrawWarmup( void ) {
+ 		}
+@@ -3183,7 +3198,7 @@ static void CG_DrawWarmup( void ) {
+ 		} else {
  			cw = GIANT_WIDTH;
  		}
 -		CG_DrawStringExt( 320 - w * cw/2, 25,s, colorWhite, 
 +		CG_DrawStringExt( 320 - w * cw/2, ARBEDE_STATUS(CG_HudTop()),s, colorWhite,
  				qfalse, qtrue, cw, (int)(cw * 1.1f), 0 );
  #endif
-@@ -3236,5 +3251,5 @@ static void CG_DrawWarmup( void ) {
+ 	}
+@@ -3235,7 +3250,7 @@ static void CG_DrawWarmup( void ) {
+ 		CG_Text_Paint(320 - w / 2, 125, scale, colorWhite, s, 0, 0, ITEM_TEXTSTYLE_SHADOWEDMORE);
  #else
  	w = CG_DrawStrlen( s );
 -	CG_DrawStringExt( 320 - w * cw/2, 70, s, colorWhite, 
 +	CG_DrawStringExt( 320 - w * cw/2, ARBEDE_STATUS(CG_HudTop()) + 52, s, colorWhite,
  			qfalse, qtrue, cw, (int)(cw * 1.5), 0 );
  #endif
+ }
 diff --git a/code/cgame/cg_drawtools.c b/code/cgame/cg_drawtools.c
 index d02463a..f26bcdf 100644
 --- a/code/cgame/cg_drawtools.c
 +++ b/code/cgame/cg_drawtools.c
-@@ -32,13 +32,6 @@ Adjusted for resolution and screen aspect ratio
+@@ -31,15 +31,8 @@ Adjusted for resolution and screen aspect ratio
+ ================
  */
  void CG_AdjustFrom640( float *x, float *y, float *w, float *h ) {
 -#if 0
@@ -141,11 +210,13 @@ index d02463a..f26bcdf 100644
 +	*y = (*y - 240.0f) * cgs.screenYScale + cgs.glconfig.vidHeight * 0.5f;
  	*w *= cgs.screenXScale;
  	*h *= cgs.screenYScale;
+ 
 diff --git a/code/cgame/cg_info.c b/code/cgame/cg_info.c
 index 3ddc6cd..2763dbe 100644
 --- a/code/cgame/cg_info.c
 +++ b/code/cgame/cg_info.c
-@@ -165,13 +165,15 @@ static void CG_DrawInformation2( void ) {
+@@ -164,15 +164,17 @@ static void CG_DrawInformation2( void ) {
+ 		levelshot = trap_R_RegisterShaderNoMip( "menu/art/unknownmap" );
  	}
  	trap_R_SetColor( NULL );
 -	CG_DrawPic( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, levelshot );
@@ -169,58 +240,115 @@ index 3ddc6cd..2763dbe 100644
 -	CG_AdjustFrom640( &x, &y, &w, &h );
  	trap_R_DrawStretchPic( x, y, w, h, 0, 0, 2.5, 2, detail );
  	//Com_Printf( "Loading screen: frame %d coords %f %f %f %f\n", cg.stereoFrame, x, y, w, h );
+ 
 diff --git a/code/cgame/cg_local.h b/code/cgame/cg_local.h
 index 8a6b83a..61ea4fa 100644
 --- a/code/cgame/cg_local.h
 +++ b/code/cgame/cg_local.h
-@@ -1257,4 +1257,5 @@ extern	vmCvar_t		cg_ignore;
+@@ -1256,6 +1256,7 @@ extern	vmCvar_t		cg_autoswitch;
+ extern	vmCvar_t		cg_ignore;
  extern	vmCvar_t		cg_simpleItems;
  extern	vmCvar_t		cg_fov;
 +extern	vmCvar_t		cg_fovAspectAdjust;
  extern	vmCvar_t		cg_zoomFov;
  extern	vmCvar_t		cg_zoomFovMinor;
-@@ -1340,4 +1341,5 @@ extern	vmCvar_t		cl_timeNudge;
+ extern	vmCvar_t		cg_thirdPersonRange;
+@@ -1339,6 +1340,7 @@ extern	vmCvar_t		cl_timeNudge;
+ //extra CVARS elimination
  extern	vmCvar_t		cg_alwaysWeaponBar;
  extern	vmCvar_t		cg_hitsound;
 +extern	vmCvar_t		cg_hitBeep;
  extern  vmCvar_t                cg_voip_teamonly;
  extern  vmCvar_t                cg_voteflags;
+ extern  vmCvar_t                cg_cyclegrapple;
+diff --git a/code/cgame/cg_localents.c b/code/cgame/cg_localents.c
+index e07e72b..129337d 100644
+--- a/code/cgame/cg_localents.c
++++ b/code/cgame/cg_localents.c
+@@ -1019,8 +1019,24 @@ CG_AddLocalEntities
+ 
+ ===================
+ */
++#define MAX_ACTIVE_PUFFS 96
++
+ void CG_AddLocalEntities( void ) {
+ 	localEntity_t	*le, *next;
++	int				activePuffs = 0;
++
++	// Mobile TBDR fillrate guard: keep the 96 newest transparent smoke/blood puffs
++	// and retire older tail puffs during extreme multi-rocket/gib clusters.
++	for ( le = cg_activeLocalEntities.next ; le != &cg_activeLocalEntities ; le = next ) {
++		next = le->next;
++		if ( le->leType == LE_MOVE_SCALE_FADE ||
++		     le->leType == LE_FALL_SCALE_FADE ||
++		     le->leType == LE_SCALE_FADE ) {
++			if ( ++activePuffs > MAX_ACTIVE_PUFFS ) {
++				CG_FreeLocalEntity( le );
++			}
++		}
++	}
+ 
+ 	// walk the list backwards, so any new local entities generated
+ 	// (trails, marks, etc) will be present this frame
 diff --git a/code/cgame/cg_main.c b/code/cgame/cg_main.c
-index 36c4894..22312bf 100644
+index 36c4894..bd48848 100644
 --- a/code/cgame/cg_main.c
 +++ b/code/cgame/cg_main.c
-@@ -143,4 +143,5 @@ vmCvar_t	cg_ignore;
+@@ -142,6 +142,7 @@ vmCvar_t	cg_autoswitch;
+ vmCvar_t	cg_ignore;
  vmCvar_t	cg_simpleItems;
  vmCvar_t	cg_fov;
 +vmCvar_t	cg_fovAspectAdjust;
  vmCvar_t	cg_zoomFov;
  vmCvar_t	cg_zoomFovMinor;
-@@ -231,4 +232,5 @@ vmCvar_t	cl_timeNudge;
+ vmCvar_t	cg_thirdPerson;
+@@ -230,6 +231,7 @@ vmCvar_t	cl_timeNudge;
+ //elimination addition
  vmCvar_t	cg_alwaysWeaponBar;
  vmCvar_t	cg_hitsound;
 +vmCvar_t	cg_hitBeep;
  vmCvar_t        cg_voip_teamonly;
  vmCvar_t        cg_voteflags;
-@@ -304,4 +306,5 @@ static cvarTable_t cvarTable[] = { // bk001129
+ vmCvar_t        cg_cyclegrapple;
+@@ -303,6 +305,7 @@ static cvarTable_t cvarTable[] = { // bk001129
+ 	{ &cg_zoomFov, "cg_zoomfov", "22.5", CVAR_ARCHIVE },
  	{ &cg_zoomFovMinor, "cg_zoomFovMinor", "45", CVAR_ARCHIVE },
  	{ &cg_fov, "cg_fov", "90", CVAR_ARCHIVE },
 +	{ &cg_fovAspectAdjust, "cg_fovAspectAdjust", "1", CVAR_ARCHIVE },
  	{ &cg_viewsize, "cg_viewsize", "100", CVAR_ARCHIVE },
  	{ &cg_shadows, "cg_shadows", "1", CVAR_ARCHIVE  },
-@@ -376,4 +379,5 @@ static cvarTable_t cvarTable[] = { // bk001129
+ 	{ &cg_gibs, "cg_gibs", "1", CVAR_ARCHIVE  },
+@@ -357,11 +360,7 @@ static cvarTable_t cvarTable[] = { // bk001129
+ 	{ &cg_teamChatHeight, "cg_teamChatHeight", "0", CVAR_ARCHIVE  },
+ 	{ &cg_forceModel, "cg_forceModel", "0", CVAR_ARCHIVE  },
+ 	{ &cg_predictItems, "cg_predictItems", "1", CVAR_ARCHIVE },
+-#ifdef MISSIONPACK
+ 	{ &cg_deferPlayers, "cg_deferPlayers", "0", CVAR_ARCHIVE },
+-#else
+-	{ &cg_deferPlayers, "cg_deferPlayers", "1", CVAR_ARCHIVE },
+-#endif
+ 	{ &cg_drawTeamOverlay, "cg_drawTeamOverlay", "0", CVAR_ARCHIVE },
+ 	{ &cg_teamOverlayUserinfo, "teamoverlay", "0", CVAR_ROM | CVAR_USERINFO },
+ 	{ &cg_stats, "cg_stats", "0", 0 },
+@@ -375,6 +374,7 @@ static cvarTable_t cvarTable[] = { // bk001129
+ 	{ &cg_paused, "cl_paused", "0", CVAR_ROM },
  	{ &cg_blood, "com_blood", "1", CVAR_ARCHIVE },
  	{ &cg_alwaysWeaponBar, "cg_alwaysWeaponBar", "1", CVAR_ARCHIVE},	//Elimination
 +	{ &cg_hitBeep, "cg_hitBeep", "1", 0 },
          { &cg_hitsound, "cg_hitsound", "0", CVAR_ARCHIVE},
          { &cg_voip_teamonly, "cg_voipTeamOnly", "1", CVAR_ARCHIVE},
-@@ -489,5 +493,5 @@ static cvarTable_t cvarTable[] = { // bk001129
+         { &cg_voteflags, "cg_voteflags", "*", CVAR_ROM},
+@@ -488,7 +488,7 @@ static cvarTable_t cvarTable[] = { // bk001129
+ 	{ &cg_holdingUsableItem, "cg_holdingUsableItem", "0", 0 },
  	{ &cg_touchscreenControls, "cg_touchscreenControls", "0", CVAR_ARCHIVE },
  	{ &cg_cameraRotateButton, "cg_cameraRotateButton", "1", CVAR_ARCHIVE },
 -	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "1", CVAR_ARCHIVE },
 +	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "0", CVAR_ARCHIVE },
  	{ &cg_cameraSideShift, "cg_cameraSideShift", "-30", CVAR_ARCHIVE },
  	{ &r_cardboardStereo, "r_cardboardStereo", "0", CVAR_ARCHIVE },
-@@ -868,8 +872,6 @@ static void CG_RegisterSounds( void ) {
+ 	{ &r_stereoSeparation, "r_stereoSeparation2", "10", CVAR_ARCHIVE },
+@@ -867,10 +867,8 @@ static void CG_RegisterSounds( void ) {
+             cgs.media.hitSound = trap_S_RegisterSound( "sound/feedback/hit.wav", qfalse );
          };
  
 -#ifdef MISSIONPACK
@@ -229,7 +357,22 @@ index 36c4894..22312bf 100644
 -#endif
  
  	cgs.media.impressiveSound = trap_S_RegisterSound( "sound/feedback/impressive.wav", qtrue );
-@@ -2152,4 +2154,9 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
+ 	cgs.media.excellentSound = trap_S_RegisterSound( "sound/feedback/excellent.wav", qtrue );
+@@ -1281,6 +1279,12 @@ static void CG_RegisterGraphics( void ) {
+ 		}
+ 	}
+ 
++	// Pre-register all core combat weapons, muzzle flashes, projectiles, explosions, and firing sounds
++	// at map load so first shot / first explosion / Custom Room give-all never stalls mid-combat.
++	for ( i = WP_GAUNTLET ; i <= WP_BFG ; i++ ) {
++		CG_RegisterWeapon( i );
++	}
++
+ 	// wall marks
+ 	cgs.media.bulletMarkShader = trap_R_RegisterShader( "gfx/damage/bullet_mrk" );
+ 	cgs.media.burnMarkShader = trap_R_RegisterShader( "gfx/damage/burn_med_mrk" );
+@@ -2151,6 +2155,11 @@ void CG_Init( int serverMessageNum, int serverCommandSequence, int clientNum ) {
+ 	trap_GetGlconfig( &cgs.glconfig );
  	cgs.screenXScale = cgs.glconfig.vidWidth / 640.0;
  	cgs.screenYScale = cgs.glconfig.vidHeight / 480.0;
 +	// Fit the HUD only. The world still uses the whole native viewport.
@@ -239,18 +382,53 @@ index 36c4894..22312bf 100644
 +		cgs.screenYScale = cgs.screenXScale;
  
  	// get the gamestate from the client system
+ 	trap_GetGameState( &cgs.gameState );
+diff --git a/code/cgame/cg_marks.c b/code/cgame/cg_marks.c
+index 55e3cdc..1685d56 100644
+--- a/code/cgame/cg_marks.c
++++ b/code/cgame/cg_marks.c
+@@ -182,6 +182,26 @@ void CG_ImpactMark( qhandle_t markShader, const vec3_t origin, const vec3_t dir,
+ 	colors[2] = blue * 255;
+ 	colors[3] = alpha * 255;
+ 
++	// Mobile TBDR overdraw guard: replace older stacked decals of the same shader at the exact same spot
++	if ( !temporary && numFragments > 0 ) {
++		float maxOverlapDistSq = ( radius * 0.45f ) * ( radius * 0.45f );
++		markPoly_t *mp = cg_activeMarkPolys.nextMark;
++		markPoly_t *nextMp;
++		int overlapped = 0;
++		for ( ; mp != &cg_activeMarkPolys ; mp = nextMp ) {
++			nextMp = mp->nextMark;
++			if ( mp->markShader != markShader || mp->time == cg.time || mp->poly.numVerts <= 0 ) {
++				continue;
++			}
++			if ( DistanceSquared( mp->verts[0].xyz, origin ) <= maxOverlapDistSq ) {
++				overlapped++;
++				if ( overlapped >= 2 ) {
++					CG_FreeMarkPoly( mp );
++				}
++			}
++		}
++	}
++
+ 	for ( i = 0, mf = markFragments ; i < numFragments ; i++, mf++ ) {
+ 		polyVert_t	*v;
+ 		polyVert_t	verts[MAX_VERTS_ON_POLY];
 diff --git a/code/cgame/cg_playerstate.c b/code/cgame/cg_playerstate.c
 index 6b16635..2bebbba 100644
 --- a/code/cgame/cg_playerstate.c
 +++ b/code/cgame/cg_playerstate.c
-@@ -322,5 +322,5 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
+@@ -321,7 +321,7 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
+ 	}
  
  	// hit changes
 -	if ( ps->persistant[PERS_HITS] > ops->persistant[PERS_HITS] ) {
 +	if ( cg_hitBeep.integer && ps->persistant[PERS_HITS] > ops->persistant[PERS_HITS] ) {
  		armor  = ps->persistant[PERS_ATTACKEE_ARMOR] & 0xff;
  		health = ps->persistant[PERS_ATTACKEE_ARMOR] >> 8;
-@@ -334,7 +334,12 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
+ #ifdef MISSIONPACK
+@@ -333,9 +333,14 @@ void CG_CheckLocalSounds( playerState_t *ps, playerState_t *ops ) {
+ 			trap_S_StartLocalSound( cgs.media.hitSound, CHAN_LOCAL_SOUND );
  		}
  #else
 -		trap_S_StartLocalSound( cgs.media.hitSound, CHAN_LOCAL_SOUND );
@@ -265,11 +443,13 @@ index 6b16635..2bebbba 100644
 +	} else if ( cg_hitBeep.integer && ps->persistant[PERS_HITS] < ops->persistant[PERS_HITS] ) {
  		trap_S_StartLocalSound( cgs.media.hitTeamSound, CHAN_LOCAL_SOUND );
  	}
+ 
 diff --git a/code/cgame/cg_view.c b/code/cgame/cg_view.c
 index 204e9b7..496b199 100644
 --- a/code/cgame/cg_view.c
 +++ b/code/cgame/cg_view.c
-@@ -251,4 +251,9 @@ void CG_AdjustAnglesAfterTeleport(void)
+@@ -250,6 +250,11 @@ void CG_AdjustAnglesAfterTeleport(void)
+ 	oldDeltaAngleYaw = deltaAngleYaw;
  }
  
 +// cg_fov describes a horizontal angle on a 4:3 reference display.
@@ -279,14 +459,16 @@ index 204e9b7..496b199 100644
 +
  static void calculateTouchscreenAimingAngles(void)
  {
-@@ -258,5 +263,5 @@ static void calculateTouchscreenAimingAngles(void)
+ 	// Calculate touchscreen aiming, that will honor level walls and other players
+@@ -257,14 +262,14 @@ static void calculateTouchscreenAimingAngles(void)
+ 	vec3_t tracePoint, anglesVector;
  	vec3_t forward, right, up;
  	trace_t trace;
 -	float fovCoeff = cg.zoomed ? (cg.zoomFov == 45.0f ? 13.0f : 6.25f) : (cg_fov.integer == 90 ? 31.35f : 85.5f); // TODO: hardcoded values, use cg_fov and cg_zoomFov
 +	float fovCoeff = 20000.0f * tan( DEG2RAD( cg.refdef.fov_x * 0.5f ) ) / cg.refdef.width;
  
  	// First we calculate a distant point, where we'd be aiming if there are no walls around
-@@ -264,6 +269,6 @@ static void calculateTouchscreenAimingAngles(void)
+ 	AngleVectors( cg.refdefViewAngles, forward, right, up );
  
  	VectorMA( cg.refdef.vieworg, 10000.0f, forward, tracePoint );
 -	VectorMA( tracePoint, cg.mouseX * fovCoeff / cgs.screenXScale, right, tracePoint );
@@ -295,7 +477,9 @@ index 204e9b7..496b199 100644
 +	VectorMA( tracePoint, -cg.mouseY * fovCoeff, up, tracePoint );
  
  	// Bump it against the level walls
-@@ -447,6 +452,15 @@
+ 	CG_Trace( &trace, cg.refdef.vieworg, NULL, NULL, tracePoint, cg.predictedPlayerState.clientNum, MASK_SHOT );
+@@ -446,8 +451,17 @@ static void CG_OffsetFirstPersonView( stereoFrame_t stereoView ) {
+ 		return;
  	}
  
 +	// Project velocity onto the unmodified aim before applying visual offsets.
@@ -311,7 +495,9 @@ index 204e9b7..496b199 100644
 +	}
  
  	// add angles based on damage kick
-@@ -616,6 +630,7 @@ static void CG_ZoomAdjustViewAnglesShoulderView( float from, float to, qboolean
+ 	if ( cg.damageTime && cgs.gametype!=GT_ELIMINATION && cgs.gametype!=GT_CTF_ELIMINATION && cgs.gametype!=GT_LMS) {
+@@ -615,8 +629,9 @@ static void CG_ZoomAdjustViewAnglesShoulderView( float from, float to, qboolean
+ 
  static void CG_ZoomAdjustViewAnglesSwipeFree( float from, float to, qboolean zoomIn ) {
  	float toScale = tan(DEG2RAD(to * 0.5f));
 -	float mouseX = (float)cg.mouseX / (float)cgs.glconfig.vidWidth;
@@ -321,7 +507,9 @@ index 204e9b7..496b199 100644
 +	float mouseY = cg.mouseY / width;
  	float toAngleX = atan2(mouseX * toScale, 0.5f);
  	float toAngleY = atan2(mouseY * toScale, 0.5f);
-@@ -780,5 +795,6 @@ static int CG_CalcFov( void ) {
+ 
+@@ -779,7 +794,8 @@ static int CG_CalcFov( void ) {
+ 		}
  	}
  
 -	x = cg.refdef.width / tan( fov_x / 360 * M_PI );
@@ -329,20 +517,26 @@ index 204e9b7..496b199 100644
 +	fov_x = atan2( cg.refdef.width, x ) * 360 / M_PI;
  	fov_y = atan2( cg.refdef.height, x );
  	fov_y = fov_y * 360 / M_PI;
-@@ -871,4 +887,5 @@ Sets cg.refdef view values
+ 
+@@ -870,6 +886,7 @@ Sets cg.refdef view values
+ */
  
  static int CG_CalcViewValues( stereoFrame_t stereoView ) {
 +	int inwater;
  	playerState_t	*ps;
  
-@@ -951,4 +968,6 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
+ 	memset( &cg.refdef, 0, sizeof( cg.refdef ) );
+@@ -950,6 +967,8 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
+ 		CG_OffsetFirstPersonView(stereoView);
  	}
  
 +	// Use this frame's actual projection for the touch ray, including zoom.
 +	inwater = CG_CalcFov();
  	if ( cg_touchscreenControls.integer == TOUCHSCREEN_FLOATING_CROSSHAIR )
  		calculateTouchscreenAimingAngles();
-@@ -961,6 +980,5 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
+ 
+@@ -960,8 +979,7 @@ static int CG_CalcViewValues( stereoFrame_t stereoView ) {
+ 		cg.refdef.rdflags |= RDF_NOWORLDMODEL | RDF_HYPERSPACE;
  	}
  
 -	// field of view
@@ -350,11 +544,13 @@ index 204e9b7..496b199 100644
 +	return inwater;
  }
  
+ 
 diff --git a/code/game/bg_public.h b/code/game/bg_public.h
 index 867629c..1c77689 100644
 --- a/code/game/bg_public.h
 +++ b/code/game/bg_public.h
-@@ -261,5 +261,6 @@ typedef enum {
+@@ -260,7 +260,8 @@ typedef enum {
+ 	PERS_DEFEND_COUNT,				// defend awards
  	PERS_ASSIST_COUNT,				// assist awards
  	PERS_GAUNTLET_FRAG_COUNT,		// kills with the guantlet
 -	PERS_CAPTURES					// captures
@@ -362,21 +558,86 @@ index 867629c..1c77689 100644
 +	PERS_LAST_DAMAGE				// final unused slot in persistant[16]
  } persEnum_t;
  
+ 
+diff --git a/code/game/g_bot.c b/code/game/g_bot.c
+index d91e463..95951ee 100644
+--- a/code/game/g_bot.c
++++ b/code/game/g_bot.c
+@@ -26,6 +26,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ 
+ 
+ static int		g_numBots;
++static int roomSkills[12];
++static void G_AddBot( const char *name, float skill, const char *team, int delay, char *altname );
+ static char		*g_botInfos[MAX_BOTS];
+ 
+ 
+@@ -484,6 +486,15 @@ void G_CheckBotSpawn( void ) {
+ 	int		n;
+ 	char	userinfo[MAX_INFO_VALUE];
+ 
++	// The room can enqueue addbot before the local client or the navigation mesh is ready.
++	for ( n = 0; n < ARRAY_LEN(roomSkills); n++ ) {
++		if ( !roomSkills[n] ) continue;
++		if ( !g_numBots || !trap_AAS_Initialized() || !G_CountHumanPlayers(-1) ) break;
++		Q_strncpyz( userinfo, Info_ValueForKey(g_botInfos[n % g_numBots], "name"), sizeof(userinfo) );
++		G_AddBot( userinfo, roomSkills[n], NULL, 0, NULL );
++		roomSkills[n] = 0;
++	}
++
+ 	G_CheckMinimumPlayers();
+ 
+ 	for( n = 0; n < BOT_SPAWN_QUEUE_DEPTH; n++ ) {
+@@ -723,7 +734,7 @@ void Svcmd_AddBot_f( void ) {
+ 	char			team[MAX_TOKEN_CHARS];
+ 
+ 	// are bots enabled?
+-	if ( !trap_Cvar_VariableIntegerValue( "bot_enable" ) || !trap_AAS_Initialized() ) {
++	if ( !trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
+ 		return;
+ 	}
+ 
+@@ -743,6 +754,14 @@ void Svcmd_AddBot_f( void ) {
+ 		skill = atof( string );
+ 	}
+ 
++	if ( name[0] == '@' ) {
++		int slot = atoi(name + 1);
++		if ( slot >= 0 && slot < ARRAY_LEN(roomSkills) )
++			roomSkills[slot] = (int)skill;
++		return;
++	}
++	if ( !trap_AAS_Initialized() ) return;
++
+ 	// team
+ 	trap_Argv( 3, team, sizeof( team ) );
+ 
+@@ -978,6 +997,7 @@ void G_InitBots( qboolean restart ) {
+ 	char		map[MAX_QPATH];
+ 	char		serverinfo[MAX_INFO_STRING];
+ 
++	memset(roomSkills, 0, sizeof(roomSkills));
+ 	G_LoadBots();
+ 	G_LoadArenas();
+ 
 diff --git a/code/game/g_combat.c b/code/game/g_combat.c
 index 7fbe61f..69e39d1 100644
 --- a/code/game/g_combat.c
 +++ b/code/game/g_combat.c
-@@ -1211,4 +1211,5 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
+@@ -1210,6 +1210,7 @@ void G_Damage( gentity_t *targ, gentity_t *inflictor, gentity_t *attacker,
+ 			attacker->client->ps.persistant[PERS_HITS]--;
  		} else {
  			attacker->client->ps.persistant[PERS_HITS]++;
 +			attacker->client->ps.persistant[PERS_LAST_DAMAGE] = damage;
  		}
  		attacker->client->ps.persistant[PERS_ATTACKEE_ARMOR] = (targ->health<<8)|(client->ps.stats[STAT_ARMOR]);
+ 	}
 diff --git a/code/q3_ui/ui_atoms.c b/code/q3_ui/ui_atoms.c
 index 985f4a3..6262c2f 100644
 --- a/code/q3_ui/ui_atoms.c
 +++ b/code/q3_ui/ui_atoms.c
-@@ -804,4 +804,12 @@ static void NeedCDKeyAction( qboolean result ) {
+@@ -803,6 +803,14 @@ static void NeedCDKeyAction( qboolean result ) {
+ 	}
  }
  
 +static void UI_ArbedeRoot( int page ) {
@@ -389,7 +650,9 @@ index 985f4a3..6262c2f 100644
 +
  void UI_SetActiveMenu( uiMenuCommand_t menu ) {
  	// this should be the ONLY way the menu system is brought up
-@@ -814,5 +822,6 @@ void UI_SetActiveMenu( uiMenuCommand_t menu ) {
+ 	// enusure minumum menu data is cached
+@@ -813,7 +821,8 @@ void UI_SetActiveMenu( uiMenuCommand_t menu ) {
+ 		UI_ForceMenuOff();
  		return;
  	case UIMENU_MAIN:
 -		UI_MainMenu();
@@ -397,14 +660,18 @@ index 985f4a3..6262c2f 100644
 +		UI_ArbedeRoot( ARBEDE_MAIN );
  		return;
  	case UIMENU_NEED_CD:
-@@ -829,5 +838,5 @@ void UI_SetActiveMenu( uiMenuCommand_t menu ) {
+ 		UI_ConfirmMenu( "Insert the CD", 0, NeedCDAction );
+@@ -828,7 +837,7 @@ void UI_SetActiveMenu( uiMenuCommand_t menu ) {
+ 		return;
  		*/
  		trap_Cvar_Set( "cl_paused", "1" );
 -		UI_InGameMenu();
 +		UI_ArbedeRoot( ARBEDE_PAUSE );
  		return;
  		
-@@ -881,18 +890,11 @@ void UI_MouseEvent( int dx, int dy )
+ 	// bk001204
+@@ -880,20 +889,13 @@ void UI_MouseEvent( int dx, int dy )
+ 	if (!uis.activemenu)
  		return;
  
 -	// update mouse screen position
@@ -428,7 +695,9 @@ index 985f4a3..6262c2f 100644
 -	//Com_Printf("UI_MouseEvent: %d %d\n", uis.cursorx, uis.cursory);
  
  	// region test the active menu items
-@@ -958,33 +960,14 @@ UI_Cache
+ 	for (i=0; i<uis.activemenu->nitems; i++)
+@@ -957,41 +959,51 @@ UI_Cache
+ =================
  */
  void UI_Cache_f( void ) {
 -	MainMenu_Cache();
@@ -462,7 +731,8 @@ index 985f4a3..6262c2f 100644
 -	UI_BotSelectMenu_Cache();
  	UI_CDKeyMenu_Cache();
  	UI_ModsMenu_Cache();
-@@ -993,4 +976,33 @@ void UI_Cache_f( void ) {
+ 
+ }
  
  
 +static void UI_RecordPostgame( void ) {
@@ -496,7 +766,9 @@ index 985f4a3..6262c2f 100644
 +
  /*
  =================
-@@ -1009,11 +1021,11 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ UI_ConsoleCommand
+@@ -1008,13 +1020,13 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ 	// ensure minimum menu data is available
  	Menu_Cache();
  
 -	if ( Q_stricmp (cmd, "levelselect") == 0 ) {
@@ -512,7 +784,9 @@ index 985f4a3..6262c2f 100644
 +		UI_NewGame();
  		return qtrue;
  	}
-@@ -1034,14 +1046,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ 
+@@ -1033,16 +1045,6 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ 		return qtrue;
  	}
  
 -	if ( Q_stricmp (cmd, "iamacheater") == 0 ) {
@@ -527,7 +801,9 @@ index 985f4a3..6262c2f 100644
 -
  	if ( Q_stricmp (cmd, "ui_cdkey") == 0 ) {
  		UI_CDKeyMenu_f();
-@@ -1066,9 +1068,4 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ 		return qtrue;
+@@ -1065,11 +1067,6 @@ qboolean UI_ConsoleCommand( int realTime ) {
+ 		return qtrue;
  	}
          
 -        if ( Q_stricmp (cmd, "ui_writemappools") == 0) {
@@ -537,7 +813,9 @@ index 985f4a3..6262c2f 100644
 -
  	return qfalse;
  }
-@@ -1098,19 +1095,10 @@ void UI_Init( void ) {
+ 
+@@ -1097,21 +1094,12 @@ void UI_Init( void ) {
+ 	// for 640x480 virtualized screen
  	uis.xscale = uis.glconfig.vidWidth * (1.0/640.0);
  	uis.yscale = uis.glconfig.vidHeight * (1.0/480.0);
 -	uis.xbias = 0;
@@ -561,7 +839,9 @@ index 985f4a3..6262c2f 100644
 +	uis.ybias = (uis.glconfig.vidHeight - SCREEN_HEIGHT * uis.yscale) * 0.5f;
  
  	// initialize the menu system
-@@ -1175,5 +1163,10 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
+ 	Menu_Cache();
+@@ -1174,7 +1162,12 @@ void UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ) {
+ }
  
  void UI_DrawBackgroundPic( qhandle_t hShader ) {
 -	trap_R_DrawStretchPic( 0.0, 0.0, uis.glconfig.vidWidth, uis.glconfig.vidHeight, 0, 0, 1, 1, hShader );
@@ -573,14 +853,18 @@ index 985f4a3..6262c2f 100644
 +		SCREEN_WIDTH * scale, SCREEN_HEIGHT * scale, 0, 0, 1, 1, hShader );
  }
  
-@@ -1229,6 +1222,4 @@ UI_Refresh
+ /*
+@@ -1228,8 +1221,6 @@ UI_Refresh
+ */
  void UI_Refresh( int realtime )
  {
 -	int i;
 -	float oldXscale, oldYscale, halfScreenBias;
  	uis.frametime = realtime - uis.realtime;
  	uis.realtime  = realtime;
-@@ -1240,51 +1231,30 @@ void UI_Refresh( int realtime )
+ 
+@@ -1239,53 +1230,32 @@ void UI_Refresh( int realtime )
+ 
  	UI_UpdateCvars();
  
 -	uis.xbias = 0;
@@ -651,386 +935,39 @@ index 985f4a3..6262c2f 100644
 +	UI_DrawHandlePic( uis.cursorx-16, uis.cursory-16, 32, 32, uis.cursor);
  
  #ifndef NDEBUG
-diff --git a/code/q3_ui/ui_connect.c b/code/q3_ui/ui_connect.c
-index 3619c02..889f8c6 100644
---- a/code/q3_ui/ui_connect.c
-+++ b/code/q3_ui/ui_connect.c
-@@ -186,5 +186,5 @@ void UI_DrawConnectScreen( qboolean overlay ) {
- 		// draw the dialog background
- 		UI_SetColor( color_white );
--		UI_DrawHandlePic( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.menuBackShader );
-+		UI_DrawBackgroundPic( uis.menuBackShader );
- 	}
- 
-diff --git a/code/q3_ui/ui_local.h b/code/q3_ui/ui_local.h
-index f65a5ca..76eb009 100644
---- a/code/q3_ui/ui_local.h
-+++ b/code/q3_ui/ui_local.h
-@@ -129,5 +129,4 @@ extern vmCvar_t ui_setupchecked;
- //new in beta 23:
- extern vmCvar_t ui_browserOnlyHumans;
--extern vmCvar_t	r_cardboardStereo;
- extern vmCvar_t	cl_natType;
- extern vmCvar_t	cl_publicIPv6;
-@@ -205,5 +204,7 @@ typedef struct _tag_menuframework
- 	qboolean	fullscreen;
- 	qboolean	showlogo;
-+	int arbedePage;
- } menuframework_s;
-+enum { ARBEDE_MAIN = 1, ARBEDE_PAUSE, ARBEDE_SUBMENU };
- 
- typedef struct
-@@ -349,7 +350,4 @@ extern vec4_t		text_color_normal;
- extern vec4_t		text_color_highlight;
- 
--extern char	*ui_medalNames[];
--extern char	*ui_medalPicNames[];
--extern char	*ui_medalSounds[];
- 
- //
-@@ -365,8 +363,6 @@ extern sfxHandle_t	MenuField_Key( menufield_s* m, int* key );
- 
- //
--// ui_menu.c
-+// ui_main.c
- //
--extern void MainMenu_Cache( void );
--extern void UI_MainMenu(void);
- extern void UI_RegisterCvars( void );
- extern void UI_UpdateCvars( void );
-@@ -378,10 +374,4 @@ extern void UI_SetDefaultCvar(const char* cvar, const char* value);
- extern void UI_CreditMenu( void );
- 
--//
--// ui_ingame.c
--//
--extern void InGame_Cache( void );
--extern void UI_InGameMenu(void);
--
- //
- // ui_confirm.c
-@@ -392,10 +382,4 @@ extern void UI_ConfirmMenu_Style( const char *question, int style, void (*draw)(
- extern void UI_Message( const char **lines );
- 
--//
--// ui_setup.c
--//
--extern void UI_SetupMenu_Cache( void );
--extern void UI_SetupMenu(void);
--
- //
- // ui_team.c
-@@ -409,10 +393,4 @@ extern void TeamMain_Cache( void );
- extern void UI_DrawConnectScreen( qboolean overlay );
- 
--//
--// ui_controls2.c
--//
--extern void UI_ControlsMenu( void );
--extern void Controls_Cache( void );
--
- //
- // ui_demo2.c
-@@ -470,41 +448,11 @@ extern void UI_SpecifyLeagueMenu( void );
- extern void SpecifyLeague_Cache( void );
- 
--//
--// ui_specifyserver.c
--//
--extern void UI_SpecifyServerMenu( void );
--extern void SpecifyServer_Cache( void );
--
--//
--// ui_servers2.c
--//
--#define MAX_FAVORITESERVERS 16
--
--extern void UI_ArenaServersMenu( void );
--extern void ArenaServers_Cache( void );
--
--//
--// ui_startserver.c
--//
--extern void UI_StartServerMenu( qboolean multiplayer );
--extern void StartServer_Cache( void );
--extern void ServerOptions_Cache( void );
--extern void UI_BotSelectMenu( char *bot );
--extern void UI_BotSelectMenu_Cache( void );
--extern void WriteMapList(void) ;
--
- //
- // ui_serverinfo.c
- //
-+#define MAX_FAVORITESERVERS 16
- extern void UI_ServerInfoMenu( void );
- extern void ServerInfo_Cache( void );
- 
--//
--// ui_video.c
--//
--extern void UI_GraphicsOptionsMenu( void );
--extern void GraphicsOptions_Cache( void );
--extern void DriverInfo_Cache( void );
--
- //
- // ui_votemenu.c
-@@ -544,10 +492,4 @@ extern void SpecifyPassword_Cache( void );
- extern void UI_SpecifyPasswordMenu( const char* string, const char *name );
- 
--//
--// ui_firstconnect.c
--//
--extern void FirstConnect_Cache( void );
--extern void UI_FirstConnectMenu( void );
--
- //
- // ui_votemenu_custom.c
-@@ -671,4 +613,5 @@ extern void			UI_Refresh( int realtime );
- extern qboolean		UI_ConsoleCommand( int realTime );
- extern float		UI_ClampCvar( float min, float max, float value );
-+extern void			UI_DrawBackgroundPic( qhandle_t hShader );
- extern void			UI_DrawNamedPic( float x, float y, float width, float height, const char *picname );
- extern void			UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ); 
-@@ -700,29 +643,4 @@ extern qboolean		m_entersound;
- extern uiStatic_t	uis;
- 
--//
--// ui_spLevel.c
--//
--void UI_SPLevelMenu_Cache( void );
--void UI_SPLevelMenu( void );
--void UI_SPLevelMenu_f( void );
--void UI_SPLevelMenu_ReInit( void );
--
--//
--// ui_spArena.c
--//
--void UI_SPArena_Start( const char *arenaInfo );
--
--//
--// ui_spPostgame.c
--//
--void UI_SPPostgameMenu_Cache( void );
--void UI_SPPostgameMenu_f( void );
--
--//
--// ui_spSkill.c
--//
--void UI_SPSkillMenu( const char *arenaInfo );
--void UI_SPSkillMenu_Cache( void );
--
- //
- // ui_syscalls.c
-@@ -824,22 +742,4 @@ void UI_SaveConfigMenu_Cache( void );
- void UI_SaveConfigMenu( void );
- 
--//
--// ui_display.c
--//
--void UI_DisplayOptionsMenu_Cache( void );
--void UI_DisplayOptionsMenu( void );
--
--//
--// ui_sound.c
--//
--void UI_SoundOptionsMenu_Cache( void );
--void UI_SoundOptionsMenu( void );
--
--//
--// ui_network.c
--//
--void UI_NetworkOptionsMenu_Cache( void );
--void UI_NetworkOptionsMenu( void );
--
- //
- // ui_gameinfo.c
-@@ -875,6 +775,4 @@ void UI_LogAwardData( int award, int data );
- int UI_GetAwardLevel( int award );
- 
--void UI_SPUnlock_f( void );
--void UI_SPUnlockMedals_f( void );
- 
- void UI_InitGameinfo( void );
-diff --git a/code/q3_ui/ui_main.c b/code/q3_ui/ui_main.c
-index c709fcc..59dd2d3 100644
---- a/code/q3_ui/ui_main.c
-+++ b/code/q3_ui/ui_main.c
-@@ -42,4 +42,6 @@ This must be the very first function compiled into the .qvm file
- */
- intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4, int arg5, int arg6, int arg7, int arg8, int arg9, int arg10, int arg11  ) {
-+	static qhandle_t arena;
-+	int page = uis.activemenu ? uis.activemenu->arbedePage : 0;
- 	switch ( command ) {
- 	case UI_GETAPIVERSION:
-@@ -48,4 +50,5 @@ intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4,
- 	case UI_INIT:
- 		UI_Init();
-+		arena = trap_R_RegisterShaderNoMip( "levelshots/oa_dm1.tga" );
- 		return 0;
- 
-@@ -55,14 +58,28 @@ intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4,
- 
- 	case UI_KEY_EVENT:
-+		if ( page ) {
-+			if ( arg1 && arg0 == K_ESCAPE ) {
-+				if ( page == ARBEDE_PAUSE ) UI_ForceMenuOff();
-+				else trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
-+			}
-+			return 0;
-+		}
- 		UI_KeyEvent( arg0, arg1 );
- 		return 0;
- 
- 	case UI_MOUSE_EVENT:
--		UI_MouseEvent( arg0, arg1 );
-+		if ( !page ) UI_MouseEvent( arg0, arg1 );
- 		return 0;
- 
- 	case UI_REFRESH:
-+		if ( page ) {
-+			if ( page == ARBEDE_MAIN ) {
-+				trap_R_SetColor( NULL );
-+				UI_DrawBackgroundPic( arena ? arena : uis.menuBackNoLogoShader );
-+			}
-+			return page;
-+		}
- 		UI_Refresh( arg0 );
--		return 0;
-+		return ARBEDE_SUBMENU;
- 
- 	case UI_IS_FULLSCREEN:
-@@ -192,5 +209,4 @@ vmCvar_t        ui_browserOnlyHumans;
- vmCvar_t        ui_setupchecked;
- // Init some cvars from cgame, so that the default value will be correct
--vmCvar_t	cg_touchscreenControls;
- vmCvar_t	cg_drawFPS;
- vmCvar_t	cg_lagometer;
-@@ -199,5 +215,4 @@ vmCvar_t	cg_fov;
- vmCvar_t	cg_thirdPersonRange;
- vmCvar_t	cg_cameraSideShift;
--vmCvar_t	r_cardboardStereo;
- vmCvar_t	cl_natType;
- vmCvar_t	cl_publicIPv6;
-@@ -297,12 +312,10 @@ static cvarTable_t		cvarTable[] = {
-         { &ui_setupchecked, "ui_setupchecked", "0", CVAR_ARCHIVE },
- 	// Init some cvars from cgame, so that the default value will be correct
--	{ &cg_touchscreenControls, "cg_touchscreenControls", "0", CVAR_ARCHIVE },
- 	{ &cg_drawFPS, "cg_drawFPS", "0", CVAR_ARCHIVE  },
- 	{ &cg_lagometer, "cg_lagometer", "0", CVAR_ARCHIVE },
--	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "1", CVAR_ARCHIVE },
-+	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "0", CVAR_ARCHIVE },
- 	{ &cg_fov, "cg_fov", "90", CVAR_ARCHIVE },
- 	{ &cg_thirdPersonRange, "cg_thirdPersonRange", "120", CVAR_ARCHIVE },
- 	{ &cg_cameraSideShift, "cg_cameraSideShift", "-30", CVAR_ARCHIVE },
--	{ &r_cardboardStereo, "r_cardboardStereo", "0", CVAR_ARCHIVE },
- 	{ &cl_natType, "cl_natType", "0", 0 },
- 	{ &cl_publicIPv6, "cl_publicIPv6", "0", 0 },
-diff --git a/Makefile b/Makefile
-index 3a3e855..0602908 100644
---- a/Makefile
-+++ b/Makefile
-@@ -1848,17 +1848,10 @@ Q3UIOBJ_ = \
-   $(B)/baseq3/ui/ui_confirm.o \
-   $(B)/baseq3/ui/ui_connect.o \
--  $(B)/baseq3/ui/ui_controls2.o \
-   $(B)/baseq3/ui/ui_credits.o \
-   $(B)/baseq3/ui/ui_demo2.o \
--  $(B)/baseq3/ui/ui_display.o \
--  $(B)/baseq3/ui/ui_firstconnect.o \
-   $(B)/baseq3/ui/ui_gameinfo.o \
--  $(B)/baseq3/ui/ui_ingame.o \
-   $(B)/baseq3/ui/ui_loadconfig.o \
--  $(B)/baseq3/ui/ui_menu.o \
-   $(B)/baseq3/ui/ui_mfield.o \
-   $(B)/baseq3/ui/ui_mods.o \
--  $(B)/baseq3/ui/ui_network.o \
--  $(B)/baseq3/ui/ui_options.o \
-   $(B)/baseq3/ui/ui_password.o \
-   $(B)/baseq3/ui/ui_playermodel.o \
-@@ -1870,16 +1863,6 @@ Q3UIOBJ_ = \
-   $(B)/baseq3/ui/ui_saveconfig.o \
-   $(B)/baseq3/ui/ui_serverinfo.o \
--  $(B)/baseq3/ui/ui_servers2.o \
--  $(B)/baseq3/ui/ui_setup.o \
--  $(B)/baseq3/ui/ui_sound.o \
--  $(B)/baseq3/ui/ui_sparena.o \
--  $(B)/baseq3/ui/ui_specifyserver.o \
--  $(B)/baseq3/ui/ui_splevel.o \
--  $(B)/baseq3/ui/ui_sppostgame.o \
--  $(B)/baseq3/ui/ui_spskill.o \
--  $(B)/baseq3/ui/ui_startserver.o \
-   $(B)/baseq3/ui/ui_team.o \
-   $(B)/baseq3/ui/ui_teamorders.o \
--  $(B)/baseq3/ui/ui_video.o \
-   $(B)/baseq3/ui/ui_votemenu.o \
-   $(B)/baseq3/ui/ui_votemenu_fraglimit.o \
-diff --git a/code/game/g_bot.c b/code/game/g_bot.c
-index d91e463..95951ee 100644
---- a/code/game/g_bot.c
-+++ b/code/game/g_bot.c
-@@ -27,4 +27,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
- 
- static int		g_numBots;
-+static int roomSkills[12];
-+static void G_AddBot( const char *name, float skill, const char *team, int delay, char *altname );
- static char		*g_botInfos[MAX_BOTS];
- 
-@@ -485,4 +487,13 @@ void G_CheckBotSpawn( void ) {
- 	char	userinfo[MAX_INFO_VALUE];
- 
-+	// The room can enqueue addbot before the local client or the navigation mesh is ready.
-+	for ( n = 0; n < ARRAY_LEN(roomSkills); n++ ) {
-+		if ( !roomSkills[n] ) continue;
-+		if ( !g_numBots || !trap_AAS_Initialized() || !G_CountHumanPlayers(-1) ) break;
-+		Q_strncpyz( userinfo, Info_ValueForKey(g_botInfos[n % g_numBots], "name"), sizeof(userinfo) );
-+		G_AddBot( userinfo, roomSkills[n], NULL, 0, NULL );
-+		roomSkills[n] = 0;
-+	}
-+
- 	G_CheckMinimumPlayers();
- 
-@@ -724,5 +735,5 @@ void Svcmd_AddBot_f( void ) {
- 
- 	// are bots enabled?
--	if ( !trap_Cvar_VariableIntegerValue( "bot_enable" ) || !trap_AAS_Initialized() ) {
-+	if ( !trap_Cvar_VariableIntegerValue( "bot_enable" ) ) {
- 		return;
- 	}
-@@ -744,4 +755,12 @@ void Svcmd_AddBot_f( void ) {
- 	}
- 
-+	if ( name[0] == '@' ) {
-+		int slot = atoi(name + 1);
-+		if ( slot >= 0 && slot < ARRAY_LEN(roomSkills) )
-+			roomSkills[slot] = (int)skill;
-+		return;
-+	}
-+	if ( !trap_AAS_Initialized() ) return;
-+
- 	// team
- 	trap_Argv( 3, team, sizeof( team ) );
-@@ -979,4 +998,5 @@ void G_InitBots( qboolean restart ) {
- 	char		serverinfo[MAX_INFO_STRING];
- 
-+	memset(roomSkills, 0, sizeof(roomSkills));
- 	G_LoadBots();
- 	G_LoadArenas();
+ 	if (uis.debug)
 diff --git a/code/q3_ui/ui_challenges.c b/code/q3_ui/ui_challenges.c
 index 409aa8b..202d1ad 100644
 --- a/code/q3_ui/ui_challenges.c
 +++ b/code/q3_ui/ui_challenges.c
-@@ -145,5 +145,5 @@ static void UI_Challenges_Init( void ) {
+@@ -144,7 +144,7 @@ static void UI_Challenges_Init( void ) {
+ 
  	memset( &challenges, 0, sizeof(challenges) );
  
 -	UI_DisplayOptionsMenu_Cache();
 +	UI_Challenges_Cache();
  	challenges.menu.wrapAround = qtrue;
  	challenges.menu.fullscreen = qtrue;
+ 
+diff --git a/code/q3_ui/ui_connect.c b/code/q3_ui/ui_connect.c
+index 3619c02..889f8c6 100644
+--- a/code/q3_ui/ui_connect.c
++++ b/code/q3_ui/ui_connect.c
+@@ -185,7 +185,7 @@ void UI_DrawConnectScreen( qboolean overlay ) {
+ 	if ( !overlay ) {
+ 		// draw the dialog background
+ 		UI_SetColor( color_white );
+-		UI_DrawHandlePic( 0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, uis.menuBackShader );
++		UI_DrawBackgroundPic( uis.menuBackShader );
+ 	}
+ 
+ 	// see what information we should display
 diff --git a/code/q3_ui/ui_gameinfo.c b/code/q3_ui/ui_gameinfo.c
 index 4c6d4d4..cfeac25 100644
 --- a/code/q3_ui/ui_gameinfo.c
 +++ b/code/q3_ui/ui_gameinfo.c
-@@ -746,59 +746,4 @@ int UI_GetNumBots( void ) {
+@@ -745,61 +745,6 @@ int UI_GetNumBots( void ) {
+ }
  
  
 -/*
@@ -1090,3 +1027,303 @@ index 4c6d4d4..cfeac25 100644
 -
  /*
  ===============
+ UI_InitGameinfo
+diff --git a/code/q3_ui/ui_local.h b/code/q3_ui/ui_local.h
+index f65a5ca..76eb009 100644
+--- a/code/q3_ui/ui_local.h
++++ b/code/q3_ui/ui_local.h
+@@ -128,7 +128,6 @@ extern vmCvar_t ui_setupchecked;
+ 
+ //new in beta 23:
+ extern vmCvar_t ui_browserOnlyHumans;
+-extern vmCvar_t	r_cardboardStereo;
+ extern vmCvar_t	cl_natType;
+ extern vmCvar_t	cl_publicIPv6;
+ 
+@@ -204,7 +203,9 @@ typedef struct _tag_menuframework
+ 	qboolean	wrapAround;
+ 	qboolean	fullscreen;
+ 	qboolean	showlogo;
++	int arbedePage;
+ } menuframework_s;
++enum { ARBEDE_MAIN = 1, ARBEDE_PAUSE, ARBEDE_SUBMENU };
+ 
+ typedef struct
+ {
+@@ -348,9 +349,6 @@ extern vec4_t		text_color_disabled;
+ extern vec4_t		text_color_normal;
+ extern vec4_t		text_color_highlight;
+ 
+-extern char	*ui_medalNames[];
+-extern char	*ui_medalPicNames[];
+-extern char	*ui_medalSounds[];
+ 
+ //
+ // ui_mfield.c
+@@ -364,10 +362,8 @@ extern void			MenuField_Draw( menufield_s *f );
+ extern sfxHandle_t	MenuField_Key( menufield_s* m, int* key );
+ 
+ //
+-// ui_menu.c
++// ui_main.c
+ //
+-extern void MainMenu_Cache( void );
+-extern void UI_MainMenu(void);
+ extern void UI_RegisterCvars( void );
+ extern void UI_UpdateCvars( void );
+ extern void UI_SetDefaultCvar(const char* cvar, const char* value);
+@@ -377,12 +373,6 @@ extern void UI_SetDefaultCvar(const char* cvar, const char* value);
+ //
+ extern void UI_CreditMenu( void );
+ 
+-//
+-// ui_ingame.c
+-//
+-extern void InGame_Cache( void );
+-extern void UI_InGameMenu(void);
+-
+ //
+ // ui_confirm.c
+ //
+@@ -391,12 +381,6 @@ extern void UI_ConfirmMenu( const char *question, void (*draw)( void ), void (*a
+ extern void UI_ConfirmMenu_Style( const char *question, int style, void (*draw)( void ), void (*action)( qboolean result ) );
+ extern void UI_Message( const char **lines );
+ 
+-//
+-// ui_setup.c
+-//
+-extern void UI_SetupMenu_Cache( void );
+-extern void UI_SetupMenu(void);
+-
+ //
+ // ui_team.c
+ //
+@@ -408,12 +392,6 @@ extern void TeamMain_Cache( void );
+ //
+ extern void UI_DrawConnectScreen( qboolean overlay );
+ 
+-//
+-// ui_controls2.c
+-//
+-extern void UI_ControlsMenu( void );
+-extern void Controls_Cache( void );
+-
+ //
+ // ui_demo2.c
+ //
+@@ -469,43 +447,13 @@ extern void Preferences_Cache( void );
+ extern void UI_SpecifyLeagueMenu( void );
+ extern void SpecifyLeague_Cache( void );
+ 
+-//
+-// ui_specifyserver.c
+-//
+-extern void UI_SpecifyServerMenu( void );
+-extern void SpecifyServer_Cache( void );
+-
+-//
+-// ui_servers2.c
+-//
+-#define MAX_FAVORITESERVERS 16
+-
+-extern void UI_ArenaServersMenu( void );
+-extern void ArenaServers_Cache( void );
+-
+-//
+-// ui_startserver.c
+-//
+-extern void UI_StartServerMenu( qboolean multiplayer );
+-extern void StartServer_Cache( void );
+-extern void ServerOptions_Cache( void );
+-extern void UI_BotSelectMenu( char *bot );
+-extern void UI_BotSelectMenu_Cache( void );
+-extern void WriteMapList(void) ;
+-
+ //
+ // ui_serverinfo.c
+ //
++#define MAX_FAVORITESERVERS 16
+ extern void UI_ServerInfoMenu( void );
+ extern void ServerInfo_Cache( void );
+ 
+-//
+-// ui_video.c
+-//
+-extern void UI_GraphicsOptionsMenu( void );
+-extern void GraphicsOptions_Cache( void );
+-extern void DriverInfo_Cache( void );
+-
+ //
+ // ui_votemenu.c
+ //
+@@ -543,12 +491,6 @@ extern void UI_VoteMapMenuInternal( void );
+ extern void SpecifyPassword_Cache( void );
+ extern void UI_SpecifyPasswordMenu( const char* string, const char *name );
+ 
+-//
+-// ui_firstconnect.c
+-//
+-extern void FirstConnect_Cache( void );
+-extern void UI_FirstConnectMenu( void );
+-
+ //
+ // ui_votemenu_custom.c
+ 
+@@ -670,6 +612,7 @@ extern void			UI_MouseEvent( int dx, int dy );
+ extern void			UI_Refresh( int realtime );
+ extern qboolean		UI_ConsoleCommand( int realTime );
+ extern float		UI_ClampCvar( float min, float max, float value );
++extern void			UI_DrawBackgroundPic( qhandle_t hShader );
+ extern void			UI_DrawNamedPic( float x, float y, float width, float height, const char *picname );
+ extern void			UI_DrawHandlePic( float x, float y, float w, float h, qhandle_t hShader ); 
+ extern void			UI_FillRect( float x, float y, float width, float height, const float *color );
+@@ -699,31 +642,6 @@ extern void			UI_StartDemoLoop( void );
+ extern qboolean		m_entersound;
+ extern uiStatic_t	uis;
+ 
+-//
+-// ui_spLevel.c
+-//
+-void UI_SPLevelMenu_Cache( void );
+-void UI_SPLevelMenu( void );
+-void UI_SPLevelMenu_f( void );
+-void UI_SPLevelMenu_ReInit( void );
+-
+-//
+-// ui_spArena.c
+-//
+-void UI_SPArena_Start( const char *arenaInfo );
+-
+-//
+-// ui_spPostgame.c
+-//
+-void UI_SPPostgameMenu_Cache( void );
+-void UI_SPPostgameMenu_f( void );
+-
+-//
+-// ui_spSkill.c
+-//
+-void UI_SPSkillMenu( const char *arenaInfo );
+-void UI_SPSkillMenu_Cache( void );
+-
+ //
+ // ui_syscalls.c
+ //
+@@ -823,24 +741,6 @@ void UI_LoadConfigMenu( void );
+ void UI_SaveConfigMenu_Cache( void );
+ void UI_SaveConfigMenu( void );
+ 
+-//
+-// ui_display.c
+-//
+-void UI_DisplayOptionsMenu_Cache( void );
+-void UI_DisplayOptionsMenu( void );
+-
+-//
+-// ui_sound.c
+-//
+-void UI_SoundOptionsMenu_Cache( void );
+-void UI_SoundOptionsMenu( void );
+-
+-//
+-// ui_network.c
+-//
+-void UI_NetworkOptionsMenu_Cache( void );
+-void UI_NetworkOptionsMenu( void );
+-
+ //
+ // ui_gameinfo.c
+ //
+@@ -874,8 +774,6 @@ void UI_NewGame( void );
+ void UI_LogAwardData( int award, int data );
+ int UI_GetAwardLevel( int award );
+ 
+-void UI_SPUnlock_f( void );
+-void UI_SPUnlockMedals_f( void );
+ 
+ void UI_InitGameinfo( void );
+ 
+diff --git a/code/q3_ui/ui_main.c b/code/q3_ui/ui_main.c
+index c709fcc..59dd2d3 100644
+--- a/code/q3_ui/ui_main.c
++++ b/code/q3_ui/ui_main.c
+@@ -41,12 +41,15 @@ This must be the very first function compiled into the .qvm file
+ ================
+ */
+ intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4, int arg5, int arg6, int arg7, int arg8, int arg9, int arg10, int arg11  ) {
++	static qhandle_t arena;
++	int page = uis.activemenu ? uis.activemenu->arbedePage : 0;
+ 	switch ( command ) {
+ 	case UI_GETAPIVERSION:
+ 		return UI_API_VERSION;
+ 
+ 	case UI_INIT:
+ 		UI_Init();
++		arena = trap_R_RegisterShaderNoMip( "levelshots/oa_dm1.tga" );
+ 		return 0;
+ 
+ 	case UI_SHUTDOWN:
+@@ -54,16 +57,30 @@ intptr_t vmMain( int command, int arg0, int arg1, int arg2, int arg3, int arg4,
+ 		return 0;
+ 
+ 	case UI_KEY_EVENT:
++		if ( page ) {
++			if ( arg1 && arg0 == K_ESCAPE ) {
++				if ( page == ARBEDE_PAUSE ) UI_ForceMenuOff();
++				else trap_Cmd_ExecuteText( EXEC_APPEND, "quit\n" );
++			}
++			return 0;
++		}
+ 		UI_KeyEvent( arg0, arg1 );
+ 		return 0;
+ 
+ 	case UI_MOUSE_EVENT:
+-		UI_MouseEvent( arg0, arg1 );
++		if ( !page ) UI_MouseEvent( arg0, arg1 );
+ 		return 0;
+ 
+ 	case UI_REFRESH:
++		if ( page ) {
++			if ( page == ARBEDE_MAIN ) {
++				trap_R_SetColor( NULL );
++				UI_DrawBackgroundPic( arena ? arena : uis.menuBackNoLogoShader );
++			}
++			return page;
++		}
+ 		UI_Refresh( arg0 );
+-		return 0;
++		return ARBEDE_SUBMENU;
+ 
+ 	case UI_IS_FULLSCREEN:
+ 		return UI_IsFullscreen();
+@@ -191,14 +208,12 @@ vmCvar_t        ui_browserOnlyHumans;
+ //new in beta 37:
+ vmCvar_t        ui_setupchecked;
+ // Init some cvars from cgame, so that the default value will be correct
+-vmCvar_t	cg_touchscreenControls;
+ vmCvar_t	cg_drawFPS;
+ vmCvar_t	cg_lagometer;
+ vmCvar_t	cg_thirdPersonConfigOptionInSettings;
+ vmCvar_t	cg_fov;
+ vmCvar_t	cg_thirdPersonRange;
+ vmCvar_t	cg_cameraSideShift;
+-vmCvar_t	r_cardboardStereo;
+ vmCvar_t	cl_natType;
+ vmCvar_t	cl_publicIPv6;
+ 
+@@ -296,14 +311,12 @@ static cvarTable_t		cvarTable[] = {
+         //new in beta 37:
+         { &ui_setupchecked, "ui_setupchecked", "0", CVAR_ARCHIVE },
+ 	// Init some cvars from cgame, so that the default value will be correct
+-	{ &cg_touchscreenControls, "cg_touchscreenControls", "0", CVAR_ARCHIVE },
+ 	{ &cg_drawFPS, "cg_drawFPS", "0", CVAR_ARCHIVE  },
+ 	{ &cg_lagometer, "cg_lagometer", "0", CVAR_ARCHIVE },
+-	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "1", CVAR_ARCHIVE },
++	{ &cg_thirdPersonConfigOptionInSettings, "cg_thirdPersonConfigOptionInSettings", "0", CVAR_ARCHIVE },
+ 	{ &cg_fov, "cg_fov", "90", CVAR_ARCHIVE },
+ 	{ &cg_thirdPersonRange, "cg_thirdPersonRange", "120", CVAR_ARCHIVE },
+ 	{ &cg_cameraSideShift, "cg_cameraSideShift", "-30", CVAR_ARCHIVE },
+-	{ &r_cardboardStereo, "r_cardboardStereo", "0", CVAR_ARCHIVE },
+ 	{ &cl_natType, "cl_natType", "0", 0 },
+ 	{ &cl_publicIPv6, "cl_publicIPv6", "0", 0 },
+ };

@@ -335,6 +335,17 @@ public final class StartupTest {
         assert controlSrc.contains("arb_fps_limit") && controlSrc.contains("arb_fps_limits")
                 && controlSrc.contains("applyDisplayFps");
         assert overlaySrc.contains("setDisplayFps") && overlaySrc.contains("preferredDisplayModeId");
+
+        // Phase 6D: touch history Zero-GC, MD3 GPU morphing, ring VBO, sprite batching, FX preload, overdraw & audio.
+        assert overlaySrc.contains("getHistorySize()") && overlaySrc.contains("getHistoricalX(");
+        String enginePatch = Files.readString(Path.of("arbede-engine.patch"));
+        assert enginePatch.contains("GLES2_MD3_DrawSurface") && enginePatch.contains("GLES2_MD3_ClearCache");
+        assert enginePatch.contains("RB_TryDrawMD3GPU") && enginePatch.contains("RB_CanMergeSpriteEntities");
+        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 2u");
+        assert enginePatch.contains("(2 * srcCount) / 3") && enginePatch.contains("burstCount >= 4");
+        String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
+        assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
+        assert vmPatch.contains("MAX_ACTIVE_PUFFS") && vmPatch.contains("maxOverlapDistSq");
     }
 
     public static void main(String[] args) throws Exception {
@@ -343,6 +354,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D and catalog checks passed");
     }
 }

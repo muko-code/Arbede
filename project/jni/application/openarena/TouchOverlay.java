@@ -285,10 +285,19 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
                     }
                     axes.down(event.getPointerId(index), event.getX(index), event.getY(index));
                     break;
-                case MotionEvent.ACTION_MOVE:
-                    for (int i = 0; i < event.getPointerCount(); i++)
+                case MotionEvent.ACTION_MOVE: {
+                    int pointers = event.getPointerCount();
+                    int history = event.getHistorySize();
+                    for (int h = 0; h < history; h++) {
+                        axes.eventTime = event.getHistoricalEventTime(h);
+                        for (int i = 0; i < pointers; i++)
+                            axes.move(event.getPointerId(i), event.getHistoricalX(i, h), event.getHistoricalY(i, h));
+                    }
+                    axes.eventTime = event.getEventTime();
+                    for (int i = 0; i < pointers; i++)
                         axes.move(event.getPointerId(i), event.getX(i), event.getY(i));
                     break;
+                }
                 case MotionEvent.ACTION_POINTER_UP:
                 case MotionEvent.ACTION_UP:
                     int id = event.getPointerId(index);
