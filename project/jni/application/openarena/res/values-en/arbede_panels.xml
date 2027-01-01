@@ -1,0 +1,154 @@
+<resources>
+    <string name="arb_normal_mode">NORMAL MODE</string>
+    <string name="arb_room">CUSTOM ROOM</string>
+    <string name="arb_tab_tiers">TOURNAMENT (TIERS)</string>
+    <string name="arb_tab_classic">CLASSIC MODES</string>
+    <string name="arb_tab_maps">MAP SELECT</string>
+    <string name="arb_tab_match_settings">MATCH SETTINGS</string>
+    <string name="arb_tab_creative_settings">CREATIVE SETTINGS</string>
+    <string name="arb_tab_lan">LOCAL NETWORK (LAN)</string>
+    <string name="arb_tab_direct">DIRECT CONNECT</string>
+    <string name="arb_tab_host">HOST ROOM</string>
+    <string name="arb_tab_room_settings">ROOM SETTINGS</string>
+    <string name="arb_reset_progress">Reset Progress</string>
+    <string name="arb_reset_confirm">Reset your tournament tier progress?</string>
+    <string name="arb_reset_done">Tournament progress reset.</string>
+    <string name="arb_tier_label">TIER %1$d</string>
+    <string name="arb_tier_training">TRAINING</string>
+    <string name="arb_tier_final">FINAL</string>
+    <string name="arb_tier_locked">LOCKED</string>
+    <string name="arb_tier_locked_msg">Finish all matches in the previous tier in 1st place to unlock this map.</string>
+    <string name="arb_tier_won">✓ #%1$d</string>
+    <string name="arb_start_host">START ROOM</string>
+    <string name="arb_hostname">Room name</string>
+    <string name="arb_default_room">MeydanArbedesi</string>
+    <string name="arb_reading_maps">Scanning maps…</string>
+    <string name="arb_no_maps">No maps found for this filter.</string>
+    <string name="arb_mode">Game mode</string>
+    <string name="arb_bots">Bot count</string>
+    <string name="arb_bots_solo">0 (Free Roam)</string>
+    <string name="arb_bots_short">%1$d BOTS</string>
+    <string name="arb_skill">Bot skill</string>
+    <string name="arb_score">Score limit</string>
+    <string name="arb_score_short">%1$d FRAGS</string>
+    <string name="arb_minutes">Time limit</string>
+    <string name="arb_minutes_short">%1$d MIN</string>
+    <string name="arb_unlimited">Unlimited</string>
+    <string name="arb_start_match">START MATCH</string>
+    <string name="arb_sandbox_title">CREATIVE / SANDBOX RULES</string>
+    <string name="arb_creative_tools">CREATIVE TOOLS</string>
+    <string name="arb_creative_god">God Mode</string>
+    <string name="arb_creative_noclip">Fly / Noclip</string>
+    <string name="arb_creative_noclip_full">Fly / Walk Through Walls</string>
+    <string name="arb_creative_weapons">All Weapons</string>
+    <string name="arb_creative_weapons_full">All Weapons &amp; Ammo</string>
+    <string name="arb_gravity">Gravity</string>
+    <string name="arb_speed">Run speed</string>
+    <string name="arb_gravity_low_tag">LOW GRAVITY</string>
+    <string name="arb_gravity_high_tag">HIGH GRAVITY</string>
+    <string name="arb_speed_fast_tag">FAST RUN</string>
+    <string name="arb_speed_super_tag">SUPER SPEED</string>
+    <string name="arb_refresh">Refresh</string>
+    <string name="arb_connect">CONNECT</string>
+    <string name="arb_address">IP address and port</string>
+    <string name="arb_address_hint">192.168.1.10:27960</string>
+    <string name="arb_scanning">Scanning local network rooms…</string>
+    <string name="arb_no_servers">No rooms found. Make sure you are on the same Wi-Fi and refresh.</string>
+    <string name="arb_join">Join</string>
+    <string name="arb_no_permission">Local network permission is required to scan or host LAN rooms. You can still connect over the internet.</string>
+    <string name="arb_invalid_ip">Enter a valid IP address and port. Example: 192.168.1.10:27960</string>
+    <string name="arb_invalid_name">Use 1–24 characters. Letters, digits, spaces, dots, hyphens, and underscores are allowed.</string>
+    <string name="arb_engine_busy">Game did not respond. Please try again.</string>
+    <string name="arb_center">SETTINGS CENTER</string>
+    <string name="arb_reading_settings">Loading settings…</string>
+    <string name="arb_apply">APPLY</string>
+    <string name="arb_restart_video">APPLY &amp; RESTART VIDEO</string>
+    <string name="arb_settings_ready">Changes apply immediately or after a video restart.</string>
+    <string name="arb_settings_restart_note">Video setting changed — display will reload on apply.</string>
+    <string name="arb_lighting">Lighting</string>
+    <string name="arb_bloom">Bloom glow</string>
+    <string name="arb_flares">Lens flares</string>
+    <string name="arb_fps">Show frame rate (FPS)</string>
+    <string name="arb_geometry">Geometry detail</string>
+    <string name="arb_texture">Texture detail</string>
+    <string name="arb_texture_filter">Texture filter</string>
+    <string name="arb_aniso">Anisotropic filter</string>
+    <string name="arb_fov">Field of view</string>
+    <string name="arb_volume">Master volume</string>
+    <string name="arb_music">Music volume</string>
+    <string name="arb_effects">Sound effects</string>
+    <string name="arb_percent">%1$d%%</string>
+    <string name="arb_degrees">%1$d°</string>
+    <string name="arb_open_editor">Open HUD Editor</string>
+    <string name="arb_cancel">Cancel</string>
+    <string name="arb_save">Save</string>
+    <string name="arb_player">Player name</string>
+    <string name="arb_character">Character</string>
+    <string name="arb_reading_models">Scanning characters…</string>
+    <string name="arb_rate">Network rate</string>
+    <string name="arb_download">Allow server map downloads</string>
+    <string name="arb_delag">Lag compensation</string>
+    <string name="arb_language">App language</string>
+    <string name="arb_open_about">About &amp; Licenses</string>
+
+    <string name="arb_career_heading">CAREER CARD</string>
+    <string name="arb_career_subtitle">Persistent statistics recorded from real matches played on this device.</string>
+    <string name="arb_career_matches">Matches Played</string>
+    <string name="arb_career_wins">Wins</string>
+    <string name="arb_career_score">Total Score</string>
+    <string name="arb_career_deaths">Deaths</string>
+    <string name="arb_career_best">Best Match Score</string>
+    <string name="arb_career_kd">Score / Death</string>
+    <string name="arb_career_winrate">Win Rate</string>
+    <string name="arb_career_empty">No matches recorded yet. Your real stats will accumulate automatically as you play.</string>
+    <string name="arb_career_reset">Reset Stats</string>
+    <string name="arb_career_reset_confirm">Reset all saved career statistics?</string>
+    <string name="arb_career_reset_done">Career statistics reset.</string>
+    <string name="arb_github_open">Open GitHub Repository</string>
+
+    <string name="arb_about_heading">ABOUT &amp; LICENSES</string>
+    <string name="arb_about_notice_title">INDEPENDENT OPEN-SOURCE PORT</string>
+    <string name="arb_about_notice_body">MeydanArbedesi is not an official OpenArena application; it is an independent Android port based on open-source OpenArena (GPLv2).</string>
+    <string name="arb_about_gpl_title">OPENARENA ENGINE &amp; GAME ASSETS (GNU GPLv2)</string>
+    <string name="arb_about_gpl_body">The game engine (id Tech 3 / ioquake3), OpenArena 0.8.8 game logic, maps, and assets are licensed under the GNU General Public License version 2 (GPLv2). The Android SDL wrapper is based on pelya/commandergenius.</string>
+    <string name="arb_about_libs_title">UNDERLYING OPEN-SOURCE LIBRARIES</string>
+    <string name="arb_about_libs_body">This application uses the following open-source libraries under their respective licenses: SDL (LGPLv2.1 / zlib), OpenAL Soft (LGPLv2.1), libogg and libvorbis (BSD), libpng (libpng/zlib), libjpeg (IJG/BSD-like), and zlib (zlib/MIT-like).</string>
+    <string name="arb_about_icon_title">APP ICON ATTRIBUTION (CC-BY-SA)</string>
+    <string name="arb_about_icon_body">The Grism character artwork featured in the app icon is sourced from the OpenArena Wiki and shared under the Creative Commons Attribution-ShareAlike (CC-BY-SA) license.</string>
+    <string name="arb_about_source_title">SOURCE CODE</string>
+    <string name="arb_about_source_body">Browse the source code, license texts, and releases on GitHub: https://github.com/muko-code/Arbede</string>
+
+    <string-array name="arb_modes">
+        <item>Free For All</item><item>Team</item><item>CTF</item><item>1v1</item>
+    </string-array>
+    <string-array name="arb_classic_modes">
+        <item>Free For All</item><item>Team Deathmatch</item><item>Capture The Flag</item><item>Tournament 1v1</item>
+    </string-array>
+    <string-array name="arb_filters">
+        <item>ALL</item><item>FREE FOR ALL</item><item>TEAM</item><item>CTF</item>
+    </string-array>
+    <string-array name="arb_skills">
+        <item>Very Easy</item><item>Easy</item><item>Medium</item><item>Hard</item><item>Nightmare</item>
+    </string-array>
+    <string-array name="arb_gravities">
+        <item>Low (300)</item><item>Normal (800)</item><item>High (1200)</item>
+    </string-array>
+    <string-array name="arb_speeds">
+        <item>Normal (320)</item><item>Fast (480)</item><item>Super (640)</item>
+    </string-array>
+    <integer-array name="arb_score_limits">
+        <item>0</item><item>10</item><item>15</item><item>25</item><item>50</item>
+    </integer-array>
+    <integer-array name="arb_time_limits">
+        <item>0</item><item>5</item><item>10</item><item>15</item><item>30</item>
+    </integer-array>
+    <string-array name="arb_tabs">
+        <item>GRAPHICS &amp; DISPLAY</item><item>AUDIO</item><item>CONTROLS &amp; HUD</item><item>PLAYER &amp; NETWORK</item>
+    </string-array>
+    <string-array name="arb_lighting"><item>Lightmap</item><item>Vertex lighting</item></string-array>
+    <string-array name="arb_texture_filter"><item>Bilinear</item><item>Trilinear</item></string-array>
+    <string-array name="arb_detail"><item>High</item><item>Medium</item><item>Low</item></string-array>
+    <string-array name="arb_aniso"><item>Off</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
+    <string-array name="arb_rates"><item>10 kB/s</item><item>25 kB/s</item><item>50 kB/s</item></string-array>
+    <string-array name="arb_languages"><item>Türkçe</item><item>English</item></string-array>
+</resources>

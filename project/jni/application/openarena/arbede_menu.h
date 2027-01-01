@@ -6,9 +6,17 @@
 enum { MENU_HOME = 1, MENU_PAUSE, MENU_LEGACY, MENU_GAME, MENU_JOINING, MENU_LOADING };
 enum { MENU_QUIT = 4, MENU_RESUME, MENU_RESTART, MENU_LEAVE,
        MENU_START, MENU_SCAN, MENU_SERVERS, MENU_READ, MENU_APPLY };
+enum {
+    ARB_PM_INTERMISSION = 5, ARB_PM_SPINTERMISSION = 6,
+    ARB_PERS_SCORE = 0, ARB_PERS_RANK = 2, ARB_PERS_TEAM = 3, ARB_PERS_KILLED = 8,
+    ARB_TEAM_SPECTATOR = 3, ARB_RANK_TIED = 0x4000
+};
+
 static pthread_mutex_t menuLock = PTHREAD_MUTEX_INITIALIZER;
 static int menuPage, menuRequest, menuSerial, readySerial, hudTop = 84;
 static char menuData[4096], menuReply[32768];
+static int statPendingMatches, statPendingWins, statPendingScore, statPendingDeaths, statPendingBest;
+static int statLiveActive, statLiveReported, statLiveScore, statLiveDeaths, statLiveRank;
 
 JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_menuPage(JNIEnv *env, jclass type) {
     pthread_mutex_lock(&menuLock);
@@ -21,6 +29,29 @@ JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_safeTop(JNIEnv *env
     pthread_mutex_lock(&menuLock);
     hudTop = top;
     pthread_mutex_unlock(&menuLock);
+}
+
+JNIEXPORT jboolean JNICALL Java_com_mukocode_arbede_TouchOverlay_hasStats(JNIEnv *env, jclass type) {
+    pthread_mutex_lock(&menuLock);
+    int pending = statPendingMatches | statPendingWins | statPendingScore | statPendingDeaths | statPendingBest;
+    pthread_mutex_unlock(&menuLock);
+    return pending != 0 ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jintArray JNICALL Java_com_mukocode_arbede_TouchOverlay_drainStats(JNIEnv *env, jclass type) {
+    jint out[5];
+    pthread_mutex_lock(&menuLock);
+    out[0] = statPendingMatches;
+    out[1] = statPendingWins;
+    out[2] = statPendingScore;
+    out[3] = statPendingDeaths;
+    out[4] = statPendingBest;
+    statPendingMatches = statPendingWins = statPendingScore = statPendingDeaths = statPendingBest = 0;
+    pthread_mutex_unlock(&menuLock);
+    if (!out[0] && !out[1] && !out[2] && !out[3] && !out[4]) return NULL;
+    jintArray result = (*env)->NewIntArray(env, 5);
+    if (result) (*env)->SetIntArrayRegion(env, result, 0, 5, out);
+    return result;
 }
 
 JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_choose(JNIEnv *env, jclass type,
@@ -83,6 +114,40 @@ static void Menu_Snapshot(int action) {
     readySerial = menuSerial;
 }
 
+static void Menu_CommitSession(int won) {
+    int s = statLiveScore > 0 ? statLiveScore : 0;
+    int d = statLiveDeaths > 0 ? statLiveDeaths : 0;
+    statPendingMatches += 1;
+    if (won) statPendingWins += 1;
+    statPendingScore += s;
+    statPendingDeaths += d;
+    if (s > statPendingBest) statPendingBest = s;
+}
+
+static void Menu_TrackStatsLocked(void) {
+    if (clc.state == CA_ACTIVE && cl.snap.valid) {
+        if (cl.snap.ps.persistant[ARB_PERS_TEAM] != ARB_TEAM_SPECTATOR) {
+            int pm = cl.snap.ps.pm_type;
+            statLiveScore = cl.snap.ps.persistant[ARB_PERS_SCORE];
+            statLiveDeaths = cl.snap.ps.persistant[ARB_PERS_KILLED];
+            statLiveRank = cl.snap.ps.persistant[ARB_PERS_RANK];
+            statLiveActive = 1;
+            if ((pm == ARB_PM_INTERMISSION || pm == ARB_PM_SPINTERMISSION) && !statLiveReported) {
+                int won = ((statLiveRank & ~ARB_RANK_TIED) == 0 && statLiveScore > 0);
+                Menu_CommitSession(won);
+                statLiveReported = 1;
+            } else if (pm != ARB_PM_INTERMISSION && pm != ARB_PM_SPINTERMISSION && statLiveReported) {
+                statLiveReported = 0;
+            }
+        }
+    } else if (clc.state == CA_DISCONNECTED && statLiveActive) {
+        if (!statLiveReported && (statLiveScore > 0 || statLiveDeaths > 0)) {
+            Menu_CommitSession(0);
+        }
+        statLiveActive = statLiveReported = statLiveScore = statLiveDeaths = statLiveRank = 0;
+    }
+}
+
 static void Arbede_MenuFrame(int page) {
     static int previousTop;
     char command[sizeof(menuData)];
@@ -92,6 +157,7 @@ static void Arbede_MenuFrame(int page) {
     if (!Key_GetCatcher() && clc.state >= CA_CONNECTING_NAT && clc.state <= CA_PRIMED)
         page = clc.state < CA_LOADING ? MENU_JOINING : MENU_LOADING;
     pthread_mutex_lock(&menuLock);
+    Menu_TrackStatsLocked();
     int top = hudTop;
     int action = page == menuPage ? menuRequest : 0;
     if (action == MENU_READ || (action == MENU_SERVERS && page == MENU_HOME))

@@ -48,11 +48,30 @@ public final class StartupTest {
                 entry(zip, "models/players/robot/lower.md3", "");
             }
             ArenaCatalog live = ArenaCatalog.read(dir.toFile());
-            // 3-column map grid filtering checks (All, FFA, Team, CTF).
-            assert ArenaCatalog.COLUMNS == 3 && live.shelf(-1).size() == 10;
+            // 3-row horizontal map carousel filtering and geometry checks (16:9 & 20:9).
+            assert ArenaCatalog.ROWS == 3 && live.shelf(-1).size() == 10;
             assert live.shelf(0).size() == 8;
             assert live.shelf(3).equals(java.util.List.of("arena1"));
             assert live.shelf(4).equals(java.util.List.of("ctf1"));
+            int[][] viewports = {
+                    {1136, 400, 2}, // 16:9 compact (568x320dp @ 2x)
+                    {1920, 720, 3}, // 16:9 standard (640x360dp @ 3x)
+                    {2400, 720, 3}, // 20:9 standard (800x360dp @ 3x)
+                    {2516, 798, 3}  // 20:9 large (915x412dp @ ~2.75x)
+            };
+            for (int[] vp : viewports) {
+                int w = vp[0], h = vp[1], d = vp[2];
+                ArenaCatalog.GridMetrics m = ArenaCatalog.GridMetrics.compute(
+                        w, h, 12 * d, 4 * d, 7 * d, 6 * d, 30);
+                assert m.rows == 3 && m.columns == 10;
+                assert m.totalH <= h : "3 rows must fit without vertical clipping";
+                assert m.cardH >= 50 * d && m.cardW > m.cardH;
+                assert m.totalW > w : "Carousel must scroll horizontally when maps overflow";
+                assert m.peekPx >= 12 * d && m.peekPx < m.cardW
+                        : "Next column must peek cleanly from the right edge (" + m.peekPx + "px)";
+            }
+            ArenaCatalog.GridMetrics few = ArenaCatalog.GridMetrics.compute(1920, 720, 36, 12, 21, 18, 4);
+            assert few.rows == 3 && few.columns == 2 && few.totalH <= 720 && few.peekPx == 0;
             assert live.displayName("arena1").equals("ARENA ONE");
             assert live.displayName("ctf1").equals("SPACE CTF");
             assert live.displayName("unlisted").equals("UNLISTED");
@@ -199,8 +218,70 @@ public final class StartupTest {
             assert menu.back() == 0 && menu.panel == 0;
             assert menu.page == PAUSE && menu.back() == RESUME;
         }
+        // Career & About panels return cleanly to HOME via back().
         menu.sync(HOME, false);
+        for (int info : new int[]{CAREER, ABOUT}) {
+            menu.open(info);
+            assert menu.panel == info && menu.back() == 0 && menu.panel == 0 && menu.page == HOME;
+        }
         assert menu.page == HOME && menu.back() == QUIT;
+    }
+
+    private static java.util.Map<String, Integer> readXmlKeys(Path file) throws Exception {
+        var factory = javax.xml.parsers.DocumentBuilderFactory.newInstance();
+        var doc = factory.newDocumentBuilder().parse(file.toFile());
+        var keys = new java.util.TreeMap<String, Integer>();
+        var strings = doc.getElementsByTagName("string");
+        for (int i = 0; i < strings.getLength(); i++) {
+            var el = (org.w3c.dom.Element) strings.item(i);
+            keys.put("string:" + el.getAttribute("name"), 1);
+        }
+        var arrays = doc.getElementsByTagName("string-array");
+        for (int i = 0; i < arrays.getLength(); i++) {
+            var el = (org.w3c.dom.Element) arrays.item(i);
+            keys.put("array:" + el.getAttribute("name"), el.getElementsByTagName("item").getLength());
+        }
+        return keys;
+    }
+
+    private static void careerBrandAndLocalization() throws Exception {
+        // Real CareerStats starts at 0, accumulates, persists across reloads, and resets cleanly.
+        android.content.SharedPreferences prefs = new android.content.SharedPreferences();
+        CareerStats fresh = CareerStats.load(prefs);
+        assert fresh.matches == 0 && fresh.wins == 0 && fresh.score == 0 && fresh.deaths == 0 && fresh.bestScore == 0;
+        assert fresh.kdText().equals("0.00") && fresh.winRatePercent() == 0;
+        CareerStats.record(prefs, 1, 1, 15, 5, 15);
+        CareerStats.record(prefs, 1, 0, 8, 10, 8);
+        CareerStats loaded = CareerStats.load(prefs);
+        assert loaded.matches == 2 && loaded.wins == 1 && loaded.score == 23 && loaded.deaths == 15 && loaded.bestScore == 15;
+        assert loaded.winRatePercent() == 50 && loaded.kdText().equals("1.53");
+        CareerStats.reset(prefs);
+        assert CareerStats.load(prefs).matches == 0 && CareerStats.load(prefs).bestScore == 0;
+        assert CareerStats.GITHUB_URL.equals("https://github.com/muko-code/Arbede");
+
+        // Every TR string and string-array has an exact EN counterpart with matching item counts.
+        for (String name : new String[]{"arbede_menu.xml", "arbede_controls.xml", "arbede_panels.xml"}) {
+            var tr = readXmlKeys(Path.of("res/values/" + name));
+            var en = readXmlKeys(Path.of("res/values-en/" + name));
+            assert !tr.isEmpty() && tr.equals(en) : "TR/EN resource mismatch in " + name + ": " + tr + " vs " + en;
+        }
+
+        // Brand name & package ID red-line guard + Adaptive Icon files.
+        String cfg = Files.readString(Path.of("AndroidAppSettings.cfg"));
+        assert cfg.contains("AppName=\"MeydanArbedesi\"") : "AppName must be MeydanArbedesi";
+        assert cfg.contains("AppFullName=com.mukocode.arbede") : "AppFullName must not change";
+        assert Files.isRegularFile(Path.of("res/mipmap-anydpi-v26/ic_launcher.xml"));
+        assert Files.isRegularFile(Path.of("res/mipmap-anydpi-v26/ic_launcher_round.xml"));
+        for (String d : new String[]{"mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi"}) {
+            assert Files.isRegularFile(Path.of("res/mipmap-" + d + "/ic_launcher.png"));
+            assert Files.isRegularFile(Path.of("res/mipmap-" + d + "/ic_launcher_round.png"));
+            assert Files.isRegularFile(Path.of("res/mipmap-" + d + "/ic_launcher_foreground.png"));
+            assert Files.isRegularFile(Path.of("res/drawable-" + d + "/icon.png"));
+        }
+
+        // Lifecycle surface recovery guard.
+        String glView = Files.readString(Path.of("../../../java/GLSurfaceView_SDL.java"));
+        assert glView.contains("destroySurface()") && glView.contains("hasContext()");
     }
 
     public static void main(String[] args) throws Exception {
@@ -208,6 +289,7 @@ public final class StartupTest {
         startup();
         catalog();
         creativeVisibilityAndBack();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back and catalog checks passed");
+        careerBrandAndLocalization();
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n and catalog checks passed");
     }
 }

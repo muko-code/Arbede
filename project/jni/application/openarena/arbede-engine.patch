@@ -962,10 +962,18 @@ index 71d3ccc..4aff0d9 100644
  
  void CL_JoystickEvent( int axis, int value, int time );
 diff --git a/code/sdl/sdl_input.c b/code/sdl/sdl_input.c
-index 99f0434..0ee8bbd 100644
+index 99f0434..43597c7 100644
 --- a/code/sdl/sdl_input.c
 +++ b/code/sdl/sdl_input.c
-@@ -50,10 +50,4 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -35,4 +35,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "../client/client.h"
+ #include "../sys/sys_local.h"
++#ifdef __ANDROID__
++#include <SDL_android.h>
++#endif
+ 
+ #ifdef MACOS_X
+@@ -50,10 +53,4 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  #endif
  
 -#ifdef __ANDROID__
@@ -976,13 +984,13 @@ index 99f0434..0ee8bbd 100644
 -
  static cvar_t *in_keyboardDebug     = NULL;
  
-@@ -64,5 +58,4 @@ static qboolean mouseAvailable = qfalse;
+@@ -64,5 +61,4 @@ static qboolean mouseAvailable = qfalse;
  static qboolean mouseActive = qfalse;
  static qboolean keyRepeatEnabled = qfalse;
 -static qboolean hideScreenKeys = qfalse;
  
  static cvar_t *in_mouse             = NULL;
-@@ -866,101 +859,7 @@ IN_ProcessEvents
+@@ -866,101 +862,7 @@ IN_ProcessEvents
  ===============
  */
 -enum { MAX_POINTERS = 6, MAX_FILTERED = 2 };
@@ -1085,7 +1093,7 @@ index 99f0434..0ee8bbd 100644
 +	static qboolean menuDown, menuPending;
  	SDL_Event e;
  	const char *character = NULL;
-@@ -1028,8 +927,6 @@ static void IN_ProcessEvents( void )
+@@ -1028,8 +930,6 @@ static void IN_ProcessEvents( void )
  				break;
  			
 -			case SDL_JOYAXISMOTION: // Android accelerometer and on-screen joystick
@@ -1095,7 +1103,7 @@ index 99f0434..0ee8bbd 100644
 -						Com_QueueEvent( 0, SE_JOYSTICK_AXIS, e.jaxis.axis + JOY_AXIS_SCREENJOY_X, e.jaxis.value, 0, NULL );
  					if( e.jaxis.which == JOY_SDL_GYROSCOPE && e.jaxis.axis >= 2 && e.jaxis.axis <= 4 ) // joy 1 axes 2-4 = gyroscope
  						Com_QueueEvent( 0, SE_GYROSCOPE, e.jaxis.axis - 2, e.jaxis.value, 0, NULL );
-@@ -1039,62 +936,33 @@ static void IN_ProcessEvents( void )
+@@ -1039,62 +939,33 @@ static void IN_ProcessEvents( void )
  					{
  						Com_QueueEvent( 0, SE_JOYSTICK_AXIS, e.jaxis.axis + JOY_AXIS_GAMEPADLEFT_X, e.jaxis.value, 0, NULL );
 -						if ( !hideScreenKeys && e.jaxis.axis == JOY_AXIS_GAMEPADRIGHT_X - JOY_AXIS_GAMEPADLEFT_X && abs(e.jaxis.value) > 20000 )
@@ -1178,7 +1186,7 @@ index 99f0434..0ee8bbd 100644
 +
  			case SDL_QUIT:
  				Cbuf_ExecuteText(EXEC_NOW, "quit Closed window\n");
-@@ -1131,132 +999,4 @@ static void IN_ProcessEvents( void )
+@@ -1131,132 +1002,4 @@ static void IN_ProcessEvents( void )
  		}
  	}
 -
@@ -1311,20 +1319,46 @@ index 99f0434..0ee8bbd 100644
 -#endif
  }
  
-@@ -1283,5 +1023,4 @@ void IN_Frame( void )
+@@ -1283,5 +1026,4 @@ void IN_Frame( void )
  	IN_JoyMove( );
  	IN_ProcessEvents( );
 -	IN_ShowHideScreenButtons( );
  	IN_OpenCloseGyroscope( );
  
-@@ -1355,6 +1094,4 @@ void IN_Init( void )
+@@ -1311,5 +1053,5 @@ void IN_Frame( void )
+ 	{
+ 		vidRestartTime = 0;
+-		Cbuf_AddText( "vid_restart" );
++		Cbuf_AddText( "vid_restart\n" );
+ 	}
+ }
+@@ -1334,4 +1076,18 @@ IN_Init
+ ===============
+ */
++#ifdef __ANDROID__
++static void Arbede_PutToBackground( void )
++{
++	SDL_ANDROID_PauseAudioPlayback();
++}
++
++static void Arbede_AppRestored( void )
++{
++	SDL_ANDROID_ResumeAudioPlayback();
++	// Reload GL state/textures if the OS evicted the EGL context while backgrounded.
++	vidRestartTime = 1;
++}
++#endif
++
+ void IN_Init( void )
+ {
+@@ -1355,6 +1111,4 @@ void IN_Init( void )
  	in_joystickDebug = Cvar_Get( "in_joystickDebug", "0", CVAR_TEMP );
  	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
 -	cg_touchscreenControls = Cvar_Get ("cg_touchscreenControls", "0", CVAR_ARCHIVE);
 -	cg_cameraRotateButton = Cvar_Get ("cg_cameraRotateButton", "1", CVAR_ARCHIVE);
  	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
  
-@@ -1377,22 +1114,4 @@ void IN_Init( void )
+@@ -1377,22 +1131,7 @@ void IN_Init( void )
  
  	IN_InitJoystick( );
 -	#ifdef __ANDROID__
@@ -1345,6 +1379,9 @@ index 99f0434..0ee8bbd 100644
 -		SDL_ANDROID_SetScreenKeyboardButtonPos(SDL_ANDROID_SCREENKEYBOARD_BUTTON_6, &rect);
 -	}
 -	#endif
++#ifdef __ANDROID__
++	SDL_ANDROID_SetApplicationPutToBackgroundCallback( Arbede_PutToBackground, Arbede_AppRestored );
++#endif
  	Com_DPrintf( "------------------------------------\n" );
  }
 diff --git a/code/sys/sys_main.c b/code/sys/sys_main.c

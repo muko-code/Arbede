@@ -1,0 +1,28 @@
+<resources>
+    <string name="menu_brand">MeydanArbedesi</string>
+    <string name="menu_single">SINGLE PLAYER</string>
+    <string name="menu_multi">MULTIPLAYER</string>
+    <string name="menu_settings">SETTINGS</string>
+    <string name="menu_quit">QUIT</string>
+    <string name="menu_resume">RESUME</string>
+    <string name="menu_hud">HUD EDITOR</string>
+    <string name="menu_restart">RESTART</string>
+    <string name="menu_home">MAIN MENU</string>
+    <string name="menu_back">BACK</string>
+    <string name="menu_pause">PAUSE MENU</string>
+    <string name="menu_network">Allow local network access to discover games on the same Wi-Fi and play over LAN.</string>
+    <string name="menu_allow">Allow</string>
+    <string name="menu_online">Internet only</string>
+    <string name="menu_crash">MeydanArbedesi • Crash report</string>
+    <string name="menu_copy">Copy</string>
+    <string name="menu_continue">Continue</string>
+    <string name="menu_copied">Crash report copied.</string>
+    <string name="menu_copy_error">Clipboard unavailable. You can select and copy the text manually.</string>
+    <string name="menu_joining">CONNECTING…</string>
+    <string name="menu_loading">LOADING MAP…</string>
+    <string name="menu_about">ABOUT</string>
+    <string name="menu_career_title">CAREER CARD</string>
+    <string name="menu_career_tap">Tap for details</string>
+    <string name="menu_github_chip">GITHUB · muko-code/Arbede ↗</string>
+    <string name="menu_browser_error">Could not open link. No browser found.</string>
+</resources>

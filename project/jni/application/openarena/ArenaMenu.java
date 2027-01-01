@@ -2,10 +2,12 @@ package com.mukocode.arbede;
 
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.LinearGradient;
 import android.graphics.Paint;
 import android.graphics.Path;
+import android.graphics.RectF;
 import android.graphics.Shader;
 import android.graphics.Typeface;
 import android.os.Build;
@@ -20,7 +22,9 @@ import static com.mukocode.arbede.MenuState.*;
 final class ArenaMenu extends View {
     static final int LAN_REQUEST = 5037;
     static final String LAN = "android.permission.ACCESS_LOCAL_NETWORK";
-    private static final int AMBER = 0xffe88a2e, SILVER = 0xffc8cfd8;
+    private static final int AMBER = 0xffe88a2e, SILVER = 0xffc8cfd8, MUTED = 0xff98a2ae;
+    private static final int EXTRA_LANG = 0, EXTRA_ABOUT = 1, EXTRA_CAREER = 2, EXTRA_GITHUB = 3;
+
     private final MainActivity host;
     private final TouchOverlay touch;
     private final MenuState state = new MenuState();
@@ -30,13 +34,24 @@ final class ArenaMenu extends View {
     private final Path frame = new Path();
     private final String[] names = new String[EDITOR + 1];
     private final String[] creativeLabels = new String[3];
-    private final String creativeHeading;
+    private final RectF langRect = new RectF();
+    private final RectF aboutRect = new RectF();
+    private final RectF cardRect = new RectF();
+    private final RectF githubRect = new RectF();
     private final float dp;
+
+    private Resources res;
+    private String lang = ArbedeLocale.TR;
+    private CareerStats stats = new CareerStats(0, 0, 0, 0, 0);
+    private String creativeHeading;
+    private String aboutLabel, careerTitle, careerTap, githubChip, browserError;
+    private String labelMatches, labelWins, labelScore, labelKd;
     private float left, first, width, height, step, titleY;
     private float toolTop, toolHeight, toolWidth, toolGap;
+    private boolean showHomeExtras;
     private Shader shade, metal, glass;
     private String title;
-    private int pressed = -1, pressedTool = -1, pointer = -1, focus = -1;
+    private int pressed = -1, pressedTool = -1, pressedExtra = -1, pointer = -1, focus = -1;
     private boolean networkPending;
 
     ArenaMenu(MainActivity host, TouchOverlay touch) {
@@ -44,20 +59,43 @@ final class ArenaMenu extends View {
         this.host = host;
         this.touch = touch;
         dp = getResources().getDisplayMetrics().density;
-        names[SINGLE] = host.getString(R.string.menu_single);
-        names[MULTI] = host.getString(R.string.menu_multi);
-        names[OPTIONS] = host.getString(R.string.menu_settings);
-        names[QUIT] = host.getString(R.string.menu_quit);
-        names[RESUME] = host.getString(R.string.menu_resume);
-        names[RESTART] = host.getString(R.string.menu_restart);
-        names[LEAVE] = host.getString(R.string.menu_home);
-        names[EDITOR] = host.getString(R.string.menu_hud);
-        creativeHeading = host.getString(R.string.arb_creative_tools);
-        creativeLabels[0] = host.getString(R.string.arb_creative_god);
-        creativeLabels[1] = host.getString(R.string.arb_creative_noclip);
-        creativeLabels[2] = host.getString(R.string.arb_creative_weapons);
+        reloadStrings();
+        refreshStats();
         setVisibility(GONE);
         setClickable(true);
+    }
+
+    void reloadStrings() {
+        res = ArbedeLocale.resources(host);
+        lang = ArbedeLocale.load(host);
+        names[SINGLE] = res.getString(R.string.menu_single);
+        names[MULTI] = res.getString(R.string.menu_multi);
+        names[OPTIONS] = res.getString(R.string.menu_settings);
+        names[QUIT] = res.getString(R.string.menu_quit);
+        names[RESUME] = res.getString(R.string.menu_resume);
+        names[RESTART] = res.getString(R.string.menu_restart);
+        names[LEAVE] = res.getString(R.string.menu_home);
+        names[EDITOR] = res.getString(R.string.menu_hud);
+        creativeHeading = res.getString(R.string.arb_creative_tools);
+        creativeLabels[0] = res.getString(R.string.arb_creative_god);
+        creativeLabels[1] = res.getString(R.string.arb_creative_noclip);
+        creativeLabels[2] = res.getString(R.string.arb_creative_weapons);
+        aboutLabel = res.getString(R.string.menu_about);
+        careerTitle = res.getString(R.string.menu_career_title);
+        careerTap = res.getString(R.string.menu_career_tap);
+        githubChip = res.getString(R.string.menu_github_chip);
+        browserError = res.getString(R.string.menu_browser_error);
+        labelMatches = res.getString(R.string.arb_career_matches);
+        labelWins = res.getString(R.string.arb_career_wins);
+        labelScore = res.getString(R.string.arb_career_score);
+        labelKd = res.getString(R.string.arb_career_kd);
+        geometry();
+        invalidate();
+    }
+
+    void refreshStats() {
+        stats = CareerStats.load(host.getSharedPreferences(CareerStats.PREFS, 0));
+        invalidate();
     }
 
     void sync(int page, boolean playing) {
@@ -70,16 +108,18 @@ final class ArenaMenu extends View {
             }, 300);
         }
         networkPending = false;
+        if (state.page == HOME) refreshStats();
         refresh();
     }
 
     void dialogClosed() {
         state.close();
+        refreshStats();
         refresh();
     }
 
     private void refresh() {
-        pressed = pressedTool = pointer = focus = -1;
+        pressed = pressedTool = pressedExtra = pointer = focus = -1;
         setVisibility(state.panel != 0 || state.items() == null ? GONE : VISIBLE);
         geometry();
         invalidate();
@@ -90,19 +130,21 @@ final class ArenaMenu extends View {
         if (action == MULTI && Build.VERSION.SDK_INT >= 37
                 && host.checkSelfPermission(LAN) != PackageManager.PERMISSION_GRANTED) {
             networkPending = true;
-            new AlertDialog.Builder(host).setMessage(R.string.menu_network)
-                    .setPositiveButton(R.string.menu_allow, (d, b) -> {
+            new AlertDialog.Builder(host)
+                    .setMessage(res.getString(R.string.menu_network))
+                    .setPositiveButton(res.getString(R.string.menu_allow), (d, b) -> {
                         try {
                             host.requestPermissions(new String[]{LAN}, LAN_REQUEST);
                         } catch (SecurityException denied) {
                             networkResult();
                         }
                     })
-                    .setNegativeButton(R.string.menu_online, (d, b) -> networkResult())
+                    .setNegativeButton(res.getString(R.string.menu_online), (d, b) -> networkResult())
                     .setOnCancelListener(d -> networkPending = false).show();
             return;
         }
-        if (action == SINGLE || action == MULTI || action == OPTIONS || action == EDITOR)
+        if (action == SINGLE || action == MULTI || action == OPTIONS || action == EDITOR
+                || action == CAREER || action == ABOUT)
             open(action);
         else {
             if (action == RESTART) state.onRestart();
@@ -173,13 +215,13 @@ final class ArenaMenu extends View {
     }
 
     private void geometry() {
-        if (state.items() == null) return;
+        if (state.items() == null || res == null) return;
         float w = getWidth() - bounds.safe.left - bounds.safe.right;
         float h = getHeight() - bounds.safe.top - bounds.safe.bottom;
         if (w <= 0 || h <= 0) return;
         boolean paused = state.page == PAUSE;
         boolean creative = state.showCreativeTools();
-        title = host.getString(paused ? R.string.menu_pause :
+        title = res.getString(paused ? R.string.menu_pause :
                 state.page == JOINING ? R.string.menu_joining :
                 state.page == MAP_LOADING ? R.string.menu_loading : R.string.menu_brand);
         left = bounds.safe.left + .056f * w;
@@ -199,6 +241,32 @@ final class ArenaMenu extends View {
             toolTop = first + total + Math.max(18 * dp, height * .52f);
         } else {
             toolHeight = toolWidth = toolTop = 0;
+        }
+        float rightEdge = getWidth() - bounds.safe.right - .044f * w;
+        float rightAvail = rightEdge - (left + width) - 22 * dp;
+        showHomeExtras = state.page == HOME && rightAvail >= 164 * dp;
+        if (showHomeExtras) {
+            float pillH = Math.max(30 * dp, Math.min(34 * dp, h * .095f));
+            float topY = bounds.safe.top + Math.max(12 * dp, h * .045f);
+            float langW = 76 * dp;
+            float aboutW = Math.min(106 * dp, Math.max(82 * dp, rightAvail - langW - 8 * dp));
+            langRect.set(rightEdge - langW, topY, rightEdge, topY + pillH);
+            aboutRect.set(langRect.left - 8 * dp - aboutW, topY, langRect.left - 8 * dp, topY + pillH);
+
+            float cardW = Math.min(266 * dp, rightAvail);
+            float ghH = Math.max(32 * dp, Math.min(36 * dp, h * .10f));
+            float ghGap = 8 * dp;
+            float cardH = Math.min(168 * dp, Math.max(122 * dp, total - ghH - ghGap));
+            float bottomLimit = bounds.safe.top + h * .94f;
+            float cardTop = Math.max(topY + pillH + 12 * dp,
+                    Math.min(first, bottomLimit - cardH - ghGap - ghH));
+            cardRect.set(rightEdge - cardW, cardTop, rightEdge, cardTop + cardH);
+            githubRect.set(cardRect.left, cardRect.bottom + ghGap, cardRect.right, cardRect.bottom + ghGap + ghH);
+        } else {
+            langRect.setEmpty();
+            aboutRect.setEmpty();
+            cardRect.setEmpty();
+            githubRect.setEmpty();
         }
         float cut = height * .21f;
         frame.reset();
@@ -233,6 +301,140 @@ final class ArenaMenu extends View {
             touch.send(APPLY, "give all\n");
         }
         invalidate();
+    }
+
+    private void triggerExtra(int extra) {
+        if (!showHomeExtras || state.panel != 0 || host.isFinishing()) return;
+        if (extra == EXTRA_LANG) {
+            ArbedeLocale.toggle(host);
+            reloadStrings();
+        } else if (extra == EXTRA_ABOUT) {
+            open(ABOUT);
+        } else if (extra == EXTRA_CAREER) {
+            open(CAREER);
+        } else if (extra == EXTRA_GITHUB) {
+            TacticalPanel.openUrl(host, CareerStats.GITHUB_URL, browserError);
+        }
+    }
+
+    private void drawPill(Canvas c, RectF r, boolean active) {
+        float rad = r.height() * .5f;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(active ? 0x55e88a2e : 0xcc12151a);
+        c.drawRoundRect(r, rad, rad, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth((active ? 1.4f : 1f) * dp);
+        paint.setColor(active ? AMBER : 0x77c8cfd8);
+        c.drawRoundRect(r, rad, rad, paint);
+    }
+
+    private void drawHomeExtras(Canvas c) {
+        if (!showHomeExtras) return;
+
+        // Top-right TR | EN toggle
+        drawPill(c, langRect, pressedExtra == EXTRA_LANG);
+        boolean isEn = ArbedeLocale.EN.equals(lang);
+        float midX = langRect.centerX();
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(11f * dp);
+        float langTextY = langRect.centerY() - (paint.ascent() + paint.descent()) * .5f;
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setColor(!isEn ? AMBER : MUTED);
+        c.drawText("TR", (langRect.left + midX) * .5f, langTextY, paint);
+        paint.setColor(0x66c8cfd8);
+        c.drawText("|", midX, langTextY, paint);
+        paint.setColor(isEn ? AMBER : MUTED);
+        c.drawText("EN", (midX + langRect.right) * .5f, langTextY, paint);
+
+        // Top-right ABOUT pill
+        drawPill(c, aboutRect, pressedExtra == EXTRA_ABOUT);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(pressedExtra == EXTRA_ABOUT ? 0xfffff4e8 : SILVER);
+        paint.setTextSize(10.5f * dp);
+        paint.setTextSize(paint.getTextSize() * Math.min(1f, (aboutRect.width() - 14 * dp) / paint.measureText(aboutLabel)));
+        c.drawText(aboutLabel, aboutRect.centerX(),
+                aboutRect.centerY() - (paint.ascent() + paint.descent()) * .5f, paint);
+
+        // Right-side Career Card
+        float cardRadius = 8 * dp;
+        boolean cardDown = pressedExtra == EXTRA_CAREER;
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(cardDown ? 0xe01c1914 : 0xd212151a);
+        c.drawRoundRect(cardRect, cardRadius, cardRadius, paint);
+        paint.setStyle(Paint.Style.STROKE);
+        paint.setStrokeWidth((cardDown ? 1.5f : 1f) * dp);
+        paint.setColor(cardDown ? AMBER : 0x77c8cfd8);
+        c.drawRoundRect(cardRect, cardRadius, cardRadius, paint);
+
+        // Subtle left amber accent inside the card
+        paint.setStyle(Paint.Style.FILL);
+        paint.setColor(AMBER);
+        c.drawRect(cardRect.left, cardRect.top + cardRadius, cardRect.left + 3 * dp, cardRect.bottom - cardRadius, paint);
+
+        float pad = 12 * dp;
+        float headerY = cardRect.top + 18 * dp;
+        paint.setTextAlign(Paint.Align.LEFT);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextSize(10.5f * dp);
+        paint.setColor(AMBER);
+        c.drawText(careerTitle, cardRect.left + pad, headerY, paint);
+
+        paint.setTextAlign(Paint.Align.RIGHT);
+        paint.setTypeface(Typeface.DEFAULT);
+        paint.setTextSize(9.5f * dp);
+        paint.setColor(MUTED);
+        c.drawText(careerTap, cardRect.right - pad, headerY, paint);
+
+        float divY = cardRect.top + 26 * dp;
+        paint.setColor(0x38c8cfd8);
+        paint.setStrokeWidth(dp);
+        line(c, cardRect.left + pad, divY, cardRect.right - pad, divY);
+
+        float gridTop = divY + 8 * dp;
+        float gridH = cardRect.bottom - gridTop - 8 * dp;
+        float cellW = (cardRect.width() - pad * 2 - 8 * dp) * .5f;
+        float cellH = (gridH - 6 * dp) * .5f;
+        String[] statLabels = {labelMatches, labelWins, labelScore, labelKd};
+        String[] statValues = {
+                Integer.toString(stats.matches),
+                Integer.toString(stats.wins),
+                Integer.toString(stats.score),
+                stats.kdText()
+        };
+        for (int i = 0; i < 4; i++) {
+            int col = i % 2;
+            int row = i / 2;
+            float cx = cardRect.left + pad + col * (cellW + 8 * dp);
+            float cy = gridTop + row * (cellH + 6 * dp);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(0x661a1f27);
+            c.drawRoundRect(cx, cy, cx + cellW, cy + cellH, 5 * dp, 5 * dp, paint);
+
+            paint.setTextAlign(Paint.Align.LEFT);
+            paint.setTypeface(Typeface.DEFAULT_BOLD);
+            paint.setTextSize(9f * dp);
+            paint.setColor(MUTED);
+            String cap = statLabels[i];
+            paint.setTextSize(paint.getTextSize() * Math.min(1f, (cellW - 12 * dp) / paint.measureText(cap)));
+            c.drawText(cap, cx + 7 * dp, cy + 12.5f * dp, paint);
+
+            paint.setTypeface(heavy);
+            paint.setTextSize(Math.min(17f * dp, cellH * .44f));
+            paint.setColor(0xfff5f6f8);
+            c.drawText(statValues[i], cx + 7 * dp, cy + cellH - 7 * dp, paint);
+        }
+
+        // Clickable GitHub link pill directly beneath Career Card
+        drawPill(c, githubRect, pressedExtra == EXTRA_GITHUB);
+        paint.setStyle(Paint.Style.FILL);
+        paint.setTypeface(Typeface.DEFAULT_BOLD);
+        paint.setTextAlign(Paint.Align.CENTER);
+        paint.setColor(pressedExtra == EXTRA_GITHUB ? 0xfffff4e8 : AMBER);
+        paint.setTextSize(10.5f * dp);
+        paint.setTextSize(paint.getTextSize() * Math.min(1f, (githubRect.width() - 18 * dp) / paint.measureText(githubChip)));
+        c.drawText(githubChip, githubRect.centerX(),
+                githubRect.centerY() - (paint.ascent() + paint.descent()) * .5f, paint);
     }
 
     @Override protected void onDraw(Canvas c) {
@@ -295,6 +497,7 @@ final class ArenaMenu extends View {
             c.drawText(label, width / 2, (height - paint.ascent() - paint.descent()) / 2, paint);
             c.restore();
         }
+        drawHomeExtras(c);
         if (state.showCreativeTools() && toolWidth > 0) {
             paint.setStyle(Paint.Style.FILL);
             paint.setTextAlign(Paint.Align.LEFT);
@@ -340,6 +543,15 @@ final class ArenaMenu extends View {
         return -1;
     }
 
+    private int hitExtra(float x, float y) {
+        if (!showHomeExtras) return -1;
+        if (langRect.contains(x, y)) return EXTRA_LANG;
+        if (aboutRect.contains(x, y)) return EXTRA_ABOUT;
+        if (githubRect.contains(x, y)) return EXTRA_GITHUB;
+        if (cardRect.contains(x, y)) return EXTRA_CAREER;
+        return -1;
+    }
+
     @Override public boolean onTouchEvent(MotionEvent event) {
         int[] items = state.items();
         if (items == null) return true;
@@ -348,24 +560,30 @@ final class ArenaMenu extends View {
         if (action == MotionEvent.ACTION_DOWN) {
             focus = -1;
             pointer = event.getPointerId(index);
-            pressed = hit(event.getX(index), event.getY(index));
-            pressedTool = pressed < 0 ? hitTool(event.getX(index), event.getY(index)) : -1;
+            float x = event.getX(index), y = event.getY(index);
+            pressed = hit(x, y);
+            pressedTool = pressed < 0 ? hitTool(x, y) : -1;
+            pressedExtra = pressed < 0 && pressedTool < 0 ? hitExtra(x, y) : -1;
         } else if (action == MotionEvent.ACTION_CANCEL) {
-            pointer = pressed = pressedTool = -1;
+            pointer = pressed = pressedTool = pressedExtra = -1;
         } else if (pointer >= 0) {
             int i = event.findPointerIndex(pointer);
             if (i < 0) {
-                pressed = pressedTool = -1;
+                pressed = pressedTool = pressedExtra = -1;
             } else {
-                if (pressed != hit(event.getX(i), event.getY(i))) pressed = -1;
-                if (pressedTool != hitTool(event.getX(i), event.getY(i))) pressedTool = -1;
+                float x = event.getX(i), y = event.getY(i);
+                if (pressed != hit(x, y)) pressed = -1;
+                if (pressedTool != hitTool(x, y)) pressedTool = -1;
+                if (pressedExtra != hitExtra(x, y)) pressedExtra = -1;
             }
             if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP) && index == i) {
                 int choice = pressed;
                 int tool = pressedTool;
-                pointer = pressed = pressedTool = -1;
+                int extra = pressedExtra;
+                pointer = pressed = pressedTool = pressedExtra = -1;
                 if (choice >= 0) select(items[choice]);
                 else if (tool >= 0) triggerTool(tool);
+                else if (extra >= 0) triggerExtra(extra);
             }
         }
         invalidate();

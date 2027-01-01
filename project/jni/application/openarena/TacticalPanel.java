@@ -1,8 +1,11 @@
 package com.mukocode.arbede;
 
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -14,6 +17,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -33,6 +37,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -52,12 +57,15 @@ abstract class TacticalPanel extends FrameLayout {
     final MenuState state;
     final Runnable close;
     final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private Resources localized;
     private int query;
 
     static Dialog show(MainActivity host, TouchOverlay touch, MenuState state, Runnable done) {
         Dialog dialog = new Dialog(host, R.style.ArbedeTheme);
         TacticalPanel panel = state.panel == SINGLE || state.panel == MULTI || state.panel == HOST
                 ? new RoomPanel(host, touch, state, dialog::dismiss)
+                : state.panel == CAREER || state.panel == ABOUT
+                ? new InfoPanel(host, touch, state, dialog::dismiss)
                 : new ControlPanel(host, touch, state, dialog::dismiss);
         dialog.setContentView(panel);
         dialog.setOnDismissListener(ignored -> done.run());
@@ -86,12 +94,17 @@ abstract class TacticalPanel extends FrameLayout {
         this.touch = touch;
         this.state = state;
         this.close = close;
+        this.localized = ArbedeLocale.resources(context);
         chrome = new FrameLayout(context);
         addView(chrome, MATCH_PARENT, MATCH_PARENT);
         setClickable(true);
     }
 
     abstract void display();
+
+    void reloadLocale() {
+        localized = ArbedeLocale.resources(getContext());
+    }
 
     void back() {
         state.back();
@@ -141,11 +154,27 @@ abstract class TacticalPanel extends FrameLayout {
         return insets;
     }
 
-    String text(int id) { return getResources().getString(id); }
-    String text(int id, Object... args) { return getResources().getString(id, args); }
-    String[] labels(int id) { return getResources().getStringArray(id); }
+    String text(int id) { return localized.getString(id); }
+    String text(int id, Object... args) { return localized.getString(id, args); }
+    String[] labels(int id) { return localized.getStringArray(id); }
+    int[] intArray(int id) { return localized.getIntArray(id); }
+    Locale locale() { return ArbedeLocale.locale(getContext()); }
     int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    void message(int id) { Toast.makeText(getContext(), id, Toast.LENGTH_SHORT).show(); }
+    void message(int id) { Toast.makeText(getContext(), text(id), Toast.LENGTH_SHORT).show(); }
+
+    static void openUrl(Context context, String url, String errorText) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(context, errorText, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void openUrl(String url) {
+        openUrl(getContext(), url, text(R.string.menu_browser_error));
+    }
 
     final class PillDrawable extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -319,6 +348,11 @@ abstract class TacticalPanel extends FrameLayout {
 
     /** Creates the modern full-screen dark glass shell with `< TITLE` top bar. */
     LinearLayout shell(int heading, Consumer<LinearLayout> topExtras) {
+        return shell(heading, topExtras, null);
+    }
+
+    /** Creates the compact dark glass shell with optional middle controls and top-right CTA slot. */
+    LinearLayout shell(int heading, Consumer<LinearLayout> topExtras, Consumer<LinearLayout> topRight) {
         cancelQueries();
         chrome.removeAllViews();
         setBackgroundColor(SCRIM);
@@ -326,17 +360,17 @@ abstract class TacticalPanel extends FrameLayout {
         chrome.addView(root, MATCH_PARENT, MATCH_PARENT);
 
         LinearLayout header = row();
-        header.setPadding(dp(14), dp(8), dp(16), dp(6));
+        header.setPadding(dp(10), dp(4), dp(12), dp(3));
         root.addView(header, MATCH_PARENT, WRAP_CONTENT);
 
         TextView backBtn = new TextView(getContext());
         backBtn.setText("‹");
         backBtn.setTextColor(SILVER);
-        backBtn.setTextSize(26);
+        backBtn.setTextSize(23);
         backBtn.setGravity(Gravity.CENTER);
-        backBtn.setMinWidth(dp(36));
-        backBtn.setMinHeight(dp(36));
-        backBtn.setPadding(dp(2), 0, dp(10), dp(2));
+        backBtn.setMinWidth(dp(32));
+        backBtn.setMinHeight(dp(32));
+        backBtn.setPadding(dp(2), 0, dp(8), dp(2));
         backBtn.setContentDescription(text(R.string.menu_back));
         backBtn.setOnClickListener(v -> back());
         header.addView(backBtn, WRAP_CONTENT, WRAP_CONTENT);
@@ -344,18 +378,60 @@ abstract class TacticalPanel extends FrameLayout {
         TextView titleView = new TextView(getContext());
         titleView.setText(text(heading));
         titleView.setTextColor(TEXT);
-        titleView.setTextSize(17);
+        titleView.setTextSize(15.5f);
         titleView.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
         titleView.setLetterSpacing(0.04f);
-        titleView.setPadding(0, 0, dp(18), 0);
+        titleView.setPadding(0, 0, dp(14), 0);
         header.addView(titleView, WRAP_CONTENT, WRAP_CONTENT);
 
-        if (topExtras != null) {
-            LinearLayout extras = row();
-            header.addView(extras, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-            topExtras.accept(extras);
+        HorizontalScrollView extrasScroll = new HorizontalScrollView(getContext());
+        extrasScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout extras = row();
+        extrasScroll.addView(extras, WRAP_CONTENT, WRAP_CONTENT);
+        header.addView(extrasScroll, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+        if (topExtras != null) topExtras.accept(extras);
+
+        if (topRight != null) {
+            LinearLayout rightSlot = row();
+            LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+            rlp.leftMargin = dp(8);
+            header.addView(rightSlot, rlp);
+            topRight.accept(rightSlot);
         }
         return root;
+    }
+
+    Button actionButton(LinearLayout parent, String label, Runnable onAction) {
+        Button action = new Button(getContext());
+        action.setText(label);
+        action.setAllCaps(true);
+        action.setTextColor(0xffffffff);
+        action.setTextSize(12.5f);
+        action.setTypeface(Typeface.DEFAULT_BOLD);
+        action.setLetterSpacing(0.05f);
+        action.setMinHeight(dp(34));
+        action.setMinimumHeight(dp(34));
+        action.setMinWidth(dp(118));
+        action.setPadding(dp(16), dp(4), dp(16), dp(4));
+        action.setBackground(new ActionDrawable());
+        action.setOnClickListener(v -> onAction.run());
+        parent.addView(action, WRAP_CONTENT, WRAP_CONTENT);
+        return action;
+    }
+
+    /** Slim transparent bottom info strip that never covers or clips the map grid above it. */
+    TextView addSummaryStrip(LinearLayout root, String summaryText) {
+        TextView summary = new TextView(getContext());
+        summary.setText(summaryText);
+        summary.setTextColor(0xd0c8cfd8);
+        summary.setTextSize(10.5f);
+        summary.setLetterSpacing(0.04f);
+        summary.setSingleLine(true);
+        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        summary.setBackgroundColor(Color.TRANSPARENT);
+        summary.setPadding(dp(14), dp(2), dp(14), dp(3));
+        root.addView(summary, MATCH_PARENT, WRAP_CONTENT);
+        return summary;
     }
 
     Dock addDock(LinearLayout root, String summaryText, String actionLabel, Runnable onAction) {
@@ -374,38 +450,27 @@ abstract class TacticalPanel extends FrameLayout {
         summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(summary, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
 
-        Button action = new Button(getContext());
-        action.setText(actionLabel);
-        action.setAllCaps(true);
-        action.setTextColor(0xffffffff);
-        action.setTextSize(13.5f);
-        action.setTypeface(Typeface.DEFAULT_BOLD);
-        action.setLetterSpacing(0.05f);
-        action.setMinHeight(dp(40));
-        action.setMinimumHeight(dp(40));
-        action.setMinWidth(dp(150));
-        action.setPadding(dp(22), dp(6), dp(22), dp(6));
-        action.setBackground(new ActionDrawable());
-        action.setOnClickListener(v -> onAction.run());
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
-        lp.leftMargin = dp(14);
-        bar.addView(action, lp);
+        Button action = actionButton(bar, actionLabel, onAction);
+        action.setMinHeight(dp(38));
+        action.setMinimumHeight(dp(38));
+        action.setMinWidth(dp(140));
+        ((LinearLayout.LayoutParams) action.getLayoutParams()).leftMargin = dp(14);
         return new Dock(bar, summary, action);
     }
 
     TextView tabButton(LinearLayout parent, String label, boolean selected, Runnable action) {
         TextView tab = new TextView(getContext());
         tab.setText(label);
-        tab.setTextSize(13);
+        tab.setTextSize(12);
         tab.setTypeface(Typeface.DEFAULT_BOLD);
         tab.setLetterSpacing(0.04f);
         tab.setTextColor(selected ? TEXT : MUTED);
         tab.setSelected(selected);
         tab.setBackground(new TabDrawable());
-        tab.setPadding(dp(4), dp(8), dp(4), dp(9));
+        tab.setPadding(dp(3), dp(5), dp(3), dp(6));
         tab.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
-        lp.rightMargin = dp(20);
+        lp.rightMargin = dp(16);
         parent.addView(tab, lp);
         return tab;
     }
@@ -413,17 +478,17 @@ abstract class TacticalPanel extends FrameLayout {
     TextView pillButton(LinearLayout parent, String label, boolean selected, boolean compact, Runnable action) {
         TextView pill = new TextView(getContext());
         pill.setText(label);
-        pill.setTextSize(compact ? 11.5f : 12.5f);
+        pill.setTextSize(compact ? 10.5f : 11.5f);
         pill.setTypeface(Typeface.DEFAULT_BOLD);
         pill.setTextColor(selected ? AMBER : SILVER);
         pill.setSelected(selected);
         pill.setGravity(Gravity.CENTER);
         pill.setBackground(new PillDrawable());
-        pill.setPadding(dp(compact ? 12 : 14), dp(compact ? 5 : 7), dp(compact ? 12 : 14), dp(compact ? 5 : 7));
-        pill.setMinHeight(dp(compact ? 30 : 34));
+        pill.setPadding(dp(compact ? 10 : 12), dp(compact ? 3 : 4), dp(compact ? 10 : 12), dp(compact ? 3 : 4));
+        pill.setMinHeight(dp(compact ? 25 : 29));
         pill.setOnClickListener(v -> action.run());
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
-        lp.rightMargin = dp(6);
+        lp.rightMargin = dp(5);
         parent.addView(pill, lp);
         return pill;
     }

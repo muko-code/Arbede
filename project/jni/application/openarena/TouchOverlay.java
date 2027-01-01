@@ -18,6 +18,8 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private static native int menuPage();
     private static native int choose(int page, int action, byte[] data);
     private static native void safeTop(int top);
+    private static native boolean hasStats();
+    private static native int[] drainStats();
     static native byte[] reply(int serial);
 
     int send(int action, String data) {
@@ -115,10 +117,22 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     // Render thread: notify the UI even when the user's fingers are stationary.
     void frame() {
-        if (generation() != mode || menuPage() != enginePage) post(this);
+        if (generation() != mode || menuPage() != enginePage || hasStats()) post(this);
+    }
+
+    void syncAfterResume() {
+        reset();
+        if (MainActivity.ApplicationLibraryLoaded) post(this);
     }
 
     @Override public void run() {
+        if (!MainActivity.ApplicationLibraryLoaded) return;
+        int[] delta = drainStats();
+        if (delta != null && delta.length == 5) {
+            CareerStats.record(activity.getSharedPreferences(CareerStats.PREFS, 0),
+                    delta[0], delta[1], delta[2], delta[3], delta[4]);
+            menu.refreshStats();
+        }
         int next = generation();
         int page = menuPage();
         if (next != mode || enginePage != page) {

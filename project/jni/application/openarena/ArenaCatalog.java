@@ -28,8 +28,57 @@ final class ArenaCatalog {
     private static final Pattern FIELD = Pattern.compile(
             "(?i)(?:^|\\s)\"?(map|type|longname|special)\"?\\s+(?:\"([^\"]*)\"|([^\\s}]+))");
     private static final Pattern PLAYER = Pattern.compile("models/players/([a-z0-9_+-]{1,54})/lower\\.md3");
-    static final int COLUMNS = 3;
+    static final int ROWS = 3;
     static final int ARENAS_PER_TIER = 4;
+
+    /** Pure geometry for the 3-row horizontal map carousel: zero vertical clip + right-edge peek. */
+    static final class GridMetrics {
+        final int rows, columns, cardW, cardH, hPad, vPad, hGap, vGap, totalW, totalH, visibleCols, peekPx;
+
+        private GridMetrics(int rows, int columns, int cardW, int cardH, int hPad, int vPad,
+                            int hGap, int vGap, int totalW, int totalH, int visibleCols, int peekPx) {
+            this.rows = rows;
+            this.columns = columns;
+            this.cardW = cardW;
+            this.cardH = cardH;
+            this.hPad = hPad;
+            this.vPad = vPad;
+            this.hGap = hGap;
+            this.vGap = vGap;
+            this.totalW = totalW;
+            this.totalH = totalH;
+            this.visibleCols = visibleCols;
+            this.peekPx = peekPx;
+        }
+
+        static GridMetrics compute(int availW, int availH, int hPad, int vPad, int hGap, int vGap, int itemCount) {
+            int rows = ROWS;
+            int cols = itemCount <= 0 ? 0 : (itemCount + rows - 1) / rows;
+            int innerH = Math.max(rows, availH - 2 * vPad - (rows - 1) * vGap);
+            int cardH = innerH / rows;
+            int usableW = Math.max(1, availW - hPad);
+            float idealW = cardH * 1.70f;
+            float exact = usableW / (idealW + hGap);
+            int fullCols = Math.max(2, Math.round(exact - 0.28f));
+            int cardW = Math.round((usableW - fullCols * hGap) / (fullCols + 0.28f));
+            int minW = Math.round(cardH * 1.45f);
+            int maxW = Math.round(cardH * 1.95f);
+            if (cardW < minW && fullCols > 2) {
+                fullCols--;
+                cardW = Math.round((usableW - fullCols * hGap) / (fullCols + 0.28f));
+            } else if (cardW > maxW) {
+                fullCols++;
+                cardW = Math.round((usableW - fullCols * hGap) / (fullCols + 0.28f));
+            }
+            cardW = Math.max(minW, Math.min(maxW, cardW));
+            int totalH = rows * cardH + (rows - 1) * vGap + 2 * vPad;
+            int totalW = cols == 0 ? availW
+                    : Math.max(availW, 2 * hPad + cols * cardW + Math.max(0, cols - 1) * hGap);
+            int nextColX = hPad + fullCols * (cardW + hGap);
+            int peekPx = cols > fullCols ? Math.max(0, availW - nextColX) : 0;
+            return new GridMetrics(rows, cols, cardW, cardH, hPad, vPad, hGap, vGap, totalW, totalH, fullCols, peekPx);
+        }
+    }
 
     static final class Shot {
         final File pack;

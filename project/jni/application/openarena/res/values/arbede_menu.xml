@@ -1,5 +1,5 @@
 <resources>
-    <string name="menu_brand">ARBEDE</string>
+    <string name="menu_brand">MeydanArbedesi</string>
     <string name="menu_single">TEK OYUNCULU</string>
     <string name="menu_multi">ÇOK OYUNCULU</string>
     <string name="menu_settings">AYARLAR</string>
@@ -13,11 +13,16 @@
     <string name="menu_network">Aynı ağdaki oyunları bulmak ve LAN üzerinden oynamak için yerel ağ erişimine izin verin.</string>
     <string name="menu_allow">İzin iste</string>
     <string name="menu_online">Yalnızca internet</string>
-    <string name="menu_crash">Arbede • Hata raporu</string>
+    <string name="menu_crash">MeydanArbedesi • Hata raporu</string>
     <string name="menu_copy">Kopyala</string>
     <string name="menu_continue">Devam et</string>
     <string name="menu_copied">Hata raporu kopyalandı.</string>
     <string name="menu_copy_error">Pano kullanılamıyor. Metni seçerek kopyalayabilirsiniz.</string>
     <string name="menu_joining">BAĞLANILIYOR…</string>
     <string name="menu_loading">HARİTA YÜKLENİYOR…</string>
+    <string name="menu_about">HAKKINDA</string>
+    <string name="menu_career_title">KARİYER KARTI</string>
+    <string name="menu_career_tap">Detaylar için dokun</string>
+    <string name="menu_github_chip">GITHUB · muko-code/Arbede ↗</string>
+    <string name="menu_browser_error">Bağlantı açılamadı. Tarayıcı bulunamadı.</string>
 </resources>

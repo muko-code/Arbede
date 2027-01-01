@@ -21,7 +21,7 @@
     <string name="arb_tier_won">✓ %1$d.</string>
     <string name="arb_start_host">ODAYI BAŞLAT</string>
     <string name="arb_hostname">Oda adı</string>
-    <string name="arb_default_room">Arbede</string>
+    <string name="arb_default_room">MeydanArbedesi</string>
     <string name="arb_reading_maps">Haritalar taranıyor…</string>
     <string name="arb_no_maps">Bu seçimde harita bulunamadı.</string>
     <string name="arb_mode">Oyun modu</string>
@@ -88,6 +88,36 @@
     <string name="arb_rate">Veri hızı</string>
     <string name="arb_download">Sunucudan harita indir</string>
     <string name="arb_delag">Gecikme dengeleme</string>
+    <string name="arb_language">Uygulama dili</string>
+    <string name="arb_open_about">Hakkında ve Lisanslar</string>
+
+    <string name="arb_career_heading">KARİYER KARTI</string>
+    <string name="arb_career_subtitle">Bu cihazda oynanan gerçek maçlardan kalıcı olarak kaydedilen istatistikler.</string>
+    <string name="arb_career_matches">Oynanan Maç</string>
+    <string name="arb_career_wins">Galibiyet</string>
+    <string name="arb_career_score">Toplam Skor</string>
+    <string name="arb_career_deaths">Ölüm</string>
+    <string name="arb_career_best">En İyi Maç Skoru</string>
+    <string name="arb_career_kd">Skor / Ölüm</string>
+    <string name="arb_career_winrate">Kazanma Oranı</string>
+    <string name="arb_career_empty">Henüz kaydedilmiş maç yok. Oynadıkça istatistikleriniz burada otomatik birikir.</string>
+    <string name="arb_career_reset">İstatistikleri Sıfırla</string>
+    <string name="arb_career_reset_confirm">Kayıtlı kariyer istatistikleriniz sıfırlansın mı?</string>
+    <string name="arb_career_reset_done">Kariyer istatistikleri sıfırlandı.</string>
+    <string name="arb_github_open">GitHub Deposunu Aç</string>
+
+    <string name="arb_about_heading">HAKKINDA VE LİSANSLAR</string>
+    <string name="arb_about_notice_title">BAĞIMSIZ AÇIK KAYNAK PORT</string>
+    <string name="arb_about_notice_body">MeydanArbedesi resmi OpenArena uygulaması değildir; açık kaynaklı OpenArena (GPLv2) tabanlı bağımsız bir Android portudur.</string>
+    <string name="arb_about_gpl_title">OPENARENA MOTORU VE OYUN VARLIKLARI (GNU GPLv2)</string>
+    <string name="arb_about_gpl_body">Oyun motoru (id Tech 3 / ioquake3), OpenArena 0.8.8 oyun mantığı, haritalar ve oyun varlıkları GNU Genel Kamu Lisansı sürüm 2 (GPLv2) kapsamında lisanslanmıştır. Android SDL köprü altyapısı pelya/commandergenius projesine dayanır.</string>
+    <string name="arb_about_libs_title">ALT KATMAN AÇIK KAYNAK KÜTÜPHANELER</string>
+    <string name="arb_about_libs_body">Bu uygulama aşağıdaki açık kaynak kütüphaneleri kendi lisans koşulları altında kullanır: SDL (LGPLv2.1 / zlib), OpenAL Soft (LGPLv2.1), libogg ve libvorbis (BSD), libpng (libpng/zlib), libjpeg (IJG/BSD benzeri) ve zlib (zlib/MIT benzeri).</string>
+    <string name="arb_about_icon_title">UYGULAMA İKONU ATFI (CC-BY-SA)</string>
+    <string name="arb_about_icon_body">Uygulama ikonunda yer alan Grism karakter görseli OpenArena Wiki kaynağından alınmıştır ve Creative Commons Atıf-AynıLisanslaPaylaş (CC-BY-SA) koşulları kapsamında paylaşılmaktadır.</string>
+    <string name="arb_about_source_title">KAYNAK KODU</string>
+    <string name="arb_about_source_body">Kaynak kodunu, lisans metinlerini ve sürüm notlarını GitHub üzerinde inceleyebilirsiniz: https://github.com/muko-code/Arbede</string>
+
     <string-array name="arb_modes">
         <item>Herkes Tek</item><item>Takım</item><item>Bayrak</item><item>1v1</item>
     </string-array>
@@ -120,4 +150,5 @@
     <string-array name="arb_detail"><item>Yüksek</item><item>Orta</item><item>Düşük</item></string-array>
     <string-array name="arb_aniso"><item>Kapalı</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
     <string-array name="arb_rates"><item>10 kB/sn</item><item>25 kB/sn</item><item>50 kB/sn</item></string-array>
+    <string-array name="arb_languages"><item>Türkçe</item><item>English</item></string-array>
 </resources>

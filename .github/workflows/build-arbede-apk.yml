@@ -69,7 +69,7 @@ jobs:
         working-directory: project/jni/application/openarena
         run: |
           classes=$(mktemp -d)
-          javac --release 11 -d "$classes" MenuState.java Room.java GameSettings.java Tga.java tests/RoomTest.java ArenaCatalog.java CrashReport.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
+          javac --release 11 -d "$classes" MenuState.java Room.java GameSettings.java Tga.java tests/RoomTest.java ArenaCatalog.java CrashReport.java CareerStats.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
           java -ea -cp "$classes" com.mukocode.arbede.StartupTest
           java -ea -cp "$classes" com.mukocode.arbede.RoomTest
           java -ea -cp "$classes" com.mukocode.arbede.TouchAxesTest
@@ -172,7 +172,7 @@ jobs:
           echo "::notice::Verified targetSdk $target, ACCESS_LOCAL_NETWORK and game category with $aapt2"
           badging=$(aapt dump badging Arbede.apk)
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
-          grep -Fx "application-label:'Arbede'" <<< "$badging"
+          grep -Fx "application-label:'MeydanArbedesi'" <<< "$badging"
           grep -F "launchable-activity: name='com.mukocode.arbede.MainActivity'" <<< "$badging"
           # Resolve the actual launcher resources, including paths renamed by AAPT.
           # Compare decoded pixels since PNG compression can change during packaging.
@@ -183,13 +183,22 @@ jobs:
             path=$(sed -n "s/^application-icon-$dpi:'\([^']*\)'$/\1/p" <<< "$badging")
             if [[ -z "$path" ]] ||
                ! unzip -p Arbede.apk "$path" > "$RUNNER_TEMP/launcher.png" ||
-               ! compare -metric AE "$icons/drawable-$density/icon.png" "$RUNNER_TEMP/launcher.png" null: 2>"$RUNNER_TEMP/icon-diff.txt"; then
+               ! compare -metric AE "$icons/mipmap-$density/ic_launcher.png" "$RUNNER_TEMP/launcher.png" null: 2>"$RUNNER_TEMP/icon-diff.txt"; then
               cat "$RUNNER_TEMP/icon-diff.txt" 2>/dev/null || true
               echo
-              echo "::error::Missing or incorrect Arbede launcher icon for $density ($path)"
+              echo "::error::Missing or incorrect MeydanArbedesi launcher icon for $density ($path)"
               exit 1
             fi
           done
+          adaptive=$(sed -n "s/^application-icon-65534:'\([^']*\)'$/\1/p" <<< "$sdk")
+          if [[ -z "$adaptive" ]]; then
+            echo "::error::Missing Adaptive Icon XML (application-icon-65534)"
+            exit 1
+          fi
+          res_dump=$("$aapt2" dump resources Arbede.apk)
+          grep -q 'mipmap/ic_launcher_foreground' <<< "$res_dump"
+          grep -q 'mipmap/ic_launcher_round' <<< "$res_dump"
+          grep -q 'color/ic_launcher_background' <<< "$res_dump"
           # AndroidData is copied verbatim. AAPT can rename and recompress the TV banner.
           unzip -p Arbede.apk assets/logo.png | cmp - "$icons/../icon.png"
           banner=$(sed -n "s/^application: .* banner='\([^']*\)'.*/\1/p" <<< "$badging")

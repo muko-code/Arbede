@@ -2,11 +2,13 @@ package com.mukocode.arbede;
 
 import android.app.AlertDialog;
 import android.content.pm.PackageManager;
+import android.graphics.Bitmap;
 import android.graphics.Typeface;
 import android.os.Build;
+import android.util.LruCache;
 import android.view.Gravity;
+import android.widget.Button;
 import android.widget.EditText;
-import android.widget.GridView;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
@@ -25,6 +27,9 @@ final class RoomPanel extends TacticalPanel {
     private ArenaCatalog catalog;
     private ArenaCatalog.TierProgress progress;
     private ArenaCatalog.TierArena selectedTier;
+    private final LruCache<String, Bitmap> thumbCache = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
+        @Override protected int sizeOf(String id, Bitmap bitmap) { return bitmap.getByteCount(); }
+    };
     private final Room classicRoom = new Room();
     private final Room creativeRoom = new Room();
     private final Room hostRoom = new Room();
@@ -56,29 +61,42 @@ final class RoomPanel extends TacticalPanel {
         else showSinglePlayer();
     }
 
+    private LinearLayout[] addCompactTabBar(LinearLayout root) {
+        LinearLayout tabBar = row();
+        tabBar.setPadding(dp(12), 0, dp(12), 0);
+        root.addView(tabBar, MATCH_PARENT, WRAP_CONTENT);
+
+        HorizontalScrollView leftScroll = new HorizontalScrollView(getContext());
+        leftScroll.setHorizontalScrollBarEnabled(false);
+        LinearLayout leftTabs = row();
+        leftScroll.addView(leftTabs, WRAP_CONTENT, WRAP_CONTENT);
+        tabBar.addView(leftScroll, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+
+        LinearLayout rightControls = row();
+        LinearLayout.LayoutParams rlp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        rlp.leftMargin = dp(8);
+        tabBar.addView(rightControls, rlp);
+
+        divider(root);
+        return new LinearLayout[]{leftTabs, rightControls};
+    }
+
     private void showSinglePlayer() {
         LinearLayout root = shell(R.string.menu_single, extras -> {
-            pillButton(extras, text(R.string.arb_normal_mode), !creativeMode, false, () -> {
+            pillButton(extras, text(R.string.arb_normal_mode), !creativeMode, true, () -> {
                 if (!creativeMode) return;
                 creativeMode = false;
                 display();
             });
-            pillButton(extras, text(R.string.arb_room), creativeMode, false, () -> {
+            pillButton(extras, text(R.string.arb_room), creativeMode, true, () -> {
                 if (creativeMode) return;
                 creativeMode = true;
                 display();
             });
-        });
+        }, topRight -> actionButton(topRight, text(R.string.arb_start_match), this::startSinglePlayer));
 
-        LinearLayout tabBar = row();
-        tabBar.setPadding(dp(16), dp(2), dp(16), 0);
-        root.addView(tabBar, MATCH_PARENT, WRAP_CONTENT);
-
-        LinearLayout leftTabs = row();
-        tabBar.addView(leftTabs, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-
-        LinearLayout rightControls = row();
-        tabBar.addView(rightControls, WRAP_CONTENT, WRAP_CONTENT);
+        LinearLayout[] bar = addCompactTabBar(root);
+        LinearLayout leftTabs = bar[0], rightControls = bar[1];
 
         if (creativeMode) {
             tabButton(leftTabs, text(R.string.arb_tab_maps), creativeTab == 0, () -> {
@@ -122,15 +140,13 @@ final class RoomPanel extends TacticalPanel {
                 });
             }
         }
-        divider(root);
 
         LinearLayout content = column();
         root.addView(content, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
-
-        Dock dock = addDock(root, "", text(R.string.arb_start_match), this::startSinglePlayer);
+        TextView summary = addSummaryStrip(root, "");
 
         if (catalog == null) {
-            mutedNote(content, text(R.string.arb_reading_maps)).setPadding(dp(18), dp(20), dp(18), dp(12));
+            mutedNote(content, text(R.string.arb_reading_maps)).setPadding(dp(16), dp(14), dp(16), dp(10));
             catalog(result -> {
                 catalog = result;
                 if (root.getParent() == chrome) display();
@@ -144,52 +160,54 @@ final class RoomPanel extends TacticalPanel {
                     creativeRoom.map = null;
                     display();
                 });
-                addMapGrid(content, creativeRoom, dock);
+                addMapGrid(content, creativeRoom, summary);
             } else {
-                addCreativeSettings(content, dock);
+                addCreativeSettings(content, summary);
             }
-            dock.summary.setText(creativeSummary());
+            summary.setText(creativeSummary());
         } else if (normalTab == 0) {
             if (progress == null) {
-                mutedNote(content, text(R.string.arb_reading_settings)).setPadding(dp(18), dp(20), dp(18), dp(12));
+                mutedNote(content, text(R.string.arb_reading_settings)).setPadding(dp(16), dp(14), dp(16), dp(10));
                 request(READ, ArenaCatalog.TierProgress.SCORE_KEYS, snapshot -> {
                     progress = new ArenaCatalog.TierProgress(snapshot);
                     tierSkill = progress.skill;
                     if (root.getParent() == chrome) display();
                 });
             } else {
-                addTierGrid(content, dock);
-                dock.summary.setText(tierSummary());
+                addTierGrid(content, summary);
+                summary.setText(tierSummary());
             }
         } else {
             if (classicSubTab == 0) {
                 LinearLayout filterRow = row();
-                filterRow.setPadding(dp(16), dp(8), dp(16), dp(2));
+                filterRow.setPadding(dp(12), dp(3), dp(12), dp(1));
                 content.addView(filterRow, MATCH_PARENT, WRAP_CONTENT);
                 addFilterPills(filterRow, mode -> {
                     classicRoom.map = null;
                     display();
                 });
-                addMapGrid(content, classicRoom, dock);
+                addMapGrid(content, classicRoom, summary);
             } else {
-                addClassicSettings(content, classicRoom, false, dock);
+                addClassicSettings(content, classicRoom, false, summary);
             }
-            dock.summary.setText(classicSummary(classicRoom, false));
+            summary.setText(classicSummary(classicRoom, false));
         }
     }
 
     private void showMultiplayer() {
-        LinearLayout root = shell(R.string.menu_multi, null);
+        Button[] topAction = new Button[1];
+        LinearLayout root = shell(R.string.menu_multi, null,
+                multiTab == 0 ? null : topRight -> {
+                    if (multiTab == 1) {
+                        topAction[0] = actionButton(topRight, text(R.string.arb_connect),
+                                () -> join(addressField == null ? "" : addressField.getText().toString()));
+                    } else {
+                        topAction[0] = actionButton(topRight, text(R.string.arb_start_host), this::startHost);
+                    }
+                });
 
-        LinearLayout tabBar = row();
-        tabBar.setPadding(dp(16), dp(2), dp(16), 0);
-        root.addView(tabBar, MATCH_PARENT, WRAP_CONTENT);
-
-        LinearLayout leftTabs = row();
-        tabBar.addView(leftTabs, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
-
-        LinearLayout rightControls = row();
-        tabBar.addView(rightControls, WRAP_CONTENT, WRAP_CONTENT);
+        LinearLayout[] bar = addCompactTabBar(root);
+        LinearLayout leftTabs = bar[0], rightControls = bar[1];
 
         Runnable captureHostName = () -> {
             if (hostNameField != null) hostName = hostNameField.getText().toString();
@@ -213,7 +231,6 @@ final class RoomPanel extends TacticalPanel {
             multiTab = 2;
             display();
         });
-        divider(root);
 
         LinearLayout content = column();
         root.addView(content, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
@@ -230,13 +247,12 @@ final class RoomPanel extends TacticalPanel {
             }
         } else if (multiTab == 1) {
             LinearLayout form = scrollBody(content);
-            form.setPadding(dp(20), dp(16), dp(20), dp(16));
+            form.setPadding(dp(18), dp(10), dp(18), dp(10));
             addressField = field(form, R.string.arb_address,
                     addressField == null ? "" : addressField.getText().toString());
-            addressField.setHint(R.string.arb_address_hint);
+            addressField.setHint(text(R.string.arb_address_hint));
             if (!allowed()) mutedNote(form, text(R.string.arb_no_permission));
-            addDock(root, text(R.string.arb_address_hint), text(R.string.arb_connect),
-                    () -> join(addressField.getText().toString()));
+            addSummaryStrip(root, text(R.string.arb_address_hint));
         } else {
             pillButton(rightControls, text(R.string.arb_tab_maps), hostSubTab == 0, true, () -> {
                 if (hostSubTab == 0) return;
@@ -250,15 +266,17 @@ final class RoomPanel extends TacticalPanel {
                 hostSubTab = 1;
                 display();
             });
-            Dock dock = addDock(root, "", text(R.string.arb_start_host), this::startHost);
+            TextView summary = addSummaryStrip(root, "");
             if (!allowed()) {
-                mutedNote(content, text(R.string.arb_no_permission)).setPadding(dp(18), dp(20), dp(18), dp(12));
-                dock.action.setEnabled(false);
-                dock.action.setAlpha(0.45f);
+                mutedNote(content, text(R.string.arb_no_permission)).setPadding(dp(16), dp(14), dp(16), dp(10));
+                if (topAction[0] != null) {
+                    topAction[0].setEnabled(false);
+                    topAction[0].setAlpha(0.45f);
+                }
                 return;
             }
             if (catalog == null) {
-                mutedNote(content, text(R.string.arb_reading_maps)).setPadding(dp(18), dp(20), dp(18), dp(12));
+                mutedNote(content, text(R.string.arb_reading_maps)).setPadding(dp(16), dp(14), dp(16), dp(10));
                 catalog(result -> {
                     catalog = result;
                     if (root.getParent() == chrome) display();
@@ -267,17 +285,17 @@ final class RoomPanel extends TacticalPanel {
             }
             if (hostSubTab == 0) {
                 LinearLayout filterRow = row();
-                filterRow.setPadding(dp(16), dp(8), dp(16), dp(2));
+                filterRow.setPadding(dp(12), dp(3), dp(12), dp(1));
                 content.addView(filterRow, MATCH_PARENT, WRAP_CONTENT);
                 addFilterPills(filterRow, mode -> {
                     hostRoom.map = null;
                     display();
                 });
-                addMapGrid(content, hostRoom, dock);
+                addMapGrid(content, hostRoom, summary);
             } else {
-                addClassicSettings(content, hostRoom, true, dock);
+                addClassicSettings(content, hostRoom, true, summary);
             }
-            dock.summary.setText(classicSummary(hostRoom, true));
+            summary.setText(classicSummary(hostRoom, true));
         }
     }
 
@@ -298,56 +316,36 @@ final class RoomPanel extends TacticalPanel {
         }
     }
 
-    private GridView createGrid(LinearLayout parent) {
-        GridView grid = new GridView(getContext());
-        grid.setNumColumns(ArenaCatalog.COLUMNS);
-        grid.setHorizontalSpacing(dp(12));
-        grid.setVerticalSpacing(dp(12));
-        grid.setPadding(dp(16), dp(12), dp(16), dp(12));
-        grid.setClipToPadding(false);
-        grid.setSelector(android.R.color.transparent);
-        TextView empty = mutedNote(parent, text(R.string.arb_no_maps));
-        empty.setGravity(Gravity.CENTER);
-        grid.setEmptyView(empty);
-        parent.addView(grid, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
-        return grid;
-    }
-
-    private void addMapGrid(LinearLayout parent, Room target, Dock dock) {
-        MapShelf shelf = new MapShelf(this, catalog);
+    private void addMapGrid(LinearLayout parent, Room target, TextView summary) {
+        MapShelf shelf = new MapShelf(this, catalog, thumbCache);
         target.map = shelf.filter(FILTER_MODES[filterIndex], target.map);
-        GridView grid = createGrid(parent);
-        grid.setAdapter(shelf);
-        grid.setOnItemClickListener((p, v, index, id) -> {
-            target.map = shelf.getItem(index).map;
+        parent.addView(shelf.createView(item -> {
+            target.map = item.map;
             shelf.select(target.map);
-            if (target == creativeRoom) dock.summary.setText(creativeSummary());
-            else dock.summary.setText(classicSummary(target, target == hostRoom));
-        });
+            if (target == creativeRoom) summary.setText(creativeSummary());
+            else summary.setText(classicSummary(target, target == hostRoom));
+        }), new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
     }
 
-    private void addTierGrid(LinearLayout parent, Dock dock) {
-        MapShelf shelf = new MapShelf(this, catalog);
+    private void addTierGrid(LinearLayout parent, TextView summary) {
+        MapShelf shelf = new MapShelf(this, catalog, thumbCache);
         selectedTier = shelf.loadTiers(progress, selectedTier == null ? null : selectedTier.map);
-        GridView grid = createGrid(parent);
-        grid.setAdapter(shelf);
-        grid.setOnItemClickListener((p, v, index, id) -> {
-            MapShelf.Item item = shelf.getItem(index);
+        parent.addView(shelf.createView(item -> {
             if (item.locked) {
                 message(R.string.arb_tier_locked_msg);
                 return;
             }
             selectedTier = item.tier;
             shelf.select(item.map);
-            dock.summary.setText(tierSummary());
-        });
+            summary.setText(tierSummary());
+        }), new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
     }
 
     private LinearLayout scrollBody(LinearLayout parent) {
         ScrollView scroll = new ScrollView(getContext());
         parent.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         LinearLayout body = column();
-        body.setPadding(dp(16), dp(10), dp(16), dp(16));
+        body.setPadding(dp(14), dp(8), dp(14), dp(10));
         scroll.addView(body, MATCH_PARENT, WRAP_CONTENT);
         return body;
     }
@@ -357,24 +355,24 @@ final class RoomPanel extends TacticalPanel {
         parent.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         LinearLayout grid = row();
         grid.setGravity(Gravity.TOP);
-        grid.setPadding(dp(18), dp(10), dp(18), dp(18));
+        grid.setPadding(dp(16), dp(8), dp(16), dp(12));
         scroll.addView(grid, MATCH_PARENT, WRAP_CONTENT);
 
         LinearLayout left = column();
         LinearLayout right = column();
         LinearLayout.LayoutParams lpLeft = new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1);
-        lpLeft.rightMargin = dp(16);
+        lpLeft.rightMargin = dp(14);
         LinearLayout.LayoutParams lpRight = new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1);
-        lpRight.leftMargin = dp(16);
+        lpRight.leftMargin = dp(14);
         grid.addView(left, lpLeft);
         grid.addView(right, lpRight);
         return new LinearLayout[]{left, right};
     }
 
-    private void addClassicSettings(LinearLayout parent, Room target, boolean isHost, Dock dock) {
+    private void addClassicSettings(LinearLayout parent, Room target, boolean isHost, TextView summary) {
         LinearLayout[] cols = twoColumnScroll(parent);
         LinearLayout left = cols[0], right = cols[1];
-        Runnable update = () -> dock.summary.setText(classicSummary(target, isHost));
+        Runnable update = () -> summary.setText(classicSummary(target, isHost));
 
         if (isHost) {
             hostNameField = field(left, R.string.arb_hostname, hostName);
@@ -394,13 +392,13 @@ final class RoomPanel extends TacticalPanel {
             update.run();
         });
 
-        int[] scoreLimits = getResources().getIntArray(R.array.arb_score_limits);
+        int[] scoreLimits = intArray(R.array.arb_score_limits);
         pillGroup(right, text(R.string.arb_score), formatLimits(scoreLimits, false),
                 indexOf(scoreLimits, target.score), i -> {
                     target.score = scoreLimits[i];
                     update.run();
                 });
-        int[] timeLimits = getResources().getIntArray(R.array.arb_time_limits);
+        int[] timeLimits = intArray(R.array.arb_time_limits);
         pillGroup(right, text(R.string.arb_minutes), formatLimits(timeLimits, true),
                 indexOf(timeLimits, target.minutes), i -> {
                     target.minutes = timeLimits[i];
@@ -408,10 +406,10 @@ final class RoomPanel extends TacticalPanel {
                 });
     }
 
-    private void addCreativeSettings(LinearLayout parent, Dock dock) {
+    private void addCreativeSettings(LinearLayout parent, TextView summary) {
         LinearLayout[] cols = twoColumnScroll(parent);
         LinearLayout left = cols[0], right = cols[1];
-        Runnable update = () -> dock.summary.setText(creativeSummary());
+        Runnable update = () -> summary.setText(creativeSummary());
 
         pillGroup(left, text(R.string.arb_mode), labels(R.array.arb_modes),
                 indexOf(Room.MODES, creativeRoom.mode), i -> {
@@ -427,13 +425,13 @@ final class RoomPanel extends TacticalPanel {
             creativeRoom.skill = i + 1;
             update.run();
         });
-        int[] scoreLimits = getResources().getIntArray(R.array.arb_score_limits);
+        int[] scoreLimits = intArray(R.array.arb_score_limits);
         pillGroup(left, text(R.string.arb_score), formatLimits(scoreLimits, false),
                 indexOf(scoreLimits, creativeRoom.score), i -> {
                     creativeRoom.score = scoreLimits[i];
                     update.run();
                 });
-        int[] timeLimits = getResources().getIntArray(R.array.arb_time_limits);
+        int[] timeLimits = intArray(R.array.arb_time_limits);
         pillGroup(left, text(R.string.arb_minutes), formatLimits(timeLimits, true),
                 indexOf(timeLimits, creativeRoom.minutes), i -> {
                     creativeRoom.minutes = timeLimits[i];
@@ -480,44 +478,46 @@ final class RoomPanel extends TacticalPanel {
         String tierName = "training".equals(selectedTier.special) ? text(R.string.arb_tier_training)
                 : "final".equals(selectedTier.special) ? text(R.string.arb_tier_final)
                 : text(R.string.arb_tier_label, selectedTier.tier + 1);
-        String skill = labels(R.array.arb_skills)[tierSkill - 1].toUpperCase(Locale.ROOT);
-        return tierName + "  •  " + selectedTier.title + "  •  " + skill;
+        String skill = labels(R.array.arb_skills)[tierSkill - 1].toUpperCase(locale());
+        return tierName + "  ·  " + selectedTier.title + "  ·  " + skill;
     }
 
     private String classicSummary(Room target, boolean isHost) {
+        Locale loc = locale();
         List<String> parts = new ArrayList<>();
         if (isHost) parts.add(text(R.string.arb_tab_host));
-        parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, target.mode)].toUpperCase(Locale.ROOT));
+        parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, target.mode)].toUpperCase(loc));
         parts.add(text(R.string.arb_bots_short, target.bots));
-        parts.add(labels(R.array.arb_skills)[target.skill - 1].toUpperCase(Locale.ROOT));
-        parts.add(target.score == 0 ? text(R.string.arb_unlimited).toUpperCase(Locale.ROOT)
+        parts.add(labels(R.array.arb_skills)[target.skill - 1].toUpperCase(loc));
+        parts.add(target.score == 0 ? text(R.string.arb_unlimited).toUpperCase(loc)
                 : text(R.string.arb_score_short, target.score));
-        parts.add(target.minutes == 0 ? text(R.string.arb_unlimited).toUpperCase(Locale.ROOT)
+        parts.add(target.minutes == 0 ? text(R.string.arb_unlimited).toUpperCase(loc)
                 : text(R.string.arb_minutes_short, target.minutes));
-        return String.join("  •  ", parts);
+        return String.join("  ·  ", parts);
     }
 
     private String creativeSummary() {
+        Locale loc = locale();
         List<String> parts = new ArrayList<>();
         parts.add(text(R.string.arb_room));
         parts.add(text(R.string.arb_bots_short, creativeRoom.bots));
-        if (creativeRoom.god) parts.add(text(R.string.arb_creative_god).toUpperCase(Locale.ROOT));
-        if (creativeRoom.noclip) parts.add(text(R.string.arb_creative_noclip).toUpperCase(Locale.ROOT));
-        if (creativeRoom.giveAll) parts.add(text(R.string.arb_creative_weapons).toUpperCase(Locale.ROOT));
+        if (creativeRoom.god) parts.add(text(R.string.arb_creative_god).toUpperCase(loc));
+        if (creativeRoom.noclip) parts.add(text(R.string.arb_creative_noclip).toUpperCase(loc));
+        if (creativeRoom.giveAll) parts.add(text(R.string.arb_creative_weapons).toUpperCase(loc));
         if (creativeRoom.gravity == Room.GRAVITY_LOW) parts.add(text(R.string.arb_gravity_low_tag));
         else if (creativeRoom.gravity == Room.GRAVITY_HIGH) parts.add(text(R.string.arb_gravity_high_tag));
         if (creativeRoom.speed == Room.SPEED_FAST) parts.add(text(R.string.arb_speed_fast_tag));
         else if (creativeRoom.speed == Room.SPEED_SUPER) parts.add(text(R.string.arb_speed_super_tag));
         if (parts.size() == 2)
-            parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, creativeRoom.mode)].toUpperCase(Locale.ROOT));
-        return String.join("  •  ", parts);
+            parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, creativeRoom.mode)].toUpperCase(loc));
+        return String.join("  ·  ", parts);
     }
 
     private void confirmReset() {
         new AlertDialog.Builder(getContext())
-                .setTitle(R.string.arb_reset_progress)
-                .setMessage(R.string.arb_reset_confirm)
-                .setPositiveButton(R.string.arb_reset_progress, (d, which) -> {
+                .setTitle(text(R.string.arb_reset_progress))
+                .setMessage(text(R.string.arb_reset_confirm))
+                .setPositiveButton(text(R.string.arb_reset_progress), (d, which) -> {
                     if (touch.send(APPLY, Room.resetProgress()) == 0) {
                         message(R.string.arb_engine_busy);
                         return;
@@ -527,7 +527,7 @@ final class RoomPanel extends TacticalPanel {
                     message(R.string.arb_reset_done);
                     postDelayed(this::display, 120);
                 })
-                .setNegativeButton(R.string.arb_cancel, null)
+                .setNegativeButton(text(R.string.arb_cancel), null)
                 .show();
     }
 
@@ -633,7 +633,7 @@ final class RoomPanel extends TacticalPanel {
         card.addView(info, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
 
         TextView joinLabel = new TextView(getContext());
-        joinLabel.setText(text(R.string.arb_join).toUpperCase(Locale.ROOT));
+        joinLabel.setText(text(R.string.arb_join).toUpperCase(locale()));
         joinLabel.setTextColor(AMBER);
         joinLabel.setTextSize(12.5f);
         joinLabel.setTypeface(Typeface.DEFAULT_BOLD);

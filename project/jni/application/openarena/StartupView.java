@@ -48,10 +48,11 @@ final class StartupView extends LinearLayout {
             start.run();
             return;
         }
+        android.content.res.Resources res = ArbedeLocale.resources(getContext());
         AlertDialog dialog = new AlertDialog.Builder(getContext())
-                .setTitle(R.string.menu_crash).setMessage(trace).setCancelable(false)
-                .setNeutralButton(R.string.menu_copy, null)
-                .setPositiveButton(R.string.menu_continue, (d, which) -> {
+                .setTitle(res.getString(R.string.menu_crash)).setMessage(trace).setCancelable(false)
+                .setNeutralButton(res.getString(R.string.menu_copy), null)
+                .setPositiveButton(res.getString(R.string.menu_continue), (d, which) -> {
                     report.clear();
                     start.run();
                 }).show();
@@ -62,13 +63,13 @@ final class StartupView extends LinearLayout {
             try {
                 ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
                 if (clipboard != null) {
-                    clipboard.setPrimaryClip(ClipData.newPlainText(getResources().getString(R.string.menu_brand), trace));
+                    clipboard.setPrimaryClip(ClipData.newPlainText(res.getString(R.string.menu_brand), trace));
                     result = R.string.menu_copied;
                 }
             } catch (SecurityException denied) {
                 // The report remains selectable.
             }
-            Toast.makeText(getContext(), result, Toast.LENGTH_SHORT).show();
+            Toast.makeText(getContext(), res.getString(result), Toast.LENGTH_SHORT).show();
         });
     }
 }
