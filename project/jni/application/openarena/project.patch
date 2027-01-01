@@ -1,11 +1,13 @@
 --- a/project/AndroidManifest.xml
 +++ b/project/AndroidManifest.xml
-@@ -7,3 +7,5 @@
+@@ -7,3 +7,6 @@
  >
 +	<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
  	<application android:label="@string/app_name"
 +				 android:name=".ArbedeApplication"
- 				 android:icon="@drawable/icon"
+-				 android:icon="@drawable/icon"
++				 android:icon="@mipmap/ic_launcher"
++				 android:roundIcon="@mipmap/ic_launcher_round"
 @@ -16,10 +18,11 @@
  	>
  		<activity android:name="MainActivity"

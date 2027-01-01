@@ -7,6 +7,7 @@ enum { CA_DISCONNECTED, CA_CONNECTING_NAT, CA_LOADING, CA_PRIMED, CA_ACTIVE, KEY
 typedef struct { int adr; char hostName[48], mapName[48]; } serverInfo_t;
 static struct { int numlocalservers; serverInfo_t localServers[2]; } cls;
 static struct { int state; } clc;
+static struct { struct { int valid; struct { int pm_type; int persistant[16]; } ps; } snap; } cl;
 static struct { int integer; } server, *com_sv_running = &server;
 static int uivm = 1, catcher = KEYCATCH_UI, resumed, top;
 static char queued[4096];
@@ -32,6 +33,7 @@ static void request(int page, int action) {
 
 int main(void) {
     Java_com_mukocode_arbede_TouchOverlay_safeTop(NULL, NULL, 88);
+    assert(Java_com_mukocode_arbede_TouchOverlay_hasStats(NULL, NULL) == JNI_FALSE);
     request(MENU_HOME, MENU_READ);
     assert(top == 88);
     assert(ARBEDE_STEP > ARBEDE_TEXT + 2);
@@ -103,4 +105,40 @@ int main(void) {
     catcher = 0;
     Arbede_MenuFrame(MENU_HOME);
     assert(!Java_com_mukocode_arbede_TouchOverlay_menuPage(NULL, NULL));
+
+    // Real match stat tracking: intermission win, no double-count, spectator ignore, mid-match disconnect.
+    clc.state = CA_ACTIVE;
+    cl.snap.valid = 1;
+    cl.snap.ps.pm_type = 0;
+    cl.snap.ps.persistant[ARB_PERS_TEAM] = ARB_TEAM_SPECTATOR;
+    cl.snap.ps.persistant[ARB_PERS_SCORE] = 99;
+    cl.snap.ps.persistant[ARB_PERS_KILLED] = 2;
+    Arbede_MenuFrame(0);
+    assert(!statLiveActive && Java_com_mukocode_arbede_TouchOverlay_hasStats(NULL, NULL) == JNI_FALSE);
+
+    cl.snap.ps.persistant[ARB_PERS_TEAM] = 0;
+    cl.snap.ps.persistant[ARB_PERS_SCORE] = 15;
+    cl.snap.ps.persistant[ARB_PERS_KILLED] = 4;
+    cl.snap.ps.persistant[ARB_PERS_RANK] = 0;
+    Arbede_MenuFrame(0);
+    assert(statLiveActive && !statLiveReported);
+    cl.snap.ps.pm_type = ARB_PM_INTERMISSION;
+    Arbede_MenuFrame(0);
+    Arbede_MenuFrame(0); // repeated intermission frames must not double-count
+    assert(Java_com_mukocode_arbede_TouchOverlay_hasStats(NULL, NULL) == JNI_TRUE);
+    assert(statPendingMatches == 1 && statPendingWins == 1 && statPendingScore == 15
+            && statPendingDeaths == 4 && statPendingBest == 15);
+
+    // Next match starts (leaves intermission), then disconnects mid-match.
+    cl.snap.ps.pm_type = 0;
+    cl.snap.ps.persistant[ARB_PERS_SCORE] = 7;
+    cl.snap.ps.persistant[ARB_PERS_KILLED] = 9;
+    cl.snap.ps.persistant[ARB_PERS_RANK] = 2;
+    Arbede_MenuFrame(0);
+    assert(!statLiveReported);
+    clc.state = CA_DISCONNECTED;
+    cl.snap.valid = 0;
+    Arbede_MenuFrame(0);
+    assert(statPendingMatches == 2 && statPendingWins == 1 && statPendingScore == 22
+            && statPendingDeaths == 13 && statPendingBest == 15 && !statLiveActive);
 }

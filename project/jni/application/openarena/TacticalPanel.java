@@ -1,8 +1,11 @@
 package com.mukocode.arbede;
 
 import android.app.Dialog;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
+import android.content.Intent;
 import android.content.res.ColorStateList;
+import android.content.res.Resources;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -14,6 +17,7 @@ import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
+import android.net.Uri;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
@@ -33,6 +37,7 @@ import android.widget.Toast;
 
 import java.io.File;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -52,12 +57,15 @@ abstract class TacticalPanel extends FrameLayout {
     final MenuState state;
     final Runnable close;
     final ExecutorService worker = Executors.newSingleThreadExecutor();
+    private Resources localized;
     private int query;
 
     static Dialog show(MainActivity host, TouchOverlay touch, MenuState state, Runnable done) {
         Dialog dialog = new Dialog(host, R.style.ArbedeTheme);
         TacticalPanel panel = state.panel == SINGLE || state.panel == MULTI || state.panel == HOST
                 ? new RoomPanel(host, touch, state, dialog::dismiss)
+                : state.panel == CAREER || state.panel == ABOUT
+                ? new InfoPanel(host, touch, state, dialog::dismiss)
                 : new ControlPanel(host, touch, state, dialog::dismiss);
         dialog.setContentView(panel);
         dialog.setOnDismissListener(ignored -> done.run());
@@ -86,12 +94,17 @@ abstract class TacticalPanel extends FrameLayout {
         this.touch = touch;
         this.state = state;
         this.close = close;
+        this.localized = ArbedeLocale.resources(context);
         chrome = new FrameLayout(context);
         addView(chrome, MATCH_PARENT, MATCH_PARENT);
         setClickable(true);
     }
 
     abstract void display();
+
+    void reloadLocale() {
+        localized = ArbedeLocale.resources(getContext());
+    }
 
     void back() {
         state.back();
@@ -141,11 +154,27 @@ abstract class TacticalPanel extends FrameLayout {
         return insets;
     }
 
-    String text(int id) { return getResources().getString(id); }
-    String text(int id, Object... args) { return getResources().getString(id, args); }
-    String[] labels(int id) { return getResources().getStringArray(id); }
+    String text(int id) { return localized.getString(id); }
+    String text(int id, Object... args) { return localized.getString(id, args); }
+    String[] labels(int id) { return localized.getStringArray(id); }
+    int[] intArray(int id) { return localized.getIntArray(id); }
+    Locale locale() { return ArbedeLocale.locale(getContext()); }
     int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
-    void message(int id) { Toast.makeText(getContext(), id, Toast.LENGTH_SHORT).show(); }
+    void message(int id) { Toast.makeText(getContext(), text(id), Toast.LENGTH_SHORT).show(); }
+
+    static void openUrl(Context context, String url, String errorText) {
+        try {
+            Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            context.startActivity(intent);
+        } catch (ActivityNotFoundException | SecurityException unavailable) {
+            Toast.makeText(context, errorText, Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    void openUrl(String url) {
+        openUrl(getContext(), url, text(R.string.menu_browser_error));
+    }
 
     final class PillDrawable extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);

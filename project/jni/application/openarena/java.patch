@@ -227,31 +227,38 @@
 +		}
  		super.onPause();
  	}
-@@ -518,6 +423,6 @@
+@@ -518,6 +423,9 @@
  		if( mGLView != null )
  		{
++			mGLView.onResume();
 +			mGLView.touch.setResumed(true);
++			mGLView.touch.syncAfterResume();
++			mGLView.requestRender();
  			DimSystemStatusBar.dim(_videoLayout, getWindow());
 -			mGLView.onResume();
  		}
  		else
-@@ -533,5 +438,4 @@
+@@ -533,5 +441,4 @@
  			}
  		}
 -		_isPaused = false;
  		// Nvidia is too smart to use Samsung's stylus API, obviously they need their own method to enable hover events
  		Intent i = new Intent("com.nvidia.intent.action.ENABLE_STYLUS");
-@@ -543,6 +447,11 @@
+@@ -543,6 +450,15 @@
  	public void onWindowFocusChanged (boolean hasFocus) {
  		super.onWindowFocusChanged(hasFocus);
 -		if (hasFocus && mGLView != null && !_isPaused)
 +		// A screenshot or system panel can take focus while the game stays visible.
 +		if( mGLView == null || _isPaused )
 +			return;
-+		if( hasFocus )
++		if( hasFocus ) {
++			if (resumed && mAudioThread != null) mAudioThread.foreground(true);
++			mGLView.requestRender();
++			mGLView.touch.syncAfterResume();
  			DimSystemStatusBar.dim(_videoLayout, getWindow());
-+		else
++		} else {
 +			mGLView.releaseInputs();
++		}
  	}
  
 @@ -578,9 +487,16 @@

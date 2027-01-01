@@ -22,7 +22,7 @@ import static com.mukocode.arbede.MenuState.*;
 final class ControlPanel extends TacticalPanel {
     private final SharedPreferences prefs;
     private final ControlConfig draft;
-    private final String[] names;
+    private String[] names;
     private Draft values;
     private HudEditor editor;
     private ControlConfig layout;
@@ -43,6 +43,8 @@ final class ControlPanel extends TacticalPanel {
     }
 
     @Override void display() {
+        reloadLocale();
+        names = labels(R.array.arb_control_names);
         if (state.panel == EDITOR) {
             edit();
             return;
@@ -111,8 +113,8 @@ final class ControlPanel extends TacticalPanel {
 
     private void updateApply() {
         boolean restart = values.restartNeeded();
-        dock.action.setText(restart ? R.string.arb_restart_video : R.string.arb_apply);
-        dock.summary.setText(restart ? R.string.arb_settings_restart_note : R.string.arb_settings_ready);
+        dock.action.setText(text(restart ? R.string.arb_restart_video : R.string.arb_apply));
+        dock.summary.setText(text(restart ? R.string.arb_settings_restart_note : R.string.arb_settings_ready));
     }
 
     private void showTab() {
@@ -159,6 +161,24 @@ final class ControlPanel extends TacticalPanel {
                 divider(content);
                 flag(DOWNLOAD, R.string.arb_download);
                 flag(DELAG, R.string.arb_delag);
+                divider(content);
+                int langIndex = ArbedeLocale.EN.equals(ArbedeLocale.load(getContext())) ? 1 : 0;
+                pillGroup(content, text(R.string.arb_language), labels(R.array.arb_languages), langIndex, idx -> {
+                    String nextLang = idx == 1 ? ArbedeLocale.EN : ArbedeLocale.TR;
+                    if (nextLang.equals(ArbedeLocale.load(getContext()))) return;
+                    if (player != null) values.put(PLAYER, player.getText().toString());
+                    ArbedeLocale.save(getContext(), nextLang);
+                    reloadLocale();
+                    touch.menu.reloadStrings();
+                    display();
+                });
+                LinearLayout aboutRow = row();
+                aboutRow.setPadding(0, dp(6), 0, dp(6));
+                content.addView(aboutRow, MATCH_PARENT, WRAP_CONTENT);
+                pillButton(aboutRow, text(R.string.arb_open_about), false, false, () -> {
+                    close.run();
+                    touch.post(() -> touch.menu.open(ABOUT));
+                });
                 break;
         }
     }

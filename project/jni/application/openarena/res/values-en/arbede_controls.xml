@@ -1,0 +1,33 @@
+<resources>
+    <string name="arb_camera">CAMERA</string>
+    <string name="arb_sensitivity_x">X sensitivity</string>
+    <string name="arb_sensitivity_y">Y sensitivity</string>
+    <string name="arb_invert_y">Invert Y axis</string>
+    <string name="arb_accel">Turn acceleration  ·  Constant speed when off</string>
+    <string name="arb_gain">Acceleration gain</string>
+    <string name="arb_zoom">Zoom sensitivity scale</string>
+    <string name="arb_movement">MOVEMENT &amp; FIRE</string>
+    <string name="arb_floating">Floating joystick  ·  Fixed when off</string>
+    <string name="arb_deadzone">Inner deadzone</string>
+    <string name="arb_left_fire">Left fire button</string>
+    <string name="arb_gyro">GYROSCOPE</string>
+    <string name="arb_missing_gyro">No gyroscope sensor found on this device.</string>
+    <string name="arb_gyro_x">Gyro X</string>
+    <string name="arb_gyro_y">Gyro Y</string>
+    <string name="arb_invert_gx">Invert Gyro X</string>
+    <string name="arb_invert_gy">Invert Gyro Y</string>
+    <string name="arb_toolbar">Move toolbar</string>
+    <string name="arb_standard">2-Finger · Standard</string>
+    <string name="arb_claw">4-Finger · Claw</string>
+    <string name="arb_defaults">Reset Defaults</string>
+    <string name="arb_size">Size</string>
+    <string name="arb_opacity">Opacity</string>
+    <string-array name="arb_control_names">
+        <item>Right fire</item><item>Jump</item><item>Crouch</item><item>Zoom</item>
+        <item>Scoreboard</item><item>Prev weapon</item><item>Next weapon</item><item>Pause</item>
+        <item>Left fire</item><item>Joystick</item><item>Settings</item>
+    </string-array>
+    <string-array name="arb_gyro_modes">
+        <item>Off</item><item>Always on</item><item>While firing or zooming</item>
+    </string-array>
+</resources>

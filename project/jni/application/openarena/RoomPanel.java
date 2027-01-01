@@ -250,7 +250,7 @@ final class RoomPanel extends TacticalPanel {
             form.setPadding(dp(18), dp(10), dp(18), dp(10));
             addressField = field(form, R.string.arb_address,
                     addressField == null ? "" : addressField.getText().toString());
-            addressField.setHint(R.string.arb_address_hint);
+            addressField.setHint(text(R.string.arb_address_hint));
             if (!allowed()) mutedNote(form, text(R.string.arb_no_permission));
             addSummaryStrip(root, text(R.string.arb_address_hint));
         } else {
@@ -392,13 +392,13 @@ final class RoomPanel extends TacticalPanel {
             update.run();
         });
 
-        int[] scoreLimits = getResources().getIntArray(R.array.arb_score_limits);
+        int[] scoreLimits = intArray(R.array.arb_score_limits);
         pillGroup(right, text(R.string.arb_score), formatLimits(scoreLimits, false),
                 indexOf(scoreLimits, target.score), i -> {
                     target.score = scoreLimits[i];
                     update.run();
                 });
-        int[] timeLimits = getResources().getIntArray(R.array.arb_time_limits);
+        int[] timeLimits = intArray(R.array.arb_time_limits);
         pillGroup(right, text(R.string.arb_minutes), formatLimits(timeLimits, true),
                 indexOf(timeLimits, target.minutes), i -> {
                     target.minutes = timeLimits[i];
@@ -425,13 +425,13 @@ final class RoomPanel extends TacticalPanel {
             creativeRoom.skill = i + 1;
             update.run();
         });
-        int[] scoreLimits = getResources().getIntArray(R.array.arb_score_limits);
+        int[] scoreLimits = intArray(R.array.arb_score_limits);
         pillGroup(left, text(R.string.arb_score), formatLimits(scoreLimits, false),
                 indexOf(scoreLimits, creativeRoom.score), i -> {
                     creativeRoom.score = scoreLimits[i];
                     update.run();
                 });
-        int[] timeLimits = getResources().getIntArray(R.array.arb_time_limits);
+        int[] timeLimits = intArray(R.array.arb_time_limits);
         pillGroup(left, text(R.string.arb_minutes), formatLimits(timeLimits, true),
                 indexOf(timeLimits, creativeRoom.minutes), i -> {
                     creativeRoom.minutes = timeLimits[i];
@@ -478,44 +478,46 @@ final class RoomPanel extends TacticalPanel {
         String tierName = "training".equals(selectedTier.special) ? text(R.string.arb_tier_training)
                 : "final".equals(selectedTier.special) ? text(R.string.arb_tier_final)
                 : text(R.string.arb_tier_label, selectedTier.tier + 1);
-        String skill = labels(R.array.arb_skills)[tierSkill - 1].toUpperCase(Locale.ROOT);
+        String skill = labels(R.array.arb_skills)[tierSkill - 1].toUpperCase(locale());
         return tierName + "  ·  " + selectedTier.title + "  ·  " + skill;
     }
 
     private String classicSummary(Room target, boolean isHost) {
+        Locale loc = locale();
         List<String> parts = new ArrayList<>();
         if (isHost) parts.add(text(R.string.arb_tab_host));
-        parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, target.mode)].toUpperCase(Locale.ROOT));
+        parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, target.mode)].toUpperCase(loc));
         parts.add(text(R.string.arb_bots_short, target.bots));
-        parts.add(labels(R.array.arb_skills)[target.skill - 1].toUpperCase(Locale.ROOT));
-        parts.add(target.score == 0 ? text(R.string.arb_unlimited).toUpperCase(Locale.ROOT)
+        parts.add(labels(R.array.arb_skills)[target.skill - 1].toUpperCase(loc));
+        parts.add(target.score == 0 ? text(R.string.arb_unlimited).toUpperCase(loc)
                 : text(R.string.arb_score_short, target.score));
-        parts.add(target.minutes == 0 ? text(R.string.arb_unlimited).toUpperCase(Locale.ROOT)
+        parts.add(target.minutes == 0 ? text(R.string.arb_unlimited).toUpperCase(loc)
                 : text(R.string.arb_minutes_short, target.minutes));
         return String.join("  ·  ", parts);
     }
 
     private String creativeSummary() {
+        Locale loc = locale();
         List<String> parts = new ArrayList<>();
         parts.add(text(R.string.arb_room));
         parts.add(text(R.string.arb_bots_short, creativeRoom.bots));
-        if (creativeRoom.god) parts.add(text(R.string.arb_creative_god).toUpperCase(Locale.ROOT));
-        if (creativeRoom.noclip) parts.add(text(R.string.arb_creative_noclip).toUpperCase(Locale.ROOT));
-        if (creativeRoom.giveAll) parts.add(text(R.string.arb_creative_weapons).toUpperCase(Locale.ROOT));
+        if (creativeRoom.god) parts.add(text(R.string.arb_creative_god).toUpperCase(loc));
+        if (creativeRoom.noclip) parts.add(text(R.string.arb_creative_noclip).toUpperCase(loc));
+        if (creativeRoom.giveAll) parts.add(text(R.string.arb_creative_weapons).toUpperCase(loc));
         if (creativeRoom.gravity == Room.GRAVITY_LOW) parts.add(text(R.string.arb_gravity_low_tag));
         else if (creativeRoom.gravity == Room.GRAVITY_HIGH) parts.add(text(R.string.arb_gravity_high_tag));
         if (creativeRoom.speed == Room.SPEED_FAST) parts.add(text(R.string.arb_speed_fast_tag));
         else if (creativeRoom.speed == Room.SPEED_SUPER) parts.add(text(R.string.arb_speed_super_tag));
         if (parts.size() == 2)
-            parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, creativeRoom.mode)].toUpperCase(Locale.ROOT));
+            parts.add(labels(R.array.arb_modes)[indexOf(Room.MODES, creativeRoom.mode)].toUpperCase(loc));
         return String.join("  ·  ", parts);
     }
 
     private void confirmReset() {
         new AlertDialog.Builder(getContext())
-                .setTitle(R.string.arb_reset_progress)
-                .setMessage(R.string.arb_reset_confirm)
-                .setPositiveButton(R.string.arb_reset_progress, (d, which) -> {
+                .setTitle(text(R.string.arb_reset_progress))
+                .setMessage(text(R.string.arb_reset_confirm))
+                .setPositiveButton(text(R.string.arb_reset_progress), (d, which) -> {
                     if (touch.send(APPLY, Room.resetProgress()) == 0) {
                         message(R.string.arb_engine_busy);
                         return;
@@ -525,7 +527,7 @@ final class RoomPanel extends TacticalPanel {
                     message(R.string.arb_reset_done);
                     postDelayed(this::display, 120);
                 })
-                .setNegativeButton(R.string.arb_cancel, null)
+                .setNegativeButton(text(R.string.arb_cancel), null)
                 .show();
     }
 
@@ -631,7 +633,7 @@ final class RoomPanel extends TacticalPanel {
         card.addView(info, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
 
         TextView joinLabel = new TextView(getContext());
-        joinLabel.setText(text(R.string.arb_join).toUpperCase(Locale.ROOT));
+        joinLabel.setText(text(R.string.arb_join).toUpperCase(locale()));
         joinLabel.setTextColor(AMBER);
         joinLabel.setTextSize(12.5f);
         joinLabel.setTypeface(Typeface.DEFAULT_BOLD);

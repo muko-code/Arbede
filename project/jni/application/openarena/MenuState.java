@@ -5,7 +5,7 @@ final class MenuState {
     static final int LOADING = 0, HOME = 1, PAUSE = 2, LEGACY = 3, GAME = 4, JOINING = 5, MAP_LOADING = 6;
     static final int SINGLE = 1, MULTI = 2, OPTIONS = 3, QUIT = 4, RESUME = 5, RESTART = 6,
             LEAVE = 7, START = 8, SCAN = 9, SERVERS = 10, READ = 11, APPLY = 12,
-            EDITOR = 13, HOST = 14, CONTROLS = 15;
+            EDITOR = 13, HOST = 14, CONTROLS = 15, CAREER = 16, ABOUT = 17;
     private static final int[] CANCEL_ITEMS = {LEAVE};
     private static final int[] MAIN_ITEMS = {SINGLE, MULTI, OPTIONS, QUIT};
     private static final int[] PAUSE_ITEMS = {RESUME, OPTIONS, EDITOR, RESTART, LEAVE};

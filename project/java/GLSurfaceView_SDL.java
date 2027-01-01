@@ -908,47 +908,47 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 			mEglSurface = null;
 		}
 
+		public boolean hasContext() {
+			return mEgl != null && mEglDisplay != null && mEglDisplay != EGL10.EGL_NO_DISPLAY
+					&& mEglContext != null && mEglContext != EGL10.EGL_NO_CONTEXT;
+		}
+
+		public void destroySurface() {
+			if (mEgl != null && mEglDisplay != null && mEglSurface != null) {
+				mEgl.eglMakeCurrent(mEglDisplay, EGL10.EGL_NO_SURFACE,
+						EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT);
+				mEgl.eglDestroySurface(mEglDisplay, mEglSurface);
+				mEglSurface = null;
+			}
+		}
+
 		/*
 		 * React to the creation of a new surface by creating and returning an
 		 * OpenGL interface that renders to that surface.
 		 */
 		public GL createSurface(SurfaceHolder holder) {
-			Log.v("SDL", "GLSurfaceView_SDL::EglHelper::createSurface(): creating GL context");
-			/*
-			 *	The window size has changed, so we need to create a new
-			 *	surface.
-			 */
-			if (mEglSurface != null) {
-
-				/*
-				 * Unbind and destroy the old EGL surface, if
-				 * there is one.
-				 */
-				mEgl.eglMakeCurrent(mEglDisplay, EGL10.EGL_NO_SURFACE,
-						EGL10.EGL_NO_SURFACE, EGL10.EGL_NO_CONTEXT);
-				mEgl.eglDestroySurface(mEglDisplay, mEglSurface);
+			Log.v("SDL", "GLSurfaceView_SDL::EglHelper::createSurface(): binding EGL surface");
+			if (!hasContext() || holder == null) {
+				return null;
 			}
+			destroySurface();
 
-			/*
-			 * Create an EGL surface we can render into.
-			 */
-			/*
-			// This does not have any effect on Galaxy Note
-			int [] attribList = new int[4];
-			attribList[0] = mEgl.EGL_RENDER_BUFFER;
-			attribList[1] = mEgl.EGL_SINGLE_BUFFER;
-			attribList[2] = mEgl.EGL_NONE;
-			attribList[3] = mEgl.EGL_NONE;
-			*/
 			mEglSurface = mEgl.eglCreateWindowSurface(mEglDisplay,
 					mEglConfig, holder, null);
+			if (mEglSurface == null || mEglSurface == EGL10.EGL_NO_SURFACE) {
+				int err = mEgl.eglGetError();
+				Log.w("SDL", "GLSurfaceView_SDL::EglHelper::createSurface(): eglCreateWindowSurface failed, error: 0x" + Integer.toHexString(err));
+				mEglSurface = null;
+				return null;
+			}
 
-			/*
-			 * Before we can issue GL commands, we need to make sure
-			 * the context is current and bound to a surface.
-			 */
-			mEgl.eglMakeCurrent(mEglDisplay, mEglSurface, mEglSurface,
-					mEglContext);
+			if (!mEgl.eglMakeCurrent(mEglDisplay, mEglSurface, mEglSurface,
+					mEglContext)) {
+				int err = mEgl.eglGetError();
+				Log.w("SDL", "GLSurfaceView_SDL::EglHelper::createSurface(): eglMakeCurrent failed, error: 0x" + Integer.toHexString(err));
+				destroySurface();
+				return null;
+			}
 
 			GL gl = mEglContext.getGL();
 			if (mGLWrapper != null) {
@@ -960,34 +960,33 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 
 		/**
 		 * Display the current render surface.
-		 * @return false if the context has been lost.
+		 * @return false if the surface or context was lost.
 		 */
 		public boolean swap() {
-			mEgl.eglSwapBuffers(mEglDisplay, mEglSurface);
-
-			/*
-			 * Always check for EGL_CONTEXT_LOST, which means the context
-			 * and all associated data were lost (For instance because
-			 * the device went to sleep). We need to sleep until we
-			 * get a new surface.
-			 */
-			return mEgl.eglGetError() != EGL11.EGL_CONTEXT_LOST;
+			if (!hasContext() || mEglSurface == null || mEglSurface == EGL10.EGL_NO_SURFACE) {
+				return false;
+			}
+			if (!mEgl.eglSwapBuffers(mEglDisplay, mEglSurface)) {
+				int err = mEgl.eglGetError();
+				Log.w("SDL", "GLSurfaceView_SDL::EglHelper::swap(): eglSwapBuffers failed, error: 0x" + Integer.toHexString(err));
+				return false;
+			}
+			int err = mEgl.eglGetError();
+			if (err != EGL10.EGL_SUCCESS) {
+				Log.w("SDL", "GLSurfaceView_SDL::EglHelper::swap(): EGL error after swap: 0x" + Integer.toHexString(err));
+				return false;
+			}
+			return true;
 		}
 
 		public void finish() {
 			Log.v("SDL", "GLSurfaceView_SDL::EglHelper::finish(): destroying GL context");
-			if (mEglSurface != null) {
-				mEgl.eglMakeCurrent(mEglDisplay, EGL10.EGL_NO_SURFACE,
-						EGL10.EGL_NO_SURFACE,
-						EGL10.EGL_NO_CONTEXT);
-				mEgl.eglDestroySurface(mEglDisplay, mEglSurface);
-				mEglSurface = null;
-			}
-			if (mEglContext != null) {
+			destroySurface();
+			if (mEgl != null && mEglContext != null) {
 				mEgl.eglDestroyContext(mEglDisplay, mEglContext);
 				mEglContext = null;
 			}
-			if (mEglDisplay != null) {
+			if (mEgl != null && mEglDisplay != null) {
 				mEgl.eglTerminate(mEglDisplay);
 				mEglDisplay = null;
 			}
@@ -1065,25 +1064,26 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 			boolean tellRendererSurfaceCreated = false;
 			boolean tellRendererSurfaceChanged = false;
 
-			while(true) { // Loop until we're re-created GL context and successfully called swap()
+			while(true) { // Loop until we're re-created GL surface/context and successfully called swap()
 
 				int w, h;
-				boolean changed = false;
+				boolean needSurface = false;
 				synchronized (this) {
-					if (mPaused) {
-						mRenderer.onSurfaceDestroyed();
-						mEglHelper.finish();
-						mNeedStart = true;
+					if (mPaused || !mHasSurface) {
+						// Release only the window surface while preserving EGLContext so textures survive normal backgrounding.
+						if (mEglHelper.mEglSurface != null) {
+							mEglHelper.destroySurface();
+							mSurfaceChanged = true;
+						}
 						if( Globals.NonBlockingSwapBuffers )
 							return false;
 					}
 				}
 				while (needToWait()) {
-					//Log.v("SDL", "GLSurfaceView_SDL::run(): paused");
 					synchronized(this) {
 						try
 						{
-							wait(500);
+							wait(250);
 						}
 						catch(InterruptedException e)
 						{
@@ -1095,20 +1095,38 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 				synchronized (this) {
 					if (mDone)
 						return false;
-					// changed = mSizeChanged;
 					w = mWidth;
 					h = mHeight;
+					needSurface = mSurfaceChanged || mEglHelper.mEglSurface == null;
 					mSizeChanged = false;
 					mRequestRender = false;
 				}
-				if (mNeedStart) {
+				if (mNeedStart || !mEglHelper.hasContext()) {
+					mEglHelper.finish();
 					mEglHelper.start();
 					tellRendererSurfaceCreated = true;
-					changed = true;
+					needSurface = true;
 					mNeedStart = false;
 				}
-				if (changed) {
-					mGL = (GL10) mEglHelper.createSurface(getHolder());
+				if (needSurface) {
+					GL gl = mEglHelper.createSurface(getHolder());
+					if (gl == null) {
+						// Context was evicted or surface became invalid; tear down and rebuild cleanly.
+						mRenderer.onSurfaceDestroyed();
+						mEglHelper.finish();
+						mNeedStart = true;
+						synchronized (this) {
+							mSurfaceChanged = true;
+						}
+						try { Thread.sleep(50); } catch (InterruptedException ignored) { Thread.interrupted(); }
+						if( Globals.NonBlockingSwapBuffers )
+							return false;
+						continue;
+					}
+					mGL = (GL10) gl;
+					synchronized (this) {
+						mSurfaceChanged = false;
+					}
 					tellRendererSurfaceChanged = true;
 				}
 				if (tellRendererSurfaceCreated) {
@@ -1125,11 +1143,14 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 					 */
 				if( !mResetVideoSurface && mEglHelper.swap() )
 					return true;
-				// We've lost GL context - recreate it
+				// We've lost GL surface/context (or a resize requested reset) - recreate cleanly.
 				mResetVideoSurface = false;
 				mRenderer.onSurfaceDestroyed();
 				mEglHelper.finish();
 				mNeedStart = true;
+				synchronized (this) {
+					mSurfaceChanged = true;
+				}
 				if( Globals.NonBlockingSwapBuffers )
 					return false;
 			}
@@ -1188,6 +1209,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 		public void surfaceCreated() {
 			synchronized(this) {
 				mHasSurface = true;
+				mSurfaceChanged = true;
 				notify();
 			}
 		}
@@ -1195,6 +1217,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 		public void surfaceDestroyed() {
 			synchronized(this) {
 				mHasSurface = false;
+				mSurfaceChanged = true;
 				notify();
 			}
 		}
@@ -1203,6 +1226,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 			Log.v("SDL", "GLSurfaceView_SDL::onPause()");
 			synchronized (this) {
 				mPaused = true;
+				notify();
 			}
 		}
 
@@ -1272,6 +1296,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 		private EglHelper mEglHelper;
 		private GL10 mGL = null;
 		private boolean mNeedStart = false;
+		private boolean mSurfaceChanged = false;
 		private boolean mResetVideoSurface = false;
 	}
 
