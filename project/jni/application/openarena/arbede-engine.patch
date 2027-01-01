@@ -1,14 +1,206 @@
+diff --git a/Makefile b/Makefile
+index 6c391b6..c3bbcf1 100644
+--- a/Makefile
++++ b/Makefile
+@@ -209,6 +209,10 @@ ifndef USE_GLES
+ USE_GLES=0
+ endif
+ 
++ifndef USE_GLES2
++USE_GLES2=0
++endif
++
+ #############################################################################
+ 
+ BD=$(BUILD_DIR)/debug-$(PLATFORM)-$(ARCH)
+@@ -360,7 +364,9 @@ ifneq (,$(findstring "$(PLATFORM)", "linux" "gnu_kfreebsd" "kfreebsd-gnu"))
+ 
+   CLIENT_LIBS=$(SDL_LIBS)
+   RENDERER_LIBS = $(SDL_LIBS)
+-ifeq ($(USE_GLES),1)
++ifeq ($(USE_GLES2),1)
++  RENDERER_LIBS +=  -lGLESv2
++else ifeq ($(USE_GLES),1)
+   RENDERER_LIBS +=  -lGLESv1_CM
+ else
+   RENDERER_LIBS +=  -lGL
+@@ -973,6 +979,10 @@ ifeq ($(USE_GLES),1)
+   BASE_CFLAGS += -DUSE_GLES
+ endif
+ 
++ifeq ($(USE_GLES2),1)
++  BASE_CFLAGS += -DUSE_GLES2
++endif
++
+ ifeq ("$(CC)", $(findstring "$(CC)", "clang" "clang++"))
+   BASE_CFLAGS += -Qunused-arguments
+ endif
+@@ -1566,6 +1576,11 @@ Q3ROBJ = \
+   $(B)/renderer/tr_world.o \
+   \
+   $(B)/renderer/sdl_gamma.o
++
++ifeq ($(USE_GLES2),1)
++  Q3ROBJ += $(B)/renderer/tr_gles2.o
++  Q3ROAOBJ += $(B)/renderer_oa/tr_gles2.o
++endif
+   
+ ifneq ($(USE_RENDERER_DLOPEN), 0)
+   Q3ROBJ += \
+diff --git a/code/client/cl_console.c b/code/client/cl_console.c
+index c65980b..edb7662 100644
+--- a/code/client/cl_console.c
++++ b/code/client/cl_console.c
+@@ -611,6 +611,8 @@ Con_DrawNotify
+ Draws the last few lines of output transparently over the game top
+ ================
+ */
++#include "../../../arbede_hud.h"
++
+ void Con_DrawNotify (void)
+ {
+ 	int		x, v;
+@@ -619,79 +621,65 @@ void Con_DrawNotify (void)
+ 	int		time;
+ 	int		skip;
+ 	int		currentColor;
+-	int		count;
+-	int		xOffset = 20;
+-	int		screenSide;
+-
+-	for (screenSide = 0; screenSide <= r_cardboardStereo->integer; screenSide++, xOffset = SCREEN_WIDTH / 2) {
+-		currentColor = 7;
+-		re.SetColor( g_color_table[currentColor] );
++	currentColor = 7;
++	v = Cvar_VariableIntegerValue("arbede_hudTop");
++	for (i= con.current-NUM_CON_TIMES+1 ; i<=con.current ; i++)
++	{
++		if (i < 0)
++			continue;
++		time = con.times[i % NUM_CON_TIMES];
++		if (time == 0)
++			continue;
++		time = cls.realtime - time;
++		if (time > con_notifytime->value*1000)
++			continue;
++		text = con.text + (i % con.totallines)*con.linewidth;
++		if( i < con.current-ARBEDE_LINES+1 )
++			continue;
+ 
+-		v = cg_weaponBarActiveWidth->integer ? 60 : 0;
+-		if (r_cardboardStereo && r_cardboardStereo->integer) {
+-			v += 20;
++		if (cl.snap.ps.pm_type != PM_INTERMISSION && Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
++			continue;
+ 		}
+-		count = cg_weaponBarActiveWidth->integer ? NUM_CON_TIMES - 2 : NUM_CON_TIMES; // Actual amount of lines to print
+-		for (i= con.current-NUM_CON_TIMES+1 ; i<=con.current ; i++)
+-		{
+-			if (i < 0)
+-				continue;
+-			time = con.times[i % NUM_CON_TIMES];
+-			if (time == 0)
+-				continue;
+-			time = cls.realtime - time;
+-			if (time > con_notifytime->value*1000)
+-				continue;
+-			text = con.text + (i % con.totallines)*con.linewidth;
+-			if( i < con.current-count+1 )
+-				continue;
+ 
+-			if (cl.snap.ps.pm_type != PM_INTERMISSION && Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
++		for (x = 0 ; x < con.linewidth && x < 40 ; x++) {
++			char buf[2];
++			if ( ( text[x] & 0xff ) == ' ' ) {
+ 				continue;
+ 			}
+-
+-			for (x = 0 ; x < con.linewidth ; x++) {
+-				char buf[2];
+-				if ( ( text[x] & 0xff ) == ' ' ) {
+-					continue;
+-				}
+-				if ( ( (text[x]>>8) % NUMBER_OF_COLORS ) != currentColor ) {
+-					currentColor = (text[x]>>8) % NUMBER_OF_COLORS;
+-					re.SetColor( g_color_table[currentColor] );
+-				}
+-				buf[0] = text[x] & 0xff;
+-				buf[1] = 0;
+-				SCR_DrawBigStringColor( xOffset + con.xadjust + (x+1)*BIGCHAR_WIDTH, v, buf, g_color_table[currentColor], qtrue );
++			if ( ( (text[x]>>8) % NUMBER_OF_COLORS ) != currentColor ) {
++				currentColor = (text[x]>>8) % NUMBER_OF_COLORS;
++				re.SetColor( g_color_table[currentColor] );
+ 			}
+-
+-			v += BIGCHAR_HEIGHT;
++			buf[0] = text[x] & 0xff;
++			buf[1] = 0;
++			SCR_DrawStringExt( 16 + x * ARBEDE_TEXT, v, ARBEDE_TEXT, buf, g_color_table[currentColor], qtrue, qtrue );
+ 		}
+ 
+-		re.SetColor( NULL );
+-
+-		if (Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
+-			return;
+-		}
++		v += ARBEDE_STEP;
++	}
+ 
+-		// draw the chat line
+-		if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
+-		{
+-			if (chat_team)
+-			{
+-				SCR_DrawBigString (8, v, "say_team:", 1.0f, qfalse );
+-				skip = 10;
+-			}
+-			else
+-			{
+-				SCR_DrawBigString (8, v, "say:", 1.0f, qfalse );
+-				skip = 5;
+-			}
++	re.SetColor( NULL );
+ 
+-			Field_BigDraw( &chatField, skip * BIGCHAR_WIDTH, v,
+-				SCREEN_WIDTH - ( skip + 1 ) * BIGCHAR_WIDTH, qtrue, qtrue );
++	if (Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
++		return;
++	}
+ 
+-			v += BIGCHAR_HEIGHT;
++	// draw the chat line
++	if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
++	{
++		if (chat_team)
++		{
++			SCR_DrawBigString (8, v, "say_team:", 1.0f, qfalse );
++			skip = 10;
+ 		}
++		else
++		{
++			SCR_DrawBigString (8, v, "say:", 1.0f, qfalse );
++			skip = 5;
++		}
++
++		Field_BigDraw( &chatField, skip * BIGCHAR_WIDTH, v,
++			SCREEN_WIDTH - ( skip + 1 ) * BIGCHAR_WIDTH, qtrue, qtrue );
+ 	}
+ 
+ }
 diff --git a/code/client/cl_input.c b/code/client/cl_input.c
-index f238662..b623b52 100644
+index f238662..335a88c 100644
 --- a/code/client/cl_input.c
 +++ b/code/client/cl_input.c
-@@ -23,4 +23,5 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ // cl.input.c  -- builds an intended movement command to send to the server
  
  #include "client.h"
 +#include "../../../arbede_input.h"
  
  unsigned	frame_msec;
-@@ -52,13 +53,6 @@ kbutton_t	in_lookup, in_lookdown, in_moveleft, in_moveright;
+ int			old_com_frameTime;
+@@ -51,15 +52,8 @@ kbutton_t	in_left, in_right, in_forward, in_back;
+ kbutton_t	in_lookup, in_lookdown, in_moveleft, in_moveright;
  kbutton_t	in_strafe, in_speed;
  kbutton_t	in_up, in_down;
 -static short in_androidCameraYawSpeed, in_androidCameraPitchSpeed, in_androidCameraMultitouchYawSpeed, in_androidWeaponSelectionBarActive;
@@ -23,14 +215,18 @@ index f238662..b623b52 100644
 -#define DEFAULT_CROSSHAIR_SIZE 30
  #ifdef USE_VOIP
  kbutton_t	in_voiprecord;
-@@ -68,6 +62,4 @@ qboolean	in_mlooking;
+ #endif
+@@ -67,8 +61,6 @@ kbutton_t	in_buttons[16];
+ qboolean	in_mlooking;
  enum		{ GYRO_AXES_SWAP_X = 1, GYRO_AXES_SWAP_Y = 2, GYRO_AXES_SWAP_XY = 4 };
  
 -static void CL_AdjustCrosshairPosNearEdges( int * dx, int * dy );
 -
  void IN_MLookDown( void ) {
  	in_mlooking = qtrue;
-@@ -242,148 +234,23 @@ void IN_VoipRecordUp(void)
+ }
+@@ -241,150 +233,25 @@ void IN_VoipRecordUp(void)
+ }
  #endif
  
 -void IN_Button0Down(void)
@@ -196,7 +392,9 @@ index f238662..b623b52 100644
 +	in_attackButtonReleased = 1;
  }
  void IN_Button1Down(void) {IN_KeyDown(&in_buttons[1]);}
-@@ -418,10 +285,5 @@ void IN_Gesture(void) {in_buttons[3].wasPressed = qtrue;}
+ void IN_Button1Up(void) {IN_KeyUp(&in_buttons[1]);}
+@@ -417,12 +284,7 @@ void IN_Button14Up(void) {IN_KeyUp(&in_buttons[14]);}
+ void IN_Gesture(void) {in_buttons[3].wasPressed = qtrue;}
  
  void IN_CenterViewDown (void) {
 -	//cl.viewangles[PITCH] = -SHORT2ANGLE(cl.snap.ps.delta_angles[PITCH]);
@@ -208,13 +406,17 @@ index f238662..b623b52 100644
 +	cl.viewangles[PITCH] = -SHORT2ANGLE(cl.snap.ps.delta_angles[PITCH]);
  }
  
-@@ -433,5 +295,4 @@ void IN_CenterViewUp (void) {
+ void IN_CenterViewUp (void) {
+@@ -432,7 +294,6 @@ void IN_CenterViewUp (void) {
+ 
  cvar_t	*cl_yawspeed;
  cvar_t	*cl_pitchspeed;
 -cvar_t	*cl_pitchAutoCenter;
  
  cvar_t	*cl_run;
-@@ -504,30 +365,4 @@ void CL_AdjustAngles( void ) {
+ 
+@@ -503,32 +364,6 @@ void CL_AdjustAngles( void ) {
+ 		cl.viewangles[ROLL] = 0;
  	}
  
 -	// Swipe touchscreen gesture
@@ -245,7 +447,9 @@ index f238662..b623b52 100644
 -	in_swipeTime += cls.unscaledFrametime;
  }
  
-@@ -579,146 +414,14 @@ void CL_KeyMove( usercmd_t *cmd ) {
+ /*
+@@ -578,148 +413,16 @@ void CL_KeyMove( usercmd_t *cmd ) {
+ 	cmd->upmove = ClampChar( up );
  }
  
 -#define SCALE( src, border, from, to ) src = ( (border) + ( (src) - (border) ) * ( (to) - (border) ) / ( (from) - (border) ) )
@@ -396,7 +600,9 @@ index f238662..b623b52 100644
 -*/
  void CL_JoystickEvent( int axis, int value, int time ) {
  	if ( axis < 0 || axis >= MAX_JOYSTICK_AXIS ) {
-@@ -783,14 +486,4 @@ static void CL_ProcessAccelerometer( void ) {
+ 		Com_Error( ERR_DROP, "CL_JoystickEvent: bad axis %i", axis );
+@@ -782,16 +485,6 @@ static void CL_ProcessAccelerometer( void ) {
+ #endif
  }
  
 -static void CL_ProcessTapToShootCrosshair( void ) {
@@ -411,7 +617,9 @@ index f238662..b623b52 100644
 -
  static void CL_ScaleMovementCmdToMaximiumForStrafeJump( usercmd_t *cmd ) {
  	// Normalize them to 127
-@@ -812,63 +505,11 @@ void CL_JoystickMove( usercmd_t *cmd ) {
+ 	if ( abs(cmd->forwardmove) > abs(cmd->rightmove) ) {
+@@ -811,65 +504,13 @@ CL_JoystickMove
+ void CL_JoystickMove( usercmd_t *cmd ) {
  #ifdef __ANDROID__
  
 -	static int oldRightMove = 0, oldForwardMove = 0, oldJump = 0, jumpFadeout = 0;
@@ -479,7 +687,9 @@ index f238662..b623b52 100644
 -		oldRightMove = cmd->rightmove;
  	}
  
-@@ -919,58 +560,4 @@ void CL_JoystickMove( usercmd_t *cmd ) {
+ 	if ( cl.joystickAxis[JOY_AXIS_GAMEPADLEFT_TRIGGER] > 20000 )
+@@ -918,60 +559,6 @@ void CL_JoystickMove( usercmd_t *cmd ) {
+ #endif
  }
  
 -/*
@@ -538,7 +748,9 @@ index f238662..b623b52 100644
 -
  void CL_SetAimingAngles( const vec3_t angles )
  {
-@@ -1017,9 +604,5 @@ void CL_CmdButtons( usercmd_t *cmd ) {
+ 	VectorCopy( angles, cl.aimingangles );
+@@ -1016,11 +603,7 @@ void CL_CmdButtons( usercmd_t *cmd ) {
+ 	// Auto-zoom for railgun
  	if ( cg_railgunAutoZoom->integer ) {
  		if ( cl.cgameUserCmdValue == WP_RAILGUN && (cmd->buttons & BUTTON_ATTACK) ) {
 -			if ( !in_railgunZoomActive &&
@@ -549,7 +761,9 @@ index f238662..b623b52 100644
 +			if ( !in_railgunZoomActive ) {
  				in_railgunZoomActive = qtrue;
  				zoomDeferred = 1;
-@@ -1038,14 +621,4 @@ void CL_CmdButtons( usercmd_t *cmd ) {
+ 			}
+@@ -1037,16 +620,6 @@ void CL_CmdButtons( usercmd_t *cmd ) {
+ 		in_attackButtonReleased = 0;
  	}
  
 -	if ( cg_touchscreenControls->integer == TOUCHSCREEN_FLOATING_CROSSHAIR ||
@@ -564,7 +778,9 @@ index f238662..b623b52 100644
 -
  	if ( Key_GetCatcher( ) ) {
  		cmd->buttons |= BUTTON_TALK;
-@@ -1100,7 +673,4 @@ usercmd_t CL_CreateCmd( void ) {
+ 	}
+@@ -1099,9 +672,6 @@ usercmd_t CL_CreateCmd( void ) {
+ 	// get basic movement from keyboard
  	CL_KeyMove( &cmd );
  
 -	// get basic movement from mouse
@@ -572,56 +788,70 @@ index f238662..b623b52 100644
 -
  	// get basic movement from joystick
  	CL_JoystickMove( &cmd );
-@@ -1110,5 +680,5 @@ usercmd_t CL_CreateCmd( void ) {
+ 
+@@ -1109,7 +679,7 @@ usercmd_t CL_CreateCmd( void ) {
+ 
  	CL_ProcessAccelerometer();
  
 -	CL_ProcessTapToShootCrosshair();
 +	CL_TouchMove( &cmd );
  
  	// check to make sure the angles haven't wrapped
-@@ -1131,5 +701,5 @@ usercmd_t CL_CreateCmd( void ) {
+ 	if ( cl.viewangles[PITCH] - oldAngles[PITCH] > 90 ) {
+@@ -1130,7 +700,7 @@ usercmd_t CL_CreateCmd( void ) {
+ 			cl.viewangles[PITCH] = -180.0f;
  	}
  
 -	if ( ( cg_touchscreenControls->integer == TOUCHSCREEN_FLOATING_CROSSHAIR || cg_thirdPerson->integer ) &&
 +	if ( cg_thirdPerson->integer &&
  		 cgvm && cl_touchscreenVmCallbacks->integer ) {
  		if ( cg_thirdPerson->integer && cl.viewangles[PITCH] < -90.0f )
-@@ -1432,4 +1002,6 @@ Called every frame to builds and sends a command packet to the server.
+ 			cl.viewangles[PITCH] = -90.0f;
+@@ -1431,6 +1001,8 @@ Called every frame to builds and sends a command packet to the server.
+ =================
  */
  void CL_SendCmd( void ) {
 +	CL_UpdateTouchMode();
 +	CL_TouchActions();
  	// don't send any message if not connected
  	if ( clc.state < CA_CONNECTED ) {
-@@ -1522,6 +1094,4 @@ void CL_InitInput( void ) {
+ 		return;
+@@ -1521,8 +1093,6 @@ void CL_InitInput( void ) {
+ 	Cmd_AddCommand ("-button14", IN_Button14Up);
  	Cmd_AddCommand ("+mlook", IN_MLookDown);
  	Cmd_AddCommand ("-mlook", IN_MLookUp);
 -	Cmd_AddCommand ("+multitouch", IN_MultitouchDown);
 -	Cmd_AddCommand ("-multitouch", IN_MultitouchUp);
  	Cmd_AddCommand ("gesture", IN_Gesture);
  
-@@ -1602,6 +1172,4 @@ void CL_ShutdownInput(void)
+ #ifdef USE_VOIP
+@@ -1601,8 +1171,6 @@ void CL_ShutdownInput(void)
+ 	Cmd_RemoveCommand("-button14");
  	Cmd_RemoveCommand("+mlook");
  	Cmd_RemoveCommand("-mlook");
 -	Cmd_RemoveCommand ("+multitouch");
 -	Cmd_RemoveCommand ("-multitouch");
  	Cmd_RemoveCommand ("gesture");
  
+ 	Cmd_AddCommand ("gesture", IN_Gesture);
 diff --git a/code/client/cl_keys.c b/code/client/cl_keys.c
 index 7ce809b..bd224f6 100644
 --- a/code/client/cl_keys.c
 +++ b/code/client/cl_keys.c
-@@ -1398,4 +1398,5 @@ void Key_SetCatcher( int catcher ) {
+@@ -1397,6 +1397,7 @@ void Key_SetCatcher( int catcher ) {
+ 		Key_ClearStates( );
  
  	keyCatchers = catcher;
 +	CL_UpdateTouchMode();
  }
  
+ // This must not exceed MAX_CMD_LINE
 diff --git a/code/client/cl_main.c b/code/client/cl_main.c
 index 3a0fdcf..a705090 100644
 --- a/code/client/cl_main.c
 +++ b/code/client/cl_main.c
-@@ -25,7 +25,5 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -24,9 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "client.h"
  #include <limits.h>
  #include <arpa/inet.h>
 -#include <SDL_thread.h>
@@ -629,7 +859,9 @@ index 3a0fdcf..a705090 100644
 -#include <sys/wait.h>
  
  #include "../sys/sys_local.h"
-@@ -111,18 +109,10 @@ cvar_t	*j_side_axis;
+ #include "../sys/sys_loadlib.h"
+@@ -110,29 +108,17 @@ cvar_t	*j_forward_axis;
+ cvar_t	*j_side_axis;
  cvar_t	*j_up_axis;
  
 -cvar_t	*j_androidJoystickJumpTime;
@@ -648,7 +880,7 @@ index 3a0fdcf..a705090 100644
 -cvar_t	*cg_cameraRotateButton;
  cvar_t	*in_swapGamepadSticks;
  cvar_t	*r_cardboardStereo;
-@@ -130,8 +120,4 @@ cvar_t	*cg_crosshairSize;
+ cvar_t	*cg_crosshairSize;
  
  cvar_t	*cl_touchscreenVmCallbacks;
 -cvar_t	*cg_weaponBarActiveWidth;
@@ -657,19 +889,25 @@ index 3a0fdcf..a705090 100644
 -cvar_t	*cg_holdingUsableItem;
  cvar_t	*cg_thirdPerson;
  
-@@ -3379,5 +3365,4 @@ void CL_InitRenderer( void ) {
+ cvar_t	*cl_runningOnOuya;
+@@ -3378,7 +3364,6 @@ void CL_InitRenderer( void ) {
+ 	cls.charSetShader = re.RegisterShader( "gfx/2d/bigchars" );
  	cls.whiteShader = re.RegisterShader( "white" );
  	cls.consoleShader = re.RegisterShader( "console" );
 -	cls.touchscreenAttackButton = re.RegisterShader( "gfx/2d/overlay-fire-button" );
  	g_console_field_width = cls.glconfig.vidWidth / SMALLCHAR_WIDTH - 2;
  	g_consoleField.widthInChars = g_console_field_width;
-@@ -3739,5 +3724,4 @@ void CL_Init( void ) {
+ }
+@@ -3738,7 +3723,6 @@ void CL_Init( void ) {
+ 
  	cl_yawspeed = Cvar_Get ("cl_yawspeed", "140", CVAR_CHEAT);
  	cl_pitchspeed = Cvar_Get ("cl_pitchspeed", "140", CVAR_CHEAT);
 -	cl_pitchAutoCenter = Cvar_Get ("cl_pitchAutoCenter", (getenv("OUYA") != NULL) ? "0" : "1", 0);
  	cl_anglespeedkey = Cvar_Get ("cl_anglespeedkey", "1.5", 0);
  
-@@ -3796,26 +3780,17 @@ void CL_Init( void ) {
+ 	cl_maxpackets = Cvar_Get ("cl_maxpackets", "30", CVAR_ARCHIVE );
+@@ -3795,28 +3779,19 @@ void CL_Init( void ) {
+ 	j_side =         Cvar_Get ("j_side",         "0.25", CVAR_ARCHIVE);
  	j_up =           Cvar_Get ("j_up",           "1", CVAR_ARCHIVE);
  
 -	j_androidJoystickJumpTime = Cvar_Get ("j_androidJoystickJumpTime", "300", CVAR_ARCHIVE);
@@ -700,13 +938,17 @@ index 3a0fdcf..a705090 100644
 -	in_swipeFreeStickyEdges = Cvar_Get ("in_swipeFreeStickyEdges", "1", CVAR_ARCHIVE);
  	in_swapGamepadSticks = Cvar_Get ("in_swapGamepadSticks", "0", CVAR_ARCHIVE);
  	cg_thirdPerson = Cvar_Get ("cg_thirdPerson", "0", 0);
-@@ -4199,4 +4174,5 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
+ 	cg_crosshairSize = Cvar_Get ("cg_crosshairSize", "30", 0);
+@@ -4198,6 +4173,7 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
+ 	cls.localServers[i].g_humanplayers = 0;
  	cls.localServers[i].g_needpass = 0;
  	cls.localServers[i].country[0] = '\0';
 +	CL_SetServerInfo(&cls.localServers[i], infoString, -1);
  									 
  	Q_strncpyz( info, MSG_ReadString( msg ), MAX_INFO_STRING );
-@@ -5004,40 +4980,4 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
+ 	if (strlen(info)) {
+@@ -5003,42 +4979,6 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
+ #endif
  }
  
 -static SDL_Thread * upnpThread = NULL;
@@ -747,7 +989,9 @@ index 3a0fdcf..a705090 100644
 -
  void CL_DetermineNatType_f( void ) {
  	static int timeout = 0;
-@@ -5048,7 +4988,4 @@ void CL_DetermineNatType_f( void ) {
+ 	static int retries = 0;
+@@ -5047,9 +4987,6 @@ void CL_DetermineNatType_f( void ) {
+ 
  	if (cl_natType->integer == NAT_TYPE_PROCESSING_INIT)
  	{
 -		if (!upnpThread) {
@@ -755,7 +999,9 @@ index 3a0fdcf..a705090 100644
 -		}
  		Cvar_SetValue( "cl_natType", NAT_TYPE_PROCESSING_GETMYADDR );
  		timeout = cls.realtime;
-@@ -5152,7 +5089,6 @@ void CL_DetermineNatType_f( void ) {
+ 		retries = 0;
+@@ -5151,9 +5088,8 @@ void CL_DetermineNatType_f( void ) {
+ 			retries ++;
  			if (retries >= NAT_MASTER_RETRIES || (cl_publicAddressPreservedByNAT->integer <= -2 && retries >= 3)) // Two ping with two replies are enough
  			{
 -				Com_Printf( "CL_DetermineNatType_f: Error: masterserver %s did not return our address, checking UPnP\n", Cvar_VariableString(MASTER1_CVAR) );
@@ -765,7 +1011,9 @@ index 3a0fdcf..a705090 100644
 +				Cvar_SetValue( "cl_natType", NAT_TYPE_BAD );
  				return;
  			}
-@@ -5175,29 +5111,3 @@ void CL_DetermineNatType_f( void ) {
+ 			i = NET_StringToAdr( Cvar_VariableString(MASTER1_CVAR), &to, NA_IP );
+@@ -5174,30 +5110,4 @@ void CL_DetermineNatType_f( void ) {
+ 									GAMENAME_FOR_MASTER, PROTOCOL_VERSION );
  		}
  	}
 -
@@ -796,15 +1044,19 @@ index 3a0fdcf..a705090 100644
 -	}
  }
 diff --git a/code/client/cl_scrn.c b/code/client/cl_scrn.c
+index 6acd927..1c292fd 100644
 --- a/code/client/cl_scrn.c
 +++ b/code/client/cl_scrn.c
-@@ -23,4 +23,5 @@
+@@ -22,6 +22,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ // cl_scrn.c -- master for refresh, status bar, console, chat, notify, etc
  
  #include "client.h"
 +#include "../../../arbede_menu.h"
  
  qboolean	scr_initialized;		// ready to draw
-@@ -457,18 +458,4 @@ void SCR_DrawDebugGraph (void)
+ 
+@@ -456,20 +457,6 @@ void SCR_DrawDebugGraph (void)
+ 
  //=============================================================================
  
 -void SCR_DrawTouchscreenAttackButton (void)
@@ -823,13 +1075,17 @@ diff --git a/code/client/cl_scrn.c b/code/client/cl_scrn.c
 -
  /*
  ==================
-@@ -498,4 +485,5 @@
+ SCR_Init
+@@ -497,6 +484,7 @@ This will be called twice if rendering in stereo mode
+ */
  void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
  	qboolean uiFullscreen;
 +	int page = 0;
  
  	re.BeginFrame( stereoFrame );
-@@ -561,6 +549,7 @@
+ 
+@@ -560,8 +548,9 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
+ 
  	// the menu draws next
  	if ( Key_GetCatcher( ) & KEYCATCH_UI && uivm ) {
 -		VM_Call( uivm, UI_REFRESH, cls.realtime );
@@ -838,41 +1094,53 @@ diff --git a/code/client/cl_scrn.c b/code/client/cl_scrn.c
 +	Arbede_MenuFrame( page );
  
  	// console draws next
-@@ -571,5 +560,4 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
+ 	Con_DrawConsole ();
+@@ -570,7 +559,6 @@ void SCR_DrawScreenField( stereoFrame_t stereoFrame ) {
+ 	if ( cl_debuggraph->integer || cl_timegraph->integer || cl_debugMove->integer ) {
  		SCR_DrawDebugGraph ();
  	}
 -	SCR_DrawTouchscreenAttackButton ();
  }
  
-@@ -584,4 +572,5 @@ text to the screen.
+ /*
+@@ -583,6 +571,7 @@ text to the screen.
+ */
  void SCR_UpdateScreen( void ) {
  	static int	recursive;
 +	CL_UpdateTouchMode();
  
  	if ( !scr_initialized ) {
+ 		return;				// not initialized yet
 diff --git a/code/client/client.h b/code/client/client.h
 index c8469ca..4748082 100644
 --- a/code/client/client.h
 +++ b/code/client/client.h
-@@ -114,5 +114,4 @@ typedef struct {
+@@ -113,7 +113,6 @@ typedef struct {
+ 
  	int			parseEntitiesNum;	// index (not anded off) into cl_parse_entities[]
  
 -	float		touchscreenAttackButtonPos[5];
  	int			mouseIndex;
  	int			joystickAxis[MAX_JOYSTICK_AXIS];	// set by joystick events
-@@ -362,5 +361,4 @@ typedef struct {
+ 	int			gyroscope[3];	// increased by SDL events, cleared each frame
+@@ -361,7 +360,6 @@ typedef struct {
+ 	qhandle_t	charSetShader;
  	qhandle_t	whiteShader;
  	qhandle_t	consoleShader;
 -	qhandle_t	touchscreenAttackButton;
  } clientStatic_t;
  
-@@ -394,5 +392,4 @@ extern	cvar_t	*cl_freezeDemo;
+ extern	clientStatic_t		cls;
+@@ -393,7 +391,6 @@ extern	cvar_t	*cl_freezeDemo;
+ 
  extern	cvar_t	*cl_yawspeed;
  extern	cvar_t	*cl_pitchspeed;
 -extern	cvar_t	*cl_pitchAutoCenter;
  extern	cvar_t	*cl_run;
  extern	cvar_t	*cl_anglespeedkey;
-@@ -424,25 +421,13 @@ extern	cvar_t	*j_up_axis;
+ 
+@@ -423,27 +420,15 @@ extern	cvar_t	*j_side_axis;
+ extern	cvar_t	*j_up_axis;
  
  // Android-specific
 -extern	cvar_t	*j_androidJoystickJumpTime;
@@ -898,23 +1166,95 @@ index c8469ca..4748082 100644
 -extern	cvar_t	*cg_holdingUsableItem;
  extern	cvar_t	*cg_thirdPerson;
  extern	cvar_t	*cg_crosshairSize;
-@@ -554,4 +539,5 @@ void CL_InitInput(void);
+ // Stupid Ouya requires a lot of custom code
+@@ -553,6 +538,7 @@ typedef struct {
+ void CL_InitInput(void);
  void CL_ShutdownInput(void);
  void CL_SendCmd (void);
 +void CL_UpdateTouchMode(void);
  void CL_ClearState (void);
  void CL_ReadPackets (void);
-@@ -635,4 +621,5 @@ void	SCR_DrawNamedPic( float x, float y, float width, float height, const char *
+ 
+@@ -634,6 +620,7 @@ void	SCR_DrawPic( float x, float y, float width, float height, qhandle_t hShader
+ void	SCR_DrawNamedPic( float x, float y, float width, float height, const char *picname );
  
  void	SCR_DrawBigString( int x, int y, const char *s, float alpha, qboolean noColorEscape );			// draws a string with embedded color control characters with fade
 +void SCR_DrawStringExt(int x, int y, float size, const char *string, float *color, qboolean forceColor, qboolean noColorEscape);
  void	SCR_DrawBigStringColor( int x, int y, const char *s, vec4_t color, qboolean noColorEscape );	// ignores embedded color control characters
  void	SCR_DrawSmallStringExt( int x, int y, const char *string, float *setColor, qboolean forceColor, qboolean noColorEscape );
+ void	SCR_DrawSmallChar( int x, int y, int ch );
+diff --git a/code/client/snd_openal.c b/code/client/snd_openal.c
+index 9d4d99c..73a6812 100644
+--- a/code/client/snd_openal.c
++++ b/code/client/snd_openal.c
+@@ -32,6 +32,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ // Console variables specific to OpenAL
+ cvar_t *s_alPrecache;
+ cvar_t *s_alGain;
++static cvar_t *s_effectsVolume;
+ cvar_t *s_alSources;
+ cvar_t *s_alDopplerFactor;
+ cvar_t *s_alDopplerSpeed;
+@@ -771,7 +772,7 @@ static void S_AL_SrcSetup(srcHandle_t src, sfxHandle_t sfx, alSrcPriority_t prio
+ 	curSource->isLooping = qfalse;
+ 	curSource->isTracking = qfalse;
+ 	curSource->isStream = qfalse;
+-	curSource->curGain = s_alGain->value * s_volume->value;
++	curSource->curGain = s_alGain->value * s_volume->value * s_effectsVolume->value;
+ 	curSource->scaleGain = curSource->curGain;
+ 	curSource->local = local;
+ 
+@@ -1421,8 +1422,8 @@ void S_AL_SrcUpdate( void )
+ 			continue;
+ 
+ 		// Update source parameters
+-		if((s_alGain->modified) || (s_volume->modified))
+-			curSource->curGain = s_alGain->value * s_volume->value;
++		if((s_alGain->modified) || s_volume->modified || s_effectsVolume->modified)
++			curSource->curGain = s_alGain->value * s_volume->value * s_effectsVolume->value;
+ 		if((s_alRolloff->modified) && (!curSource->local))
+ 			qalSourcef(curSource->alSource, AL_ROLLOFF_FACTOR, s_alRolloff->value);
+ 		if(s_alMinDistance->modified)
+@@ -2062,7 +2063,7 @@ void S_AL_StartBackgroundTrack( const char *intro, const char *loop )
+ 	qalSourceQueueBuffers(musicSource, NUM_MUSIC_BUFFERS, musicBuffers);
+ 
+ 	// Set the initial gain property
+-	S_AL_Gain(musicSource, s_alGain->value * s_musicVolume->value);
++	S_AL_Gain(musicSource, s_alGain->value * s_volume->value * s_musicVolume->value);
+ 	
+ 	// Start playing
+ 	qalSourcePlay(musicSource);
+@@ -2105,7 +2106,7 @@ void S_AL_MusicUpdate( void )
+ 	}
+ 
+ 	// Set the gain property
+-	S_AL_Gain(musicSource, s_alGain->value * s_musicVolume->value);
++	S_AL_Gain(musicSource, s_alGain->value * s_volume->value * s_musicVolume->value);
+ }
+ 
+ 
+@@ -2229,6 +2230,7 @@ void S_AL_Update( void )
+ 	// Clear the modified flags on the other cvars
+ 	s_alGain->modified = qfalse;
+ 	s_volume->modified = qfalse;
++	s_effectsVolume->modified = qfalse;
+ 	s_musicVolume->modified = qfalse;
+ 	s_alMinDistance->modified = qfalse;
+ 	s_alRolloff->modified = qfalse;
+@@ -2414,6 +2416,7 @@ qboolean S_AL_Init( soundInterface_t *si )
+ 
+ 	// New console variables
+ 	s_alPrecache = Cvar_Get( "s_alPrecache", "1", CVAR_ARCHIVE );
++	s_effectsVolume = Cvar_Get("s_effectsVolume", "1", CVAR_ARCHIVE);
+ 	s_alGain = Cvar_Get( "s_alGain", "1.0", CVAR_ARCHIVE );
+ 	s_alSources = Cvar_Get( "s_alSources", "96", CVAR_ARCHIVE );
+ 	s_alDopplerFactor = Cvar_Get( "s_alDopplerFactor", "1.0", CVAR_ARCHIVE );
 diff --git a/code/null/null_client.c b/code/null/null_client.c
 index 00566ae..51aed98 100644
 --- a/code/null/null_client.c
 +++ b/code/null/null_client.c
-@@ -37,7 +37,4 @@ void CL_MouseEvent( int dx, int dy, int time ) {
+@@ -36,9 +36,6 @@ void CL_Init( void ) {
+ void CL_MouseEvent( int dx, int dy, int time ) {
  }
  
 -void CL_Mouse2Event( int dx, int dy, int time ) {
@@ -922,11 +1262,13 @@ index 00566ae..51aed98 100644
 -
  void Key_WriteBindings( fileHandle_t f ) {
  }
+ 
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
 index 25bb1c1..81c7f7b 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
-@@ -2212,7 +2212,4 @@ int Com_EventLoop( void ) {
+@@ -2211,9 +2211,6 @@ int Com_EventLoop( void ) {
+ 				Cbuf_AddText( (char *)ev.evPtr );
  				Cbuf_AddText( "\n" );
  			break;
 -			case SE_MOUSE2:
@@ -934,38 +1276,2407 @@ index 25bb1c1..81c7f7b 100644
 -			break;
  			case SE_GYROSCOPE:
  				CL_GyroscopeEvent( ev.evValue, ev.evValue2, ev.evTime );
+ 			break;
 diff --git a/code/qcommon/q_shared.h b/code/qcommon/q_shared.h
 index ffcbe3c..78a640a 100644
 --- a/code/qcommon/q_shared.h
 +++ b/code/qcommon/q_shared.h
-@@ -1399,5 +1399,5 @@ typedef enum _flag_status {
+@@ -1398,7 +1398,7 @@ typedef enum _flag_status {
+ 
  enum { TOUCHSCREEN_FIRE_BUTTON, TOUCHSCREEN_TAP_TO_FIRE, TOUCHSCREEN_FLOATING_CROSSHAIR, TOUCHSCREEN_SHOOT_UNDER_FINGER, TOUCHSCREEN_AIM_UNDER_FINGER };
  enum { VOIP_DISABLED, VOIP_ENABLED, VOIP_LISTEN_ONLY };
 -enum { NAT_TYPE_PROCESSING_INIT, NAT_TYPE_PROCESSING_GETMYADDR, NAT_TYPE_PROCESSING_HEARTBEAT, NAT_TYPE_PROCESSING_FAKEREG, NAT_TYPE_PROCESSING_UPNP, NAT_TYPE_PROCESSING, NAT_TYPE_GOOD, NAT_TYPE_BAD };
 +enum { NAT_TYPE_PROCESSING_INIT, NAT_TYPE_PROCESSING_GETMYADDR, NAT_TYPE_PROCESSING_HEARTBEAT, NAT_TYPE_PROCESSING_FAKEREG, NAT_TYPE_PROCESSING = 5, NAT_TYPE_GOOD, NAT_TYPE_BAD };
  
  #define	MAX_GLOBAL_SERVERS				4096
+ #define	MAX_OTHER_SERVERS					128
 diff --git a/code/qcommon/qcommon.h b/code/qcommon/qcommon.h
 index 71d3ccc..4aff0d9 100644
 --- a/code/qcommon/qcommon.h
 +++ b/code/qcommon/qcommon.h
-@@ -812,5 +812,4 @@ typedef enum {
+@@ -811,7 +811,6 @@ typedef enum {
+ 	SE_MOUSE,		// evValue and evValue2 are relative signed x / y moves, absolute on Android
  	SE_JOYSTICK_AXIS,	// evValue is an axis number and evValue2 is the current state (-127 to 127)
  	SE_CONSOLE,		// evPtr is a char*
 -	SE_MOUSE2,		// Android multitouch
  	SE_GYROSCOPE,	// Android gyroscope
  	SE_ACCELEROMETER,	// Android accelerometer
-@@ -998,5 +997,4 @@ void CL_CharEvent( int key );
+ } sysEventType_t;
+@@ -997,7 +996,6 @@ void CL_CharEvent( int key );
+ 
  void CL_MouseEvent( int dx, int dy, int time );
  
 -void CL_Mouse2Event( int dx, int dy, int time );
  
  void CL_JoystickEvent( int axis, int value, int time );
+ 
+diff --git a/code/renderer/qgl.h b/code/renderer/qgl.h
+index 8832af9..a58bef3 100644
+--- a/code/renderer/qgl.h
++++ b/code/renderer/qgl.h
+@@ -26,7 +26,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #ifndef __QGL_H__
+ #define __QGL_H__
+ 
+-#ifdef USE_GLES
++#ifdef USE_GLES2
++#	include "tr_gles2.h"
++#	ifndef GL_VERSION_ES_CM_1_0
++#		define GL_VERSION_ES_CM_1_0 1
++#	endif
++#elif defined(USE_GLES)
+ #	include <GLES/gl.h>
+ #	include <GLES/glext.h>
+ #else
+@@ -37,7 +42,48 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #endif
+ #endif
+ 
+-#ifdef USE_GLES
++#ifdef USE_GLES2
++#define APIENTRYP GL_APIENTRYP
++#define APIENTRY GL_APIENTRY
++#define GL_TEXTURE0_ARB GL_TEXTURE0
++#define GL_TEXTURE1_ARB GL_TEXTURE1
++#define GL_TEXTURE2_ARB GL_TEXTURE2
++#define GL_TEXTURE3_ARB GL_TEXTURE3
++#define GL_TEXTURE4_ARB GL_TEXTURE4
++#define GL_TEXTURE5_ARB GL_TEXTURE5
++#define GL_TEXTURE6_ARB GL_TEXTURE6
++#define GL_TEXTURE7_ARB GL_TEXTURE7
++#define glDepthRange glDepthRangef
++#define glClearDepth glClearDepthf
++#ifndef TR_GLES2_IMPL
++#define qglActiveTextureARB GLES2_ActiveTexture
++#define qglClientActiveTextureARB GLES2_ClientActiveTexture
++#define glOrtho GLES2_Ortho
++#define glClipPlane GLES2_ClipPlane
++#define glColor3f GLES2_Color3f
++#define glColor4f GLES2_Color4f
++#define glMatrixMode GLES2_MatrixMode
++#define glLoadIdentity GLES2_LoadIdentity
++#define glLoadMatrixf GLES2_LoadMatrixf
++#define glPushMatrix GLES2_PushMatrix
++#define glPopMatrix GLES2_PopMatrix
++#define glTranslatef GLES2_Translatef
++#define glAlphaFunc GLES2_AlphaFunc
++#define glTexEnvf GLES2_TexEnvf
++#define glShadeModel GLES2_ShadeModel
++#define glEnable GLES2_Enable
++#define glDisable GLES2_Disable
++#define glEnableClientState GLES2_EnableClientState
++#define glDisableClientState GLES2_DisableClientState
++#define glVertexPointer GLES2_VertexPointer
++#define glColorPointer GLES2_ColorPointer
++#define glTexCoordPointer GLES2_TexCoordPointer
++#define glDrawArrays GLES2_DrawArrays
++#else
++#define qglActiveTextureARB glActiveTexture
++#define qglClientActiveTextureARB GLES2_ClientActiveTexture
++#endif
++#elif defined(USE_GLES)
+ #define APIENTRYP GL_APIENTRYP
+ #define APIENTRY GL_APIENTRY
+ #define qglActiveTextureARB glActiveTexture
+diff --git a/code/renderer/tr_backend.c b/code/renderer/tr_backend.c
+index 7be307a..550d156 100644
+--- a/code/renderer/tr_backend.c
++++ b/code/renderer/tr_backend.c
+@@ -500,6 +500,125 @@ void RB_BeginDrawingView (void) {
+ 
+ #define	MAC_EVENT_PUMP_MSEC		5
+ 
++#ifdef USE_GLES2
++#define WORLD_VBO_BATCH_MAX_INDICES 16384
++static shader_t *s_wbShader = NULL;
++static int s_wbChunk = -1;
++static int s_wbSurfCount = 0;
++static int s_wbSingleFirstIndex = 0;
++static int s_wbNumIndices = 0;
++static GLushort s_wbIndices[WORLD_VBO_BATCH_MAX_INDICES];
++
++static void RB_FlushWorldVBOBatch( void ) {
++	shaderStage_t *pStage;
++	if ( !s_wbNumIndices || !s_wbShader || s_wbChunk < 0 ) {
++		s_wbNumIndices = 0;
++		s_wbSurfCount = 0;
++		s_wbShader = NULL;
++		s_wbChunk = -1;
++		return;
++	}
++	pStage = s_wbShader->stages[0];
++	GL_Cull( s_wbShader->cullType );
++	GL_State( GLS_DEFAULT );
++
++	GL_SelectTexture( 0 );
++	if ( pStage->bundle[0].numImageAnimations <= 1 ) {
++		GL_Bind( pStage->bundle[0].image[0] );
++	} else {
++		int index = ri.ftol( ( backEnd.refdef.floatTime - s_wbShader->timeOffset ) *
++		                     pStage->bundle[0].imageAnimationSpeed * FUNCTABLE_SIZE );
++		index >>= FUNCTABLE_SIZE2;
++		if ( index < 0 ) {
++			index = 0;
++		}
++		index %= pStage->bundle[0].numImageAnimations;
++		GL_Bind( pStage->bundle[0].image[index] );
++	}
++
++	GL_SelectTexture( 1 );
++	qglEnable( GL_TEXTURE_2D );
++	GL_TexEnv( r_lightmap->integer ? GL_REPLACE :
++	           ( s_wbShader->multitextureEnv ? s_wbShader->multitextureEnv : GL_MODULATE ) );
++	GL_Bind( pStage->bundle[1].image[0] );
++
++	GLES2_WorldVBO_DrawIndices( s_wbChunk, s_wbIndices, s_wbNumIndices,
++	                            s_wbSurfCount == 1, s_wbSingleFirstIndex, 0 );
++
++	qglDisable( GL_TEXTURE_2D );
++	GL_SelectTexture( 0 );
++
++	backEnd.pc.c_shaders++;
++	backEnd.pc.c_indexes += s_wbNumIndices;
++	backEnd.pc.c_totalIndexes += s_wbNumIndices;
++
++	s_wbNumIndices = 0;
++	s_wbSurfCount = 0;
++	s_wbShader = NULL;
++	s_wbChunk = -1;
++}
++
++static qboolean RB_TryBatchWorldVBO( surfaceType_t *surface, shader_t *shader,
++                                     int entityNum, int fogNum, int dlighted ) {
++	int chunkPlus1 = 0, firstIndex = 0, numIndices = 0;
++	const GLushort *srcIndices;
++
++	if ( entityNum != REFENTITYNUM_WORLD || dlighted ) {
++		return qfalse;
++	}
++	if ( ( fogNum && shader->fogPass ) || r_showtris->integer ||
++	     r_shownormals->integer || r_debugSort->integer ) {
++		return qfalse;
++	}
++	if ( shader->optimalStageIteratorFunc != RB_StageIteratorLightmappedMultitexture ) {
++		return qfalse;
++	}
++	if ( !shader->stages[0] || !shader->stages[0]->bundle[0].image[0] ||
++	     !shader->stages[0]->bundle[1].image[0] ||
++	     shader->stages[0]->bundle[0].numTexMods || shader->stages[0]->bundle[1].numTexMods ||
++	     shader->stages[0]->bundle[0].isVideoMap || shader->stages[0]->bundle[1].isVideoMap ) {
++		return qfalse;
++	}
++	if ( *surface == SF_FACE ) {
++		srfSurfaceFace_t *face = (srfSurfaceFace_t *)surface;
++		chunkPlus1 = face->vboChunk;
++		firstIndex = face->vboFirstIndex;
++		numIndices = face->numIndices;
++	} else if ( *surface == SF_TRIANGLES ) {
++		srfTriangles_t *tri = (srfTriangles_t *)surface;
++		chunkPlus1 = tri->vboChunk;
++		firstIndex = tri->vboFirstIndex;
++		numIndices = tri->numIndexes;
++	} else {
++		return qfalse;
++	}
++	if ( chunkPlus1 <= 0 || numIndices <= 0 || numIndices > WORLD_VBO_BATCH_MAX_INDICES ) {
++		return qfalse;
++	}
++	srcIndices = GLES2_WorldVBO_GetStaticIndices( chunkPlus1 - 1, firstIndex );
++	if ( !srcIndices ) {
++		return qfalse;
++	}
++
++	if ( tess.numIndexes ) {
++		RB_EndSurface();
++	}
++	if ( s_wbNumIndices && ( s_wbShader != shader || s_wbChunk != chunkPlus1 - 1 ||
++	                         s_wbNumIndices + numIndices > WORLD_VBO_BATCH_MAX_INDICES ) ) {
++		RB_FlushWorldVBOBatch();
++	}
++	if ( s_wbNumIndices == 0 ) {
++		s_wbShader = shader;
++		s_wbChunk = chunkPlus1 - 1;
++		s_wbSingleFirstIndex = firstIndex;
++	}
++	Com_Memcpy( s_wbIndices + s_wbNumIndices, srcIndices, (size_t)numIndices * sizeof( GLushort ) );
++	s_wbNumIndices += numIndices;
++	s_wbSurfCount++;
++	return qtrue;
++}
++#endif
++
+ /*
+ ==================
+ RB_RenderDrawSurfList
+@@ -538,6 +657,12 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
+ 		if ( drawSurf->sort == oldSort ) {
+ 			// fast path, same as previous sort
++#ifdef USE_GLES2
++			if ( RB_TryBatchWorldVBO( drawSurf->surface, oldShader, oldEntityNum, oldFogNum, oldDlighted ) ) {
++				continue;
++			}
++			RB_FlushWorldVBOBatch();
++#endif
+ 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+ 			continue;
+ 		}
+@@ -550,6 +675,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 		// entities merged into a single batch, like smoke and blood puff sprites
+ 		if (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted 
+ 			|| ( entityNum != oldEntityNum && !shader->entityMergable ) ) {
++#ifdef USE_GLES2
++			RB_FlushWorldVBOBatch();
++#endif
+ 			if (oldShader != NULL) {
+ 				RB_EndSurface();
+ 			}
+@@ -563,6 +691,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 		// change the modelview matrix if needed
+ 		//
+ 		if ( entityNum != oldEntityNum ) {
++#ifdef USE_GLES2
++			RB_FlushWorldVBOBatch();
++#endif
+ 			depthRange = isCrosshair = qfalse;
+ 
+ 			if ( entityNum != REFENTITYNUM_WORLD ) {
+@@ -655,12 +786,21 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 		}
+ 
+ 		// add the triangles for this surface
++#ifdef USE_GLES2
++		if ( RB_TryBatchWorldVBO( drawSurf->surface, shader, entityNum, fogNum, dlighted ) ) {
++			continue;
++		}
++		RB_FlushWorldVBOBatch();
++#endif
+ 		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+ 	}
+ 
+ 	backEnd.refdef.floatTime = originalTime;
+ 
+ 	// draw the contents of the last shader batch
++#ifdef USE_GLES2
++	RB_FlushWorldVBOBatch();
++#endif
+ 	if (oldShader != NULL) {
+ 		RB_EndSurface();
+ 	}
+@@ -802,6 +942,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+ 							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
+ 							0.5f / cols, ( rows - 0.5f ) / rows };
+ 	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
++	qglDisableClientState (GL_COLOR_ARRAY);
+ 	qglEnableClientState (GL_VERTEX_ARRAY);
+ 	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
+ 	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
+@@ -1029,12 +1170,13 @@ void RB_ShowImages( void ) {
+ 		qglVertex2f( x, y + h );
+ 		qglEnd();
+ 		*/
+-		GLfloat texcoords[] = { 0.0f, 0.0f, 1.0f, 0.0f, 1.1f, 1.1f, 0.0f, 1.0f };
++		GLfloat texcoords[] = { 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+ 		GLfloat vertices [] = { x, y, x + w, y, x + w, y + h, x, y + h };
++		qglDisableClientState (GL_COLOR_ARRAY);
+ 		qglEnableClientState (GL_VERTEX_ARRAY);
+ 		qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
+ 		qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
+-		qglTexCoordPointer ( 2, GL_FLOAT, 0, vertices );
++		qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
+ 		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
+ 	}
+ 
+@@ -1139,6 +1281,9 @@ const void	*RB_SwapBuffers( const void *data ) {
+ 	glState.texEnv[glState.currenttmu] = GL_MODULATE;
+ 	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
+ 	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
++#ifdef USE_GLES2
++	GLES2_ResetFrameState();
++#endif
+ #endif
+ 
+ 	backEnd.projection2D = qfalse;
+diff --git a/code/renderer/tr_bsp.c b/code/renderer/tr_bsp.c
+index cefe06b..25a697e 100644
+--- a/code/renderer/tr_bsp.c
++++ b/code/renderer/tr_bsp.c
+@@ -1865,6 +1865,72 @@ void RE_LoadWorldMap( const char *name ) {
+ 	// only set tr.world now that we know the entire level has loaded properly
+ 	tr.world = &s_worldData;
+ 
++#ifdef USE_GLES2
++	R_CreateWorldVBOs();
++#endif
++
+     ri.FS_FreeFile( buffer.v );
+ }
+ 
++#ifdef USE_GLES2
++void R_DestroyWorldVBOs( void ) {
++	GLES2_WorldVBO_Destroy();
++}
++
++void R_CreateWorldVBOs( void ) {
++	int i, j;
++
++	GLES2_WorldVBO_BeginBuild();
++	if ( !tr.world ) {
++		return;
++	}
++
++	for ( i = 0; i < tr.world->numsurfaces; i++ ) {
++		msurface_t *msurf = &tr.world->surfaces[i];
++		surfaceType_t *data = msurf->data;
++		if ( !data ) {
++			continue;
++		}
++		if ( *data == SF_FACE ) {
++			srfSurfaceFace_t *face = (srfSurfaceFace_t *)data;
++			int chunk = 0, firstVert = 0, firstIndex = 0;
++			int *indices = (int *)( (byte *)face + face->ofsIndices );
++			if ( face->numPoints > 0 && face->numIndices > 0 &&
++			     sizeof( gles2Vert_t ) == VERTEXSIZE * sizeof( float ) ) {
++				if ( GLES2_WorldVBO_AddSurface( (const gles2Vert_t *)face->points[0],
++				                                face->numPoints, indices, face->numIndices,
++				                                &chunk, &firstVert, &firstIndex ) ) {
++					face->vboChunk = chunk + 1;
++					face->vboFirstVert = firstVert;
++					face->vboFirstIndex = firstIndex;
++				}
++			}
++		} else if ( *data == SF_TRIANGLES ) {
++			srfTriangles_t *tri = (srfTriangles_t *)data;
++			if ( tri->numVerts > 0 && tri->numIndexes > 0 && tri->numVerts <= SHADER_MAX_VERTEXES ) {
++				gles2Vert_t packed[SHADER_MAX_VERTEXES];
++				int chunk = 0, firstVert = 0, firstIndex = 0;
++				for ( j = 0; j < tri->numVerts; j++ ) {
++					VectorCopy( tri->verts[j].xyz, packed[j].xyz );
++					packed[j].st0[0] = tri->verts[j].st[0];
++					packed[j].st0[1] = tri->verts[j].st[1];
++					packed[j].st1[0] = tri->verts[j].lightmap[0];
++					packed[j].st1[1] = tri->verts[j].lightmap[1];
++					packed[j].rgba[0] = tri->verts[j].color[0];
++					packed[j].rgba[1] = tri->verts[j].color[1];
++					packed[j].rgba[2] = tri->verts[j].color[2];
++					packed[j].rgba[3] = tri->verts[j].color[3];
++				}
++				if ( GLES2_WorldVBO_AddSurface( packed, tri->numVerts, tri->indexes, tri->numIndexes,
++				                                &chunk, &firstVert, &firstIndex ) ) {
++					tri->vboChunk = chunk + 1;
++					tri->vboFirstVert = firstVert;
++					tri->vboFirstIndex = firstIndex;
++				}
++			}
++		}
++	}
++
++	GLES2_WorldVBO_EndBuild();
++}
++#endif
+diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
+new file mode 100644
+index 0000000..86d80d2
+--- /dev/null
++++ b/code/renderer/tr_gles2.c
+@@ -0,0 +1,1240 @@
++/*
++===========================================================================
++Copyright (C) 1999-2005 Id Software, Inc.
++Copyright (C) 2026 MeydanArbedesi contributors
++
++This file is part of Quake III Arena / OpenArena source code.
++
++Quake III Arena source code is free software; you can redistribute it
++and/or modify it under the terms of the GNU General Public License as
++published by the Free Software Foundation; either version 2 of the License,
++or (at your option) any later version.
++
++Quake III Arena source code is distributed in the hope that it will be
++useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++
++You should have received a copy of the GNU General Public License
++along with Quake III Arena source code; if not, write to the Free Software
++Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
++===========================================================================
++*/
++
++/*
++ * Native OpenGL ES 2.0 / 3.0 + GLSL ES + VBO backend for the OpenArena renderer.
++ * - Prefers GLES 3.0 context with full GLES 2.0 compatibility across Adreno, Mali and Xclipse.
++ * - Static BSP world geometry is uploaded once per map into GL_STATIC_DRAW VBOs/IBOs.
++ * - Dynamic meshes, particles, skybox, shadows, dlights, fog and 2D HUD stream through a
++ *   multi-buffered GL_STREAM_DRAW VBO/IBO ring with zero client-side vertex pointers.
++ */
++
++#include <stddef.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define TR_GLES2_IMPL 1
++#ifdef GLES2_TEST_MOCK
++#include "tr_gles2.h"
++#else
++#include TR_CONFIG_H
++#include TR_LOCAL_H
++#endif
++
++#ifdef USE_GLES2
++
++#define GLES2_ATTR_POS          0
++#define GLES2_ATTR_COLOR        1
++#define GLES2_ATTR_TEX0         2
++#define GLES2_ATTR_TEX1         3
++
++#define GLES2_PROJ_STACK_DEPTH  8
++#define GLES2_MV_STACK_DEPTH    32
++#define GLES2_RING_SIZE         4
++#define GLES2_MAX_DYN_VERTS     1024
++#define GLES2_MAX_DYN_INDICES   6144
++
++#define GLES2_MAX_WORLD_CHUNKS  64
++#define GLES2_CHUNK_MAX_VERTS   65535
++
++enum {
++	TEXMODE_NONE = 0,
++	TEXMODE_SINGLE_MODULATE = 1,
++	TEXMODE_SINGLE_REPLACE = 2,
++	TEXMODE_MULTI_MODULATE = 3,
++	TEXMODE_MULTI_ADD = 4,
++	TEXMODE_MULTI_REPLACE = 5,
++	TEXMODE_MULTI_DECAL = 6,
++	TEXMODE_COUNT = 7
++};
++
++enum {
++	ATEST_NONE = 0,
++	ATEST_GT_0 = 1,
++	ATEST_LT_80 = 2,
++	ATEST_GE_80 = 3,
++	ATEST_COUNT = 4
++};
++
++#define GLES2_PROGRAM_COUNT (TEXMODE_COUNT * ATEST_COUNT * 2)
++
++typedef struct {
++	GLuint program;
++	GLint  uMVP;
++	GLint  uMV;
++	GLint  uClipPlane;
++} gles2Program_t;
++
++typedef struct {
++	GLint size;
++	GLenum type;
++	GLsizei stride;
++	const void *ptr;
++} gles2ArrayPtr_t;
++
++typedef struct {
++	GLuint vbo;
++	GLuint ibo;
++	int    numVerts;
++	int    numIndices;
++	int    capVerts;
++	int    capIndices;
++	gles2Vert_t *buildVerts;
++	GLushort    *staticIndices;
++} gles2WorldChunk_t;
++
++static struct {
++	int initialized;
++	int isGLES3;
++	char infoLine[192];
++
++	/* Shader cache */
++	gles2Program_t programs[GLES2_PROGRAM_COUNT];
++	GLuint currentProgram;
++
++	/* Matrix stacks (column-major OpenGL order) */
++	GLenum matrixMode;
++	GLfloat projStack[GLES2_PROJ_STACK_DEPTH][16];
++	int projTop;
++	GLfloat mvStack[GLES2_MV_STACK_DEPTH][16];
++	int mvTop;
++	GLfloat mvp[16];
++	int mvpDirty;
++
++	/* Clip plane in eye space */
++	int clipEnabled;
++	GLfloat clipPlaneEye[4];
++
++	/* Alpha test state */
++	int alphaTestEnabled;
++	GLenum alphaFunc;
++	GLfloat alphaRef;
++
++	/* Texture unit state */
++	int activeTexUnit;
++	int clientTexUnit;
++	int tex2DEnabled[2];
++	GLenum texEnv[2];
++
++	/* Client array pointers & constant color */
++	int posArrayEnabled;
++	int colorArrayEnabled;
++	int texArrayEnabled[2];
++	gles2ArrayPtr_t posPtr;
++	gles2ArrayPtr_t colorPtr;
++	gles2ArrayPtr_t texPtr[2];
++	GLfloat currentColor[4];
++
++	/* Bound GL buffer/attrib state cache */
++	GLuint boundArrayBuffer;
++	GLuint boundElementBuffer;
++	int attribEnabled[4];
++
++	/* Streaming ring VBO/IBO for dynamic geometry & HUD */
++	GLuint dynVbo[GLES2_RING_SIZE];
++	GLuint dynIbo[GLES2_RING_SIZE];
++	int    dynRingIndex;
++
++	/* Static world geometry VBO/IBO chunks */
++	gles2WorldChunk_t worldChunks[GLES2_MAX_WORLD_CHUNKS];
++	int numWorldChunks;
++	int worldVertsTotal;
++	int worldIndicesTotal;
++} g2;
++
++static gles2Vert_t s_dynVerts[GLES2_MAX_DYN_VERTS];
++static GLushort    s_dynIndices[GLES2_MAX_DYN_INDICES];
++
++static void GLES2_Log( const char *msg ) {
++#ifdef GLES2_TEST_MOCK
++	(void)msg;
++#else
++	ri.Printf( PRINT_ALL, "%s", msg );
++#endif
++}
++
++static void GLES2_MatIdentity( GLfloat *m ) {
++	memset( m, 0, 16 * sizeof( GLfloat ) );
++	m[0] = m[5] = m[10] = m[15] = 1.0f;
++}
++
++static void GLES2_MatMul( GLfloat *out, const GLfloat *a, const GLfloat *b ) {
++	GLfloat tmp[16];
++	int col, row;
++	for ( col = 0; col < 4; col++ ) {
++		for ( row = 0; row < 4; row++ ) {
++			tmp[col * 4 + row] =
++				a[0 * 4 + row] * b[col * 4 + 0] +
++				a[1 * 4 + row] * b[col * 4 + 1] +
++				a[2 * 4 + row] * b[col * 4 + 2] +
++				a[3 * 4 + row] * b[col * 4 + 3];
++		}
++	}
++	memcpy( out, tmp, sizeof( tmp ) );
++}
++
++static GLfloat *GLES2_CurrentMatrix( void ) {
++	if ( g2.matrixMode == GL_PROJECTION ) {
++		return g2.projStack[g2.projTop];
++	}
++	return g2.mvStack[g2.mvTop];
++}
++
++static void GLES2_SetAttribArray( int idx, int enable ) {
++	if ( g2.attribEnabled[idx] == enable ) {
++		return;
++	}
++	g2.attribEnabled[idx] = enable;
++	if ( enable ) {
++		glEnableVertexAttribArray( (GLuint)idx );
++	} else {
++		glDisableVertexAttribArray( (GLuint)idx );
++	}
++}
++
++static void GLES2_BindArrayBuffer( GLuint vbo ) {
++	if ( g2.boundArrayBuffer != vbo ) {
++		g2.boundArrayBuffer = vbo;
++		glBindBuffer( GL_ARRAY_BUFFER, vbo );
++	}
++}
++
++static void GLES2_BindElementBuffer( GLuint ibo ) {
++	if ( g2.boundElementBuffer != ibo ) {
++		g2.boundElementBuffer = ibo;
++		glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, ibo );
++	}
++}
++
++static GLuint GLES2_CompileShader( GLenum type, const char *src ) {
++	GLuint shader = glCreateShader( type );
++	GLint ok = 0;
++	if ( !shader ) {
++		return 0;
++	}
++	glShaderSource( shader, 1, &src, NULL );
++	glCompileShader( shader );
++	glGetShaderiv( shader, GL_COMPILE_STATUS, &ok );
++	if ( !ok ) {
++		char logBuf[512];
++		GLsizei len = 0;
++		glGetShaderInfoLog( shader, (GLsizei)sizeof( logBuf ) - 1, &len, logBuf );
++		logBuf[len > 0 ? len : 0] = '\0';
++		GLES2_Log( "GLES2 shader compile error: " );
++		GLES2_Log( logBuf );
++		GLES2_Log( "\n" );
++		glDeleteShader( shader );
++		return 0;
++	}
++	return shader;
++}
++
++static int GLES2_BuildProgram( int texMode, int alphaMode, int clipMode, gles2Program_t *out ) {
++	char vsrc[1024];
++	char fsrc[1280];
++	int useTex0 = ( texMode >= TEXMODE_SINGLE_MODULATE );
++	int useTex1 = ( texMode >= TEXMODE_MULTI_MODULATE );
++	const char *texExpr;
++	const char *alphaExpr;
++	GLuint vs, fs, prog;
++	GLint ok = 0;
++
++	/* Vertex shader: highp float prevents world/UV jitter on Mali, Adreno and Xclipse */
++	snprintf( vsrc, sizeof( vsrc ),
++		"precision highp float;\n"
++		"attribute vec4 a_Pos;\n"
++		"attribute vec4 a_Color;\n"
++		"%s"
++		"%s"
++		"uniform mat4 u_MVP;\n"
++		"%s"
++		"varying lowp vec4 v_Color;\n"
++		"%s"
++		"%s"
++		"%s"
++		"void main() {\n"
++		"  v_Color = a_Color;\n"
++		"%s"
++		"%s"
++		"%s"
++		"  gl_Position = u_MVP * a_Pos;\n"
++		"}\n",
++		useTex0 ? "attribute vec2 a_Tex0;\n" : "",
++		useTex1 ? "attribute vec2 a_Tex1;\n" : "",
++		clipMode ? "uniform mat4 u_MV;\nuniform vec4 u_ClipPlane;\n" : "",
++		useTex0 ? "varying highp vec2 v_Tex0;\n" : "",
++		useTex1 ? "varying highp vec2 v_Tex1;\n" : "",
++		clipMode ? "varying highp float v_ClipDist;\n" : "",
++		useTex0 ? "  v_Tex0 = a_Tex0;\n" : "",
++		useTex1 ? "  v_Tex1 = a_Tex1;\n" : "",
++		clipMode ? "  v_ClipDist = dot(u_MV * a_Pos, u_ClipPlane);\n" : "" );
++
++	switch ( texMode ) {
++	case TEXMODE_NONE:
++		texExpr = "  mediump vec4 color = v_Color;\n";
++		break;
++	case TEXMODE_SINGLE_MODULATE:
++		texExpr = "  mediump vec4 color = texture2D(u_Tex0, v_Tex0) * v_Color;\n";
++		break;
++	case TEXMODE_SINGLE_REPLACE:
++		texExpr = "  mediump vec4 color = texture2D(u_Tex0, v_Tex0);\n";
++		break;
++	case TEXMODE_MULTI_MODULATE:
++		texExpr = "  mediump vec4 color = texture2D(u_Tex0, v_Tex0) * v_Color * texture2D(u_Tex1, v_Tex1);\n";
++		break;
++	case TEXMODE_MULTI_ADD:
++		texExpr =
++			"  mediump vec4 c0 = texture2D(u_Tex0, v_Tex0) * v_Color;\n"
++			"  mediump vec4 t1 = texture2D(u_Tex1, v_Tex1);\n"
++			"  mediump vec4 color = vec4(c0.rgb + t1.rgb, c0.a * t1.a);\n";
++		break;
++	case TEXMODE_MULTI_REPLACE:
++		texExpr = "  mediump vec4 color = texture2D(u_Tex1, v_Tex1);\n";
++		break;
++	case TEXMODE_MULTI_DECAL:
++		texExpr =
++			"  mediump vec4 c0 = texture2D(u_Tex0, v_Tex0) * v_Color;\n"
++			"  mediump vec4 t1 = texture2D(u_Tex1, v_Tex1);\n"
++			"  mediump vec4 color = vec4(mix(c0.rgb, t1.rgb, t1.a), c0.a);\n";
++		break;
++	default:
++		texExpr = "  mediump vec4 color = v_Color;\n";
++		break;
++	}
++
++	switch ( alphaMode ) {
++	case ATEST_GT_0:
++		alphaExpr = "  if (color.a <= 0.0) discard;\n";
++		break;
++	case ATEST_LT_80:
++		alphaExpr = "  if (color.a >= 0.5) discard;\n";
++		break;
++	case ATEST_GE_80:
++		alphaExpr = "  if (color.a < 0.5) discard;\n";
++		break;
++	default:
++		alphaExpr = "";
++		break;
++	}
++
++	/* Fragment shader: mobile-safe precision header + Early-Z preserved when alphaMode==0 */
++	snprintf( fsrc, sizeof( fsrc ),
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#endif\n"
++		"%s"
++		"%s"
++		"varying lowp vec4 v_Color;\n"
++		"%s"
++		"%s"
++		"%s"
++		"void main() {\n"
++		"%s"
++		"%s"
++		"%s"
++		"  gl_FragColor = color;\n"
++		"}\n",
++		useTex0 ? "uniform sampler2D u_Tex0;\n" : "",
++		useTex1 ? "uniform sampler2D u_Tex1;\n" : "",
++		useTex0 ? "varying vec2 v_Tex0;\n" : "",
++		useTex1 ? "varying vec2 v_Tex1;\n" : "",
++		clipMode ? "varying float v_ClipDist;\n" : "",
++		clipMode ? "  if (v_ClipDist < 0.0) discard;\n" : "",
++		texExpr,
++		alphaExpr );
++
++	vs = GLES2_CompileShader( GL_VERTEX_SHADER, vsrc );
++	if ( !vs ) {
++		return 0;
++	}
++	fs = GLES2_CompileShader( GL_FRAGMENT_SHADER, fsrc );
++	if ( !fs ) {
++		glDeleteShader( vs );
++		return 0;
++	}
++
++	prog = glCreateProgram();
++	if ( !prog ) {
++		glDeleteShader( vs );
++		glDeleteShader( fs );
++		return 0;
++	}
++
++	glAttachShader( prog, vs );
++	glAttachShader( prog, fs );
++	glBindAttribLocation( prog, GLES2_ATTR_POS, "a_Pos" );
++	glBindAttribLocation( prog, GLES2_ATTR_COLOR, "a_Color" );
++	if ( useTex0 ) {
++		glBindAttribLocation( prog, GLES2_ATTR_TEX0, "a_Tex0" );
++	}
++	if ( useTex1 ) {
++		glBindAttribLocation( prog, GLES2_ATTR_TEX1, "a_Tex1" );
++	}
++	glLinkProgram( prog );
++	glDeleteShader( vs );
++	glDeleteShader( fs );
++
++	glGetProgramiv( prog, GL_LINK_STATUS, &ok );
++	if ( !ok ) {
++		char logBuf[512];
++		GLsizei len = 0;
++		glGetProgramInfoLog( prog, (GLsizei)sizeof( logBuf ) - 1, &len, logBuf );
++		logBuf[len > 0 ? len : 0] = '\0';
++		GLES2_Log( "GLES2 program link error: " );
++		GLES2_Log( logBuf );
++		GLES2_Log( "\n" );
++		glDeleteProgram( prog );
++		return 0;
++	}
++
++	out->program = prog;
++	out->uMVP = glGetUniformLocation( prog, "u_MVP" );
++	out->uMV = clipMode ? glGetUniformLocation( prog, "u_MV" ) : -1;
++	out->uClipPlane = clipMode ? glGetUniformLocation( prog, "u_ClipPlane" ) : -1;
++
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	if ( useTex0 ) {
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		if ( loc0 >= 0 ) {
++			glUniform1i( loc0, 0 );
++		}
++	}
++	if ( useTex1 ) {
++		GLint loc1 = glGetUniformLocation( prog, "u_Tex1" );
++		if ( loc1 >= 0 ) {
++			glUniform1i( loc1, 1 );
++		}
++	}
++	return 1;
++}
++
++static gles2Program_t *GLES2_GetProgram( int texMode, int alphaMode, int clipMode ) {
++	int idx = ( ( texMode * ATEST_COUNT ) + alphaMode ) * 2 + ( clipMode ? 1 : 0 );
++	gles2Program_t *p = &g2.programs[idx];
++	if ( !p->program ) {
++		if ( !GLES2_BuildProgram( texMode, alphaMode, clipMode, p ) ) {
++			return NULL;
++		}
++	}
++	return p;
++}
++
++static int GLES2_ResolveAlphaMode( void ) {
++	if ( !g2.alphaTestEnabled ) {
++		return ATEST_NONE;
++	}
++	if ( g2.alphaFunc == GL_GREATER ) {
++		return ATEST_GT_0;
++	}
++	if ( g2.alphaFunc == GL_LESS ) {
++		return ATEST_LT_80;
++	}
++	if ( g2.alphaFunc == GL_GEQUAL ) {
++		return ATEST_GE_80;
++	}
++	return ATEST_NONE;
++}
++
++static int GLES2_ResolveTexMode( int useTex0, int useTex1 ) {
++	if ( !useTex0 ) {
++		return TEXMODE_NONE;
++	}
++	if ( !useTex1 ) {
++		return ( g2.texEnv[0] == GL_REPLACE ) ? TEXMODE_SINGLE_REPLACE : TEXMODE_SINGLE_MODULATE;
++	}
++	switch ( g2.texEnv[1] ) {
++	case GL_ADD:
++		return TEXMODE_MULTI_ADD;
++	case GL_REPLACE:
++		return TEXMODE_MULTI_REPLACE;
++	case GL_DECAL:
++		return TEXMODE_MULTI_DECAL;
++	case GL_MODULATE:
++	default:
++		return TEXMODE_MULTI_MODULATE;
++	}
++}
++
++static gles2Program_t *GLES2_BindShaderAndUniforms( int useTex0, int useTex1 ) {
++	int texMode = GLES2_ResolveTexMode( useTex0, useTex1 );
++	int alphaMode = GLES2_ResolveAlphaMode();
++	int clipMode = g2.clipEnabled ? 1 : 0;
++	gles2Program_t *prog;
++
++	if ( !g2.initialized ) {
++		GLES2_Init();
++	}
++	prog = GLES2_GetProgram( texMode, alphaMode, clipMode );
++	if ( !prog || !prog->program ) {
++		return NULL;
++	}
++	if ( g2.currentProgram != prog->program ) {
++		glUseProgram( prog->program );
++		g2.currentProgram = prog->program;
++	}
++	if ( g2.mvpDirty ) {
++		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
++		g2.mvpDirty = 0;
++	}
++	if ( prog->uMVP >= 0 ) {
++		glUniformMatrix4fv( prog->uMVP, 1, GL_FALSE, g2.mvp );
++	}
++	if ( clipMode ) {
++		if ( prog->uMV >= 0 ) {
++			glUniformMatrix4fv( prog->uMV, 1, GL_FALSE, g2.mvStack[g2.mvTop] );
++		}
++		if ( prog->uClipPlane >= 0 ) {
++			glUniform4fv( prog->uClipPlane, 1, g2.clipPlaneEye );
++		}
++	}
++	return prog;
++}
++
++void GLES2_Init( void ) {
++	const char *verStr;
++	int i;
++
++	if ( g2.initialized ) {
++		GLES2_Shutdown();
++	}
++	memset( &g2, 0, sizeof( g2 ) );
++
++	verStr = (const char *)glGetString( GL_VERSION );
++	g2.isGLES3 = ( verStr && strstr( verStr, "OpenGL ES 3." ) != NULL ) ? 1 : 0;
++
++	g2.matrixMode = GL_MODELVIEW;
++	GLES2_MatIdentity( g2.projStack[0] );
++	GLES2_MatIdentity( g2.mvStack[0] );
++	GLES2_MatIdentity( g2.mvp );
++	g2.mvpDirty = 1;
++
++	g2.tex2DEnabled[0] = 1;
++	g2.tex2DEnabled[1] = 0;
++	g2.texEnv[0] = GL_MODULATE;
++	g2.texEnv[1] = GL_MODULATE;
++	g2.currentColor[0] = 1.0f;
++	g2.currentColor[1] = 1.0f;
++	g2.currentColor[2] = 1.0f;
++	g2.currentColor[3] = 1.0f;
++
++	glGenBuffers( GLES2_RING_SIZE, g2.dynVbo );
++	glGenBuffers( GLES2_RING_SIZE, g2.dynIbo );
++	for ( i = 0; i < GLES2_RING_SIZE; i++ ) {
++		glBindBuffer( GL_ARRAY_BUFFER, g2.dynVbo[i] );
++		glBufferData( GL_ARRAY_BUFFER, sizeof( s_dynVerts ), NULL, GL_STREAM_DRAW );
++		glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, g2.dynIbo[i] );
++		glBufferData( GL_ELEMENT_ARRAY_BUFFER, sizeof( s_dynIndices ), NULL, GL_STREAM_DRAW );
++	}
++	glBindBuffer( GL_ARRAY_BUFFER, 0 );
++	glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
++
++	g2.initialized = 1;
++
++	/* Compile the three hottest core shaders immediately so the first frame renders cleanly */
++	GLES2_GetProgram( TEXMODE_SINGLE_MODULATE, ATEST_NONE, 0 );
++	GLES2_GetProgram( TEXMODE_MULTI_MODULATE, ATEST_NONE, 0 );
++	GLES2_GetProgram( TEXMODE_SINGLE_MODULATE, ATEST_GT_0, 0 );
++
++	snprintf( g2.infoLine, sizeof( g2.infoLine ),
++		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring stream, static world VBOs)",
++		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE );
++	GLES2_Log( "Arbede renderer: " );
++	GLES2_Log( g2.infoLine );
++	GLES2_Log( "\n" );
++}
++
++void GLES2_Shutdown( void ) {
++	int i;
++	GLES2_WorldVBO_Destroy();
++	if ( !g2.initialized ) {
++		return;
++	}
++	glUseProgram( 0 );
++	for ( i = 0; i < GLES2_PROGRAM_COUNT; i++ ) {
++		if ( g2.programs[i].program ) {
++			glDeleteProgram( g2.programs[i].program );
++			g2.programs[i].program = 0;
++		}
++	}
++	glBindBuffer( GL_ARRAY_BUFFER, 0 );
++	glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
++	glDeleteBuffers( GLES2_RING_SIZE, g2.dynVbo );
++	glDeleteBuffers( GLES2_RING_SIZE, g2.dynIbo );
++	memset( g2.dynVbo, 0, sizeof( g2.dynVbo ) );
++	memset( g2.dynIbo, 0, sizeof( g2.dynIbo ) );
++	g2.currentProgram = 0;
++	g2.boundArrayBuffer = 0;
++	g2.boundElementBuffer = 0;
++	g2.attribEnabled[0] = g2.attribEnabled[1] = g2.attribEnabled[2] = g2.attribEnabled[3] = 0;
++	g2.initialized = 0;
++}
++
++void GLES2_ResetFrameState( void ) {
++	g2.currentProgram = 0;
++	g2.boundArrayBuffer = 0;
++	g2.boundElementBuffer = 0;
++	g2.activeTexUnit = 0;
++	g2.clientTexUnit = 0;
++	g2.mvpDirty = 1;
++	g2.attribEnabled[0] = g2.attribEnabled[1] = g2.attribEnabled[2] = g2.attribEnabled[3] = -1;
++	if ( g2.initialized ) {
++		glActiveTexture( GL_TEXTURE0 );
++	}
++}
++
++int GLES2_IsGLES3( void ) {
++	return g2.isGLES3;
++}
++
++const char *GLES2_PipelineInfo( void ) {
++	return g2.infoLine[0] ? g2.infoLine : "GLES 2/3 VBO (uninitialized)";
++}
++
++/* ================= Matrix Stack & State Interception ================= */
++
++void GLES2_MatrixMode( GLenum mode ) {
++	if ( mode == GL_PROJECTION || mode == GL_MODELVIEW ) {
++		g2.matrixMode = mode;
++	}
++}
++
++void GLES2_LoadIdentity( void ) {
++	GLES2_MatIdentity( GLES2_CurrentMatrix() );
++	g2.mvpDirty = 1;
++}
++
++void GLES2_LoadMatrixf( const GLfloat *m ) {
++	memcpy( GLES2_CurrentMatrix(), m, 16 * sizeof( GLfloat ) );
++	g2.mvpDirty = 1;
++}
++
++void GLES2_PushMatrix( void ) {
++	if ( g2.matrixMode == GL_PROJECTION ) {
++		if ( g2.projTop + 1 < GLES2_PROJ_STACK_DEPTH ) {
++			memcpy( g2.projStack[g2.projTop + 1], g2.projStack[g2.projTop], 16 * sizeof( GLfloat ) );
++			g2.projTop++;
++		}
++	} else {
++		if ( g2.mvTop + 1 < GLES2_MV_STACK_DEPTH ) {
++			memcpy( g2.mvStack[g2.mvTop + 1], g2.mvStack[g2.mvTop], 16 * sizeof( GLfloat ) );
++			g2.mvTop++;
++		}
++	}
++}
++
++void GLES2_PopMatrix( void ) {
++	if ( g2.matrixMode == GL_PROJECTION ) {
++		if ( g2.projTop > 0 ) {
++			g2.projTop--;
++			g2.mvpDirty = 1;
++		}
++	} else {
++		if ( g2.mvTop > 0 ) {
++			g2.mvTop--;
++			g2.mvpDirty = 1;
++		}
++	}
++}
++
++void GLES2_Ortho( GLfloat left, GLfloat right, GLfloat bottom, GLfloat top, GLfloat zNear, GLfloat zFar ) {
++	GLfloat m[16];
++	memset( m, 0, sizeof( m ) );
++	m[0]  =  2.0f / ( right - left );
++	m[5]  =  2.0f / ( top - bottom );
++	m[10] = -2.0f / ( zFar - zNear );
++	m[12] = -( right + left ) / ( right - left );
++	m[13] = -( top + bottom ) / ( top - bottom );
++	m[14] = -( zFar + zNear ) / ( zFar - zNear );
++	m[15] =  1.0f;
++	GLES2_MatMul( GLES2_CurrentMatrix(), GLES2_CurrentMatrix(), m );
++	g2.mvpDirty = 1;
++}
++
++void GLES2_Translatef( GLfloat x, GLfloat y, GLfloat z ) {
++	GLfloat m[16];
++	GLES2_MatIdentity( m );
++	m[12] = x;
++	m[13] = y;
++	m[14] = z;
++	GLES2_MatMul( GLES2_CurrentMatrix(), GLES2_CurrentMatrix(), m );
++	g2.mvpDirty = 1;
++}
++
++void GLES2_ClipPlane( GLenum plane, const GLfloat *eq ) {
++	const GLfloat *mv;
++	if ( plane != GL_CLIP_PLANE0 || !eq ) {
++		return;
++	}
++	/* Transform object-space plane into eye space using the current orthonormal ModelView */
++	mv = g2.mvStack[g2.mvTop];
++	g2.clipPlaneEye[0] = mv[0] * eq[0] + mv[4] * eq[1] + mv[8]  * eq[2];
++	g2.clipPlaneEye[1] = mv[1] * eq[0] + mv[5] * eq[1] + mv[9]  * eq[2];
++	g2.clipPlaneEye[2] = mv[2] * eq[0] + mv[6] * eq[1] + mv[10] * eq[2];
++	g2.clipPlaneEye[3] = eq[3] - ( g2.clipPlaneEye[0] * mv[12]
++	                             + g2.clipPlaneEye[1] * mv[13]
++	                             + g2.clipPlaneEye[2] * mv[14] );
++}
++
++void GLES2_AlphaFunc( GLenum func, GLclampf ref ) {
++	g2.alphaFunc = func;
++	g2.alphaRef = ref;
++}
++
++void GLES2_TexEnvf( GLenum target, GLenum pname, GLfloat param ) {
++	if ( target == GL_TEXTURE_ENV && pname == GL_TEXTURE_ENV_MODE ) {
++		if ( g2.activeTexUnit >= 0 && g2.activeTexUnit < 2 ) {
++			g2.texEnv[g2.activeTexUnit] = (GLenum)(int)param;
++		}
++	}
++}
++
++void GLES2_ShadeModel( GLenum mode ) {
++	(void)mode;
++}
++
++void GLES2_Color3f( GLfloat r, GLfloat g, GLfloat b ) {
++	g2.currentColor[0] = r;
++	g2.currentColor[1] = g;
++	g2.currentColor[2] = b;
++	g2.currentColor[3] = 1.0f;
++}
++
++void GLES2_Color4f( GLfloat r, GLfloat g, GLfloat b, GLfloat a ) {
++	g2.currentColor[0] = r;
++	g2.currentColor[1] = g;
++	g2.currentColor[2] = b;
++	g2.currentColor[3] = a;
++}
++
++void GLES2_Enable( GLenum cap ) {
++	switch ( cap ) {
++	case GL_TEXTURE_2D:
++		if ( g2.activeTexUnit >= 0 && g2.activeTexUnit < 2 ) {
++			g2.tex2DEnabled[g2.activeTexUnit] = 1;
++		}
++		return;
++	case GL_ALPHA_TEST:
++		g2.alphaTestEnabled = 1;
++		return;
++	case GL_CLIP_PLANE0:
++		g2.clipEnabled = 1;
++		return;
++	default:
++		glEnable( cap );
++		return;
++	}
++}
++
++void GLES2_Disable( GLenum cap ) {
++	switch ( cap ) {
++	case GL_TEXTURE_2D:
++		if ( g2.activeTexUnit >= 0 && g2.activeTexUnit < 2 ) {
++			g2.tex2DEnabled[g2.activeTexUnit] = 0;
++		}
++		return;
++	case GL_ALPHA_TEST:
++		g2.alphaTestEnabled = 0;
++		return;
++	case GL_CLIP_PLANE0:
++		g2.clipEnabled = 0;
++		return;
++	default:
++		glDisable( cap );
++		return;
++	}
++}
++
++void GLES2_ActiveTexture( GLenum texture ) {
++	int unit = (int)( texture - GL_TEXTURE0 );
++	if ( unit >= 0 && unit < 2 ) {
++		g2.activeTexUnit = unit;
++	}
++	glActiveTexture( texture );
++}
++
++void GLES2_ClientActiveTexture( GLenum texture ) {
++	int unit = (int)( texture - GL_TEXTURE0 );
++	if ( unit >= 0 && unit < 2 ) {
++		g2.clientTexUnit = unit;
++	}
++}
++
++void GLES2_EnableClientState( GLenum array ) {
++	switch ( array ) {
++	case GL_VERTEX_ARRAY:
++		g2.posArrayEnabled = 1;
++		break;
++	case GL_COLOR_ARRAY:
++		g2.colorArrayEnabled = 1;
++		break;
++	case GL_TEXTURE_COORD_ARRAY:
++		if ( g2.clientTexUnit >= 0 && g2.clientTexUnit < 2 ) {
++			g2.texArrayEnabled[g2.clientTexUnit] = 1;
++		}
++		break;
++	default:
++		break;
++	}
++}
++
++void GLES2_DisableClientState( GLenum array ) {
++	switch ( array ) {
++	case GL_VERTEX_ARRAY:
++		g2.posArrayEnabled = 0;
++		break;
++	case GL_COLOR_ARRAY:
++		g2.colorArrayEnabled = 0;
++		break;
++	case GL_TEXTURE_COORD_ARRAY:
++		if ( g2.clientTexUnit >= 0 && g2.clientTexUnit < 2 ) {
++			g2.texArrayEnabled[g2.clientTexUnit] = 0;
++		}
++		break;
++	default:
++		break;
++	}
++}
++
++void GLES2_VertexPointer( GLint size, GLenum type, GLsizei stride, const GLvoid *pointer ) {
++	g2.posPtr.size = size;
++	g2.posPtr.type = type;
++	g2.posPtr.stride = stride ? stride : (GLsizei)( size * ( type == GL_SHORT ? sizeof( GLshort ) : sizeof( GLfloat ) ) );
++	g2.posPtr.ptr = pointer;
++}
++
++void GLES2_ColorPointer( GLint size, GLenum type, GLsizei stride, const GLvoid *pointer ) {
++	g2.colorPtr.size = size;
++	g2.colorPtr.type = type;
++	g2.colorPtr.stride = stride ? stride : (GLsizei)( size * ( type == GL_UNSIGNED_BYTE ? 1 : sizeof( GLfloat ) ) );
++	g2.colorPtr.ptr = pointer;
++}
++
++void GLES2_TexCoordPointer( GLint size, GLenum type, GLsizei stride, const GLvoid *pointer ) {
++	if ( g2.clientTexUnit >= 0 && g2.clientTexUnit < 2 ) {
++		g2.texPtr[g2.clientTexUnit].size = size;
++		g2.texPtr[g2.clientTexUnit].type = type;
++		g2.texPtr[g2.clientTexUnit].stride = stride ? stride : (GLsizei)( size * sizeof( GLfloat ) );
++		g2.texPtr[g2.clientTexUnit].ptr = pointer;
++	}
++}
++
++/* ================= Dynamic Streaming VBO + IBO Path ================= */
++
++static int GLES2_UploadDynamicVerts( int vertCount, int useColor, int useTex0, int useTex1 ) {
++	const unsigned char *posBase = (const unsigned char *)g2.posPtr.ptr;
++	const unsigned char *colBase = (const unsigned char *)g2.colorPtr.ptr;
++	const unsigned char *st0Base = (const unsigned char *)g2.texPtr[0].ptr;
++	const unsigned char *st1Base = (const unsigned char *)g2.texPtr[1].ptr;
++	int posStride = g2.posPtr.stride;
++	int posSize = g2.posPtr.size;
++	int colStride = g2.colorPtr.stride;
++	int st0Stride = g2.texPtr[0].stride;
++	int st1Stride = g2.texPtr[1].stride;
++	int i;
++	GLuint vbo;
++
++	if ( !g2.posArrayEnabled || !posBase || vertCount <= 0 ) {
++		return 0;
++	}
++	if ( vertCount > GLES2_MAX_DYN_VERTS ) {
++		vertCount = GLES2_MAX_DYN_VERTS;
++	}
++
++	for ( i = 0; i < vertCount; i++ ) {
++		gles2Vert_t *dst = &s_dynVerts[i];
++		if ( g2.posPtr.type == GL_SHORT ) {
++			const GLshort *p = (const GLshort *)( posBase + i * posStride );
++			dst->xyz[0] = (GLfloat)p[0];
++			dst->xyz[1] = (GLfloat)p[1];
++			dst->xyz[2] = ( posSize >= 3 ) ? (GLfloat)p[2] : 0.0f;
++		} else {
++			const GLfloat *p = (const GLfloat *)( posBase + i * posStride );
++			dst->xyz[0] = p[0];
++			dst->xyz[1] = p[1];
++			dst->xyz[2] = ( posSize >= 3 ) ? p[2] : 0.0f;
++		}
++
++		if ( useTex0 ) {
++			const GLfloat *t0 = (const GLfloat *)( st0Base + i * st0Stride );
++			dst->st0[0] = t0[0];
++			dst->st0[1] = t0[1];
++		}
++		if ( useTex1 ) {
++			const GLfloat *t1 = (const GLfloat *)( st1Base + i * st1Stride );
++			dst->st1[0] = t1[0];
++			dst->st1[1] = t1[1];
++		}
++		if ( useColor ) {
++			const unsigned char *c = colBase + i * colStride;
++			dst->rgba[0] = c[0];
++			dst->rgba[1] = c[1];
++			dst->rgba[2] = c[2];
++			dst->rgba[3] = ( g2.colorPtr.size >= 4 ) ? c[3] : 255;
++		}
++	}
++
++	g2.dynRingIndex = ( g2.dynRingIndex + 1 ) % GLES2_RING_SIZE;
++	vbo = g2.dynVbo[g2.dynRingIndex];
++	GLES2_BindArrayBuffer( vbo );
++	glBufferData( GL_ARRAY_BUFFER, (GLsizeiptr)( (size_t)vertCount * sizeof( gles2Vert_t ) ),
++	              s_dynVerts, GL_STREAM_DRAW );
++
++	GLES2_SetAttribArray( GLES2_ATTR_POS, 1 );
++	glVertexAttribPointer( GLES2_ATTR_POS, 3, GL_FLOAT, GL_FALSE,
++	                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, xyz ) );
++
++	if ( useColor ) {
++		GLES2_SetAttribArray( GLES2_ATTR_COLOR, 1 );
++		glVertexAttribPointer( GLES2_ATTR_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
++		                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, rgba ) );
++	} else {
++		GLES2_SetAttribArray( GLES2_ATTR_COLOR, 0 );
++		glVertexAttrib4fv( GLES2_ATTR_COLOR, g2.currentColor );
++	}
++
++	if ( useTex0 ) {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX0, 1 );
++		glVertexAttribPointer( GLES2_ATTR_TEX0, 2, GL_FLOAT, GL_FALSE,
++		                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, st0 ) );
++	} else {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX0, 0 );
++	}
++
++	if ( useTex1 ) {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX1, 1 );
++		glVertexAttribPointer( GLES2_ATTR_TEX1, 2, GL_FLOAT, GL_FALSE,
++		                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, st1 ) );
++	} else {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX1, 0 );
++	}
++
++	return 1;
++}
++
++void GLES2_DrawElements( GLsizei numIndexes, const unsigned int *indexes, GLsizei numVertexes ) {
++	int useTex0, useTex1, useColor;
++	int i, maxVert = numVertexes;
++	GLuint ibo;
++
++	if ( numIndexes <= 0 || !indexes ) {
++		return;
++	}
++	if ( numIndexes > GLES2_MAX_DYN_INDICES ) {
++		numIndexes = GLES2_MAX_DYN_INDICES;
++	}
++
++	if ( maxVert <= 0 ) {
++		for ( i = 0; i < numIndexes; i++ ) {
++			if ( (int)indexes[i] + 1 > maxVert ) {
++				maxVert = (int)indexes[i] + 1;
++			}
++		}
++	}
++
++	useTex0 = ( g2.tex2DEnabled[0] && g2.texArrayEnabled[0] && g2.texPtr[0].ptr != NULL );
++	useTex1 = ( useTex0 && g2.tex2DEnabled[1] && g2.texArrayEnabled[1] && g2.texPtr[1].ptr != NULL );
++	useColor = ( g2.colorArrayEnabled && g2.colorPtr.ptr != NULL && g2.colorPtr.type == GL_UNSIGNED_BYTE );
++
++	if ( !GLES2_BindShaderAndUniforms( useTex0, useTex1 ) ) {
++		return;
++	}
++	if ( !GLES2_UploadDynamicVerts( maxVert, useColor, useTex0, useTex1 ) ) {
++		return;
++	}
++
++	for ( i = 0; i < numIndexes; i++ ) {
++		s_dynIndices[i] = (GLushort)indexes[i];
++	}
++	ibo = g2.dynIbo[g2.dynRingIndex];
++	GLES2_BindElementBuffer( ibo );
++	glBufferData( GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)( (size_t)numIndexes * sizeof( GLushort ) ),
++	              s_dynIndices, GL_STREAM_DRAW );
++
++	glDrawElements( GL_TRIANGLES, numIndexes, GL_UNSIGNED_SHORT, (const void *)0 );
++}
++
++void GLES2_DrawArrays( GLenum mode, GLint first, GLsizei count ) {
++	int useTex0, useTex1, useColor;
++	int vertCount = first + count;
++
++	if ( count <= 0 || first < 0 ) {
++		return;
++	}
++
++	useTex0 = ( g2.tex2DEnabled[0] && g2.texArrayEnabled[0] && g2.texPtr[0].ptr != NULL );
++	useTex1 = ( useTex0 && g2.tex2DEnabled[1] && g2.texArrayEnabled[1] && g2.texPtr[1].ptr != NULL );
++	useColor = ( g2.colorArrayEnabled && g2.colorPtr.ptr != NULL && g2.colorPtr.type == GL_UNSIGNED_BYTE );
++
++	if ( !GLES2_BindShaderAndUniforms( useTex0, useTex1 ) ) {
++		return;
++	}
++	if ( !GLES2_UploadDynamicVerts( vertCount, useColor, useTex0, useTex1 ) ) {
++		return;
++	}
++
++	GLES2_BindElementBuffer( 0 );
++	glDrawArrays( mode, first, count );
++}
++
++/* ================= Static World Geometry VBO + IBO ================= */
++
++void GLES2_WorldVBO_Destroy( void ) {
++	int i;
++	for ( i = 0; i < g2.numWorldChunks; i++ ) {
++		gles2WorldChunk_t *c = &g2.worldChunks[i];
++		if ( c->vbo ) {
++			if ( g2.boundArrayBuffer == c->vbo ) {
++				GLES2_BindArrayBuffer( 0 );
++			}
++			glDeleteBuffers( 1, &c->vbo );
++			c->vbo = 0;
++		}
++		if ( c->ibo ) {
++			if ( g2.boundElementBuffer == c->ibo ) {
++				GLES2_BindElementBuffer( 0 );
++			}
++			glDeleteBuffers( 1, &c->ibo );
++			c->ibo = 0;
++		}
++		if ( c->buildVerts ) {
++			free( c->buildVerts );
++			c->buildVerts = NULL;
++		}
++		if ( c->staticIndices ) {
++			free( c->staticIndices );
++			c->staticIndices = NULL;
++		}
++		c->numVerts = c->numIndices = c->capVerts = c->capIndices = 0;
++	}
++	g2.numWorldChunks = 0;
++	g2.worldVertsTotal = 0;
++	g2.worldIndicesTotal = 0;
++}
++
++int GLES2_WorldVBO_BeginBuild( void ) {
++	GLES2_WorldVBO_Destroy();
++	return 1;
++}
++
++int GLES2_WorldVBO_AddSurface( const gles2Vert_t *verts, int numVerts,
++                               const int *indexes, int numIndexes,
++                               int *outChunk, int *outFirstVert, int *outFirstIndex ) {
++	gles2WorldChunk_t *chunk;
++	int chunkIdx, firstVert, firstIndex, i;
++
++	if ( !verts || !indexes || numVerts <= 0 || numIndexes <= 0 || numVerts > GLES2_CHUNK_MAX_VERTS ) {
++		return 0;
++	}
++
++	if ( g2.numWorldChunks == 0 ||
++	     g2.worldChunks[g2.numWorldChunks - 1].numVerts + numVerts > GLES2_CHUNK_MAX_VERTS ) {
++		if ( g2.numWorldChunks >= GLES2_MAX_WORLD_CHUNKS ) {
++			return 0;
++		}
++		chunkIdx = g2.numWorldChunks++;
++		chunk = &g2.worldChunks[chunkIdx];
++		memset( chunk, 0, sizeof( *chunk ) );
++	} else {
++		chunkIdx = g2.numWorldChunks - 1;
++		chunk = &g2.worldChunks[chunkIdx];
++	}
++
++	if ( chunk->numVerts + numVerts > chunk->capVerts ) {
++		int nextCap = chunk->capVerts ? chunk->capVerts * 2 : 4096;
++		gles2Vert_t *grown;
++		while ( nextCap < chunk->numVerts + numVerts ) {
++			nextCap *= 2;
++		}
++		if ( nextCap > GLES2_CHUNK_MAX_VERTS ) {
++			nextCap = GLES2_CHUNK_MAX_VERTS;
++		}
++		grown = (gles2Vert_t *)realloc( chunk->buildVerts, (size_t)nextCap * sizeof( gles2Vert_t ) );
++		if ( !grown ) {
++			return 0;
++		}
++		chunk->buildVerts = grown;
++		chunk->capVerts = nextCap;
++	}
++
++	if ( chunk->numIndices + numIndexes > chunk->capIndices ) {
++		int nextCap = chunk->capIndices ? chunk->capIndices * 2 : 8192;
++		GLushort *grown;
++		while ( nextCap < chunk->numIndices + numIndexes ) {
++			nextCap *= 2;
++		}
++		grown = (GLushort *)realloc( chunk->staticIndices, (size_t)nextCap * sizeof( GLushort ) );
++		if ( !grown ) {
++			return 0;
++		}
++		chunk->staticIndices = grown;
++		chunk->capIndices = nextCap;
++	}
++
++	firstVert = chunk->numVerts;
++	firstIndex = chunk->numIndices;
++
++	memcpy( chunk->buildVerts + firstVert, verts, (size_t)numVerts * sizeof( gles2Vert_t ) );
++	for ( i = 0; i < numIndexes; i++ ) {
++		chunk->staticIndices[firstIndex + i] = (GLushort)( firstVert + indexes[i] );
++	}
++
++	chunk->numVerts += numVerts;
++	chunk->numIndices += numIndexes;
++	g2.worldVertsTotal += numVerts;
++	g2.worldIndicesTotal += numIndexes;
++
++	if ( outChunk ) {
++		*outChunk = chunkIdx;
++	}
++	if ( outFirstVert ) {
++		*outFirstVert = firstVert;
++	}
++	if ( outFirstIndex ) {
++		*outFirstIndex = firstIndex;
++	}
++	return 1;
++}
++
++void GLES2_WorldVBO_EndBuild( void ) {
++	int i;
++	char msg[160];
++
++	if ( !g2.initialized ) {
++		GLES2_Init();
++	}
++
++	for ( i = 0; i < g2.numWorldChunks; i++ ) {
++		gles2WorldChunk_t *c = &g2.worldChunks[i];
++		if ( c->numVerts <= 0 || c->numIndices <= 0 ) {
++			continue;
++		}
++		glGenBuffers( 1, &c->vbo );
++		GLES2_BindArrayBuffer( c->vbo );
++		glBufferData( GL_ARRAY_BUFFER, (GLsizeiptr)( (size_t)c->numVerts * sizeof( gles2Vert_t ) ),
++		              c->buildVerts, GL_STATIC_DRAW );
++
++		glGenBuffers( 1, &c->ibo );
++		GLES2_BindElementBuffer( c->ibo );
++		glBufferData( GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)( (size_t)c->numIndices * sizeof( GLushort ) ),
++		              c->staticIndices, GL_STATIC_DRAW );
++
++		/* Release CPU vertex copy immediately; staticIndices stays for multi-surface shader batching */
++		free( c->buildVerts );
++		c->buildVerts = NULL;
++		c->capVerts = 0;
++	}
++	GLES2_BindArrayBuffer( 0 );
++	GLES2_BindElementBuffer( 0 );
++
++	snprintf( msg, sizeof( msg ),
++		"Arbede Static World VBOs: %d chunks, %d verts, %d indices uploaded (GL_STATIC_DRAW)\n",
++		g2.numWorldChunks, g2.worldVertsTotal, g2.worldIndicesTotal );
++	GLES2_Log( msg );
++}
++
++int GLES2_WorldVBO_ChunkCount( void ) {
++	return g2.numWorldChunks;
++}
++
++const GLushort *GLES2_WorldVBO_GetStaticIndices( int chunkIndex, int firstIndex ) {
++	if ( chunkIndex < 0 || chunkIndex >= g2.numWorldChunks ) {
++		return NULL;
++	}
++	if ( firstIndex < 0 || firstIndex >= g2.worldChunks[chunkIndex].numIndices ) {
++		return NULL;
++	}
++	return g2.worldChunks[chunkIndex].staticIndices + firstIndex;
++}
++
++void GLES2_WorldVBO_DrawIndices( int chunkIndex, const GLushort *indices, int numIndices,
++                                 int useStaticIbo, int staticFirstIndex, int vertexLit ) {
++	static const GLfloat whiteColor[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
++	gles2WorldChunk_t *c;
++	int useTex0, useTex1;
++
++	if ( chunkIndex < 0 || chunkIndex >= g2.numWorldChunks || numIndices <= 0 ) {
++		return;
++	}
++	c = &g2.worldChunks[chunkIndex];
++	if ( !c->vbo ) {
++		return;
++	}
++
++	useTex0 = g2.tex2DEnabled[0] ? 1 : 0;
++	useTex1 = ( useTex0 && g2.tex2DEnabled[1] ) ? 1 : 0;
++
++	if ( !GLES2_BindShaderAndUniforms( useTex0, useTex1 ) ) {
++		return;
++	}
++
++	GLES2_BindArrayBuffer( c->vbo );
++	GLES2_SetAttribArray( GLES2_ATTR_POS, 1 );
++	glVertexAttribPointer( GLES2_ATTR_POS, 3, GL_FLOAT, GL_FALSE,
++	                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, xyz ) );
++
++	if ( vertexLit ) {
++		GLES2_SetAttribArray( GLES2_ATTR_COLOR, 1 );
++		glVertexAttribPointer( GLES2_ATTR_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
++		                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, rgba ) );
++	} else {
++		GLES2_SetAttribArray( GLES2_ATTR_COLOR, 0 );
++		glVertexAttrib4fv( GLES2_ATTR_COLOR, whiteColor );
++	}
++
++	if ( useTex0 ) {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX0, 1 );
++		glVertexAttribPointer( GLES2_ATTR_TEX0, 2, GL_FLOAT, GL_FALSE,
++		                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, st0 ) );
++	} else {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX0, 0 );
++	}
++
++	if ( useTex1 ) {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX1, 1 );
++		glVertexAttribPointer( GLES2_ATTR_TEX1, 2, GL_FLOAT, GL_FALSE,
++		                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, st1 ) );
++	} else {
++		GLES2_SetAttribArray( GLES2_ATTR_TEX1, 0 );
++	}
++
++	if ( useStaticIbo && c->ibo ) {
++		GLES2_BindElementBuffer( c->ibo );
++		glDrawElements( GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT,
++		                (const void *)(uintptr_t)( (size_t)staticFirstIndex * sizeof( GLushort ) ) );
++	} else if ( indices ) {
++		GLuint ibo;
++		g2.dynRingIndex = ( g2.dynRingIndex + 1 ) % GLES2_RING_SIZE;
++		ibo = g2.dynIbo[g2.dynRingIndex];
++		GLES2_BindElementBuffer( ibo );
++		glBufferData( GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)( (size_t)numIndices * sizeof( GLushort ) ),
++		              indices, GL_STREAM_DRAW );
++		glDrawElements( GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, (const void *)0 );
++	}
++}
++
++#endif /* USE_GLES2 */
+diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
+new file mode 100644
+index 0000000..a4e6b55
+--- /dev/null
++++ b/code/renderer/tr_gles2.h
+@@ -0,0 +1,136 @@
++/*
++===========================================================================
++Copyright (C) 1999-2005 Id Software, Inc.
++Copyright (C) 2026 MeydanArbedesi contributors
++
++This file is part of Quake III Arena / OpenArena source code.
++
++Quake III Arena source code is free software; you can redistribute it
++and/or modify it under the terms of the GNU General Public License as
++published by the Free Software Foundation; either version 2 of the License,
++or (at your option) any later version.
++
++Quake III Arena source code is distributed in the hope that it will be
++useful, but WITHOUT ANY WARRANTY; without even the implied warranty of
++MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
++GNU General Public License for more details.
++
++You should have received a copy of the GNU General Public License
++along with Quake III Arena source code; if not, write to the Free Software
++Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
++===========================================================================
++*/
++
++#ifndef __TR_GLES2_H__
++#define __TR_GLES2_H__
++
++#ifndef GLES2_TEST_MOCK
++#include <GLES2/gl2.h>
++#include <GLES2/gl2ext.h>
++#endif
++
++/* Legacy GL 1.x enum tokens intercepted by the GLES 2/3 state machine */
++#ifndef GL_MODELVIEW
++#define GL_MODELVIEW                0x1700
++#endif
++#ifndef GL_PROJECTION
++#define GL_PROJECTION               0x1701
++#endif
++#ifndef GL_ALPHA_TEST
++#define GL_ALPHA_TEST               0x0BC0
++#endif
++#ifndef GL_CLIP_PLANE0
++#define GL_CLIP_PLANE0              0x3000
++#endif
++#ifndef GL_TEXTURE_ENV
++#define GL_TEXTURE_ENV              0x2300
++#endif
++#ifndef GL_TEXTURE_ENV_MODE
++#define GL_TEXTURE_ENV_MODE         0x2200
++#endif
++#ifndef GL_MODULATE
++#define GL_MODULATE                 0x2100
++#endif
++#ifndef GL_DECAL
++#define GL_DECAL                    0x2101
++#endif
++#ifndef GL_ADD
++#define GL_ADD                      0x0104
++#endif
++#ifndef GL_VERTEX_ARRAY
++#define GL_VERTEX_ARRAY             0x8074
++#endif
++#ifndef GL_COLOR_ARRAY
++#define GL_COLOR_ARRAY              0x8076
++#endif
++#ifndef GL_TEXTURE_COORD_ARRAY
++#define GL_TEXTURE_COORD_ARRAY      0x8078
++#endif
++#ifndef GL_SMOOTH
++#define GL_SMOOTH                   0x1D01
++#endif
++#ifndef GL_FLAT
++#define GL_FLAT                     0x1D00
++#endif
++#ifndef GL_TEXTURE_MAX_ANISOTROPY_EXT
++#define GL_TEXTURE_MAX_ANISOTROPY_EXT       0x84FE
++#endif
++#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
++#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT   0x84FF
++#endif
++
++/* Compact 32-byte GPU vertex used by both static world VBOs and dynamic streaming VBOs */
++typedef struct {
++	GLfloat xyz[3];
++	GLfloat st0[2];
++	GLfloat st1[2];
++	GLubyte rgba[4];
++} gles2Vert_t;
++
++void GLES2_Init( void );
++void GLES2_Shutdown( void );
++void GLES2_ResetFrameState( void );
++int  GLES2_IsGLES3( void );
++const char *GLES2_PipelineInfo( void );
++
++/* Matrix stack and fixed-function state interception */
++void GLES2_MatrixMode( GLenum mode );
++void GLES2_LoadIdentity( void );
++void GLES2_LoadMatrixf( const GLfloat *m );
++void GLES2_PushMatrix( void );
++void GLES2_PopMatrix( void );
++void GLES2_Ortho( GLfloat left, GLfloat right, GLfloat bottom, GLfloat top, GLfloat zNear, GLfloat zFar );
++void GLES2_Translatef( GLfloat x, GLfloat y, GLfloat z );
++void GLES2_ClipPlane( GLenum plane, const GLfloat *equation );
++void GLES2_AlphaFunc( GLenum func, GLclampf ref );
++void GLES2_TexEnvf( GLenum target, GLenum pname, GLfloat param );
++void GLES2_ShadeModel( GLenum mode );
++void GLES2_Color3f( GLfloat r, GLfloat g, GLfloat b );
++void GLES2_Color4f( GLfloat r, GLfloat g, GLfloat b, GLfloat a );
++void GLES2_Enable( GLenum cap );
++void GLES2_Disable( GLenum cap );
++void GLES2_ActiveTexture( GLenum texture );
++void GLES2_ClientActiveTexture( GLenum texture );
++void GLES2_EnableClientState( GLenum array );
++void GLES2_DisableClientState( GLenum array );
++void GLES2_VertexPointer( GLint size, GLenum type, GLsizei stride, const GLvoid *pointer );
++void GLES2_ColorPointer( GLint size, GLenum type, GLsizei stride, const GLvoid *pointer );
++void GLES2_TexCoordPointer( GLint size, GLenum type, GLsizei stride, const GLvoid *pointer );
++
++/* Dynamic streaming VBO + IBO draw paths */
++void GLES2_DrawElements( GLsizei numIndexes, const unsigned int *indexes, GLsizei numVertexes );
++void GLES2_DrawArrays( GLenum mode, GLint first, GLsizei count );
++
++/* Static world BSP VBO + IBO management and batched rendering */
++int  GLES2_WorldVBO_BeginBuild( void );
++int  GLES2_WorldVBO_AddSurface( const gles2Vert_t *verts, int numVerts,
++                                const int *indexes, int numIndexes,
++                                int *outChunk, int *outFirstVert, int *outFirstIndex );
++void GLES2_WorldVBO_EndBuild( void );
++void GLES2_WorldVBO_Destroy( void );
++int  GLES2_WorldVBO_ChunkCount( void );
++void GLES2_WorldVBO_DrawIndices( int chunkIndex, const GLushort *indices, int numIndices,
++                                 int useStaticIbo, int staticFirstIndex, int vertexLit );
++const GLushort *GLES2_WorldVBO_GetStaticIndices( int chunkIndex, int firstIndex );
++
++#endif /* __TR_GLES2_H__ */
+diff --git a/code/renderer/tr_image.c b/code/renderer/tr_image.c
+index 39ede4a..4155062 100644
+--- a/code/renderer/tr_image.c
++++ b/code/renderer/tr_image.c
+@@ -502,11 +502,11 @@ static void R_qglTexImage2D( GLint miplevel, GLint internalFormat,
+ 	qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+ #else
+ 	qglPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+-	if( internalFormat == GL_RGBA )
+-		qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+-	else if( internalFormat == GL_RGB ) {
++	if( internalFormat == GL_RGBA || internalFormat == GL_LUMINANCE_ALPHA )
++		qglTexImage2D (GL_TEXTURE_2D, miplevel, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++	else if( internalFormat == GL_RGB || internalFormat == GL_LUMINANCE ) {
+ 		unsigned *converted = ConvertPixels_RGBA_RGB( pixels, width * height );
+-		qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, converted);
++		qglTexImage2D (GL_TEXTURE_2D, miplevel, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, converted);
+ 		free(converted);
+ 	} else
+ 		Com_Printf("R_qglTexImage2D: texture format %d (0x%x) not supported in GLES\n", internalFormat, internalFormat);
+@@ -858,6 +858,7 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
+ 	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode );
+ 
+ 	qglBindTexture( GL_TEXTURE_2D, 0 );
++	glState.currenttextures[glState.currenttmu] = 0;
+ 
+ 	if ( image->TMU == 1 ) {
+ 		GL_SelectTexture( 0 );
+diff --git a/code/renderer/tr_init.c b/code/renderer/tr_init.c
+index b70115a..8d1eccd 100644
+--- a/code/renderer/tr_init.c
++++ b/code/renderer/tr_init.c
+@@ -200,6 +200,10 @@ static void InitOpenGL( void )
+ 		
+ 		GLimp_Init();
+ 
++#ifdef USE_GLES2
++		GLES2_Init();
++#endif
++
+ 		strcpy( renderer_buffer, glConfig.renderer_string );
+ 		Q_strlwr( renderer_buffer );
+ 
+@@ -247,12 +251,14 @@ void GL_CheckErrors( void ) {
+ 		case GL_INVALID_OPERATION:
+ 			strcpy( s, "GL_INVALID_OPERATION" );
+ 			break;
++#ifndef USE_GLES2
+ 		case GL_STACK_OVERFLOW:
+ 			strcpy( s, "GL_STACK_OVERFLOW" );
+ 			break;
+ 		case GL_STACK_UNDERFLOW:
+ 			strcpy( s, "GL_STACK_UNDERFLOW" );
+ 			break;
++#endif
+ 		case GL_OUT_OF_MEMORY:
+ 			strcpy( s, "GL_OUT_OF_MEMORY" );
+ 			break;
+@@ -1004,6 +1010,9 @@ void GfxInfo_f( void )
+ 	if ( r_finish->integer ) {
+ 		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
+ 	}
++#ifdef USE_GLES2
++	ri.Printf( PRINT_ALL, "pipeline: %s\n", GLES2_PipelineInfo() );
++#endif
+ }
+ 
+ /*
+@@ -1299,6 +1308,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+ 		R_SyncRenderThread();
+ 		R_ShutdownCommandBuffers();
+ 		R_DeleteTextures();
++#ifdef USE_GLES2
++		R_DestroyWorldVBOs();
++		GLES2_Shutdown();
++#endif
+ 	}
+ 
+ 	R_DoneFreeType();
+diff --git a/code/renderer/tr_local.h b/code/renderer/tr_local.h
+index 4a5cdd6..c1aa16a 100644
+--- a/code/renderer/tr_local.h
++++ b/code/renderer/tr_local.h
+@@ -610,6 +610,11 @@ typedef struct {
+ 	int			numPoints;
+ 	int			numIndices;
+ 	int			ofsIndices;
++#ifdef USE_GLES2
++	int			vboChunk;		// 0 = none, 1..N = chunk index + 1
++	int			vboFirstVert;
++	int			vboFirstIndex;
++#endif
+ 	float		points[1][VERTEXSIZE];	// variable sized
+ 										// there is a variable length list of indices here also
+ } srfSurfaceFace_t;
+@@ -633,6 +638,11 @@ typedef struct {
+ 
+ 	int				numVerts;
+ 	drawVert_t		*verts;
++#ifdef USE_GLES2
++	int				vboChunk;		// 0 = none, 1..N = chunk index + 1
++	int				vboFirstVert;
++	int				vboFirstIndex;
++#endif
+ } srfTriangles_t;
+ 
+ // inter-quake-model
+@@ -1250,6 +1260,11 @@ model_t		*R_AllocModel( void );
+ void    	R_Init( void );
+ image_t		*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode );
+ 
++#ifdef USE_GLES2
++void		R_CreateWorldVBOs( void );
++void		R_DestroyWorldVBOs( void );
++#endif
++
+ image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
+ 					, qboolean allowPicmip, int wrapClampMode );
+ qboolean	R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
+diff --git a/code/renderer/tr_shade.c b/code/renderer/tr_shade.c
+index a1c3706..587ab55 100644
+--- a/code/renderer/tr_shade.c
++++ b/code/renderer/tr_shade.c
+@@ -165,9 +165,13 @@ instead of using the single glDrawElements call that may be inefficient
+ without compiled vertex arrays.
+ ==================
+ */
++#ifndef USE_GLES2
+ static GLushort indexes_short[SHADER_MAX_INDEXES];
++#endif
+ static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
+-#ifdef GL_VERSION_ES_CM_1_0
++#ifdef USE_GLES2
++	GLES2_DrawElements( numIndexes, indexes, tess.numVertexes );
++#elif defined(GL_VERSION_ES_CM_1_0)
+ 	int i;
+ 	//Com_Printf("R_DrawElements(): r_primitives %d numIndexes %d\n", r_primitives->integer, numIndexes);
+ 	if ( r_primitives->integer != 2 && r_primitives->integer != 0 ) {
+diff --git a/code/renderer/tr_shadows.c b/code/renderer/tr_shadows.c
+index fee76fa..03b8d0d 100644
+--- a/code/renderer/tr_shadows.c
++++ b/code/renderer/tr_shadows.c
+@@ -138,6 +138,8 @@ void R_RenderShadowEdges( void ) {
+ 				VectorCopy( tess.xyz[ i + tess.numVertexes ], points[1] );
+ 				VectorCopy( tess.xyz[ i2 ], points[2] );
+ 				VectorCopy( tess.xyz[ i2 + tess.numVertexes ], points[3] );
++				qglDisableClientState ( GL_COLOR_ARRAY );
++				qglDisableClientState ( GL_TEXTURE_COORD_ARRAY );
+ 				qglEnableClientState ( GL_VERTEX_ARRAY );
+ 				qglVertexPointer ( 3, GL_FLOAT, 0, points );
+ 				qglDrawArrays( GL_TRIANGLE_STRIP, 0, 4 );
+@@ -305,6 +307,8 @@ void RB_ShadowFinish( void ) {
+ 	qglEnd ();
+ #else
+ 	vec3_t points[4] = { {-100, 100, -10}, {100, 100, -10}, {100, -100, -10}, {-100, -100, -10} };
++	qglDisableClientState ( GL_COLOR_ARRAY );
++	qglDisableClientState ( GL_TEXTURE_COORD_ARRAY );
+ 	qglEnableClientState ( GL_VERTEX_ARRAY );
+ 	qglVertexPointer ( 3, GL_FLOAT, 0, points );
+ 	qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
+diff --git a/code/renderer/tr_sky.c b/code/renderer/tr_sky.c
+index 9bfdfeb..e51d48b 100644
+--- a/code/renderer/tr_sky.c
++++ b/code/renderer/tr_sky.c
+@@ -837,6 +837,11 @@ void RB_StageIteratorSky( void ) {
+ 
+ 	// draw the outer skybox
+ 	if ( tess.shader->sky.outerbox[0] && tess.shader->sky.outerbox[0] != tr.defaultImage ) {
++#ifdef GL_VERSION_ES_CM_1_0
++		// DrawSkySide supplies positions and UVs only. Use the constant sky color
++		// instead of the preceding batch's colors. The cloud pass sets its own arrays.
++		qglDisableClientState( GL_COLOR_ARRAY );
++#endif
+ 		qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
+ 		
+ 		qglPushMatrix ();
+diff --git a/code/renderer/tr_subs.c b/code/renderer/tr_subs.c
+index 63138cf..6b17956 100644
+--- a/code/renderer/tr_subs.c
++++ b/code/renderer/tr_subs.c
+@@ -53,6 +53,9 @@ void QDECL Com_Error( int level, const char *error, ... )
+  */
+ void R_DumpOpenGlState (void)
+ {
++#ifdef USE_GLES2
++	Com_Printf("OpenGL ES 2/3 pipeline: %s\n", GLES2_PipelineInfo());
++#else
+ #define CAPABILITY( X ) {GL_ ## X, # X}
+ 	/* List taken from here: http://www.khronos.org/opengles/sdk/1.1/docs/man/glIsEnabled.xml */
+ 	const struct { GLenum idx; const char * text; } openGLCaps[] = {
+@@ -140,4 +143,5 @@ void R_DumpOpenGlState (void)
+ 
+ 	glActiveTexture(activeTexUnit);
+ 	glClientActiveTexture(activeClientTexUnit);
++#endif
+ }
+diff --git a/code/renderer_oa/qgl_extra.h b/code/renderer_oa/qgl_extra.h
+index 8c0891f..e50298e 100644
+--- a/code/renderer_oa/qgl_extra.h
++++ b/code/renderer_oa/qgl_extra.h
+@@ -26,7 +26,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #ifndef __QGL_EXTRA_H__
+ #define __QGL_EXTRA_H__
+ 
+-#ifdef USE_GLES
++#ifdef USE_GLES2
++#	include "../renderer/tr_gles2.h"
++typedef GLchar GLcharARB;
++typedef double GLdouble;
++typedef unsigned int GLhandleARB;
++#elif defined(USE_GLES)
+ #	include <GLES/gl.h>
+ #	include <GLES/glext.h>
+ typedef GLchar GLcharARB;
+diff --git a/code/renderer_oa/tr_backend.c b/code/renderer_oa/tr_backend.c
+index a3867f9..7e7dcd5 100644
+--- a/code/renderer_oa/tr_backend.c
++++ b/code/renderer_oa/tr_backend.c
+@@ -560,6 +560,125 @@ void RB_BeginDrawingView (void) {
+ 
+ #define	MAC_EVENT_PUMP_MSEC		5
+ 
++#ifdef USE_GLES2
++#define WORLD_VBO_BATCH_MAX_INDICES 16384
++static shader_t *s_wbShader = NULL;
++static int s_wbChunk = -1;
++static int s_wbSurfCount = 0;
++static int s_wbSingleFirstIndex = 0;
++static int s_wbNumIndices = 0;
++static GLushort s_wbIndices[WORLD_VBO_BATCH_MAX_INDICES];
++
++static void RB_FlushWorldVBOBatch( void ) {
++	shaderStage_t *pStage;
++	if ( !s_wbNumIndices || !s_wbShader || s_wbChunk < 0 ) {
++		s_wbNumIndices = 0;
++		s_wbSurfCount = 0;
++		s_wbShader = NULL;
++		s_wbChunk = -1;
++		return;
++	}
++	pStage = s_wbShader->stages[0];
++	GL_Cull( s_wbShader->cullType );
++	GL_State( GLS_DEFAULT );
++
++	GL_SelectTexture( 0 );
++	if ( pStage->bundle[0].numImageAnimations <= 1 ) {
++		GL_Bind( pStage->bundle[0].image[0] );
++	} else {
++		int index = ri.ftol( ( backEnd.refdef.floatTime - s_wbShader->timeOffset ) *
++		                     pStage->bundle[0].imageAnimationSpeed * FUNCTABLE_SIZE );
++		index >>= FUNCTABLE_SIZE2;
++		if ( index < 0 ) {
++			index = 0;
++		}
++		index %= pStage->bundle[0].numImageAnimations;
++		GL_Bind( pStage->bundle[0].image[index] );
++	}
++
++	GL_SelectTexture( 1 );
++	qglEnable( GL_TEXTURE_2D );
++	GL_TexEnv( r_lightmap->integer ? GL_REPLACE :
++	           ( s_wbShader->multitextureEnv ? s_wbShader->multitextureEnv : GL_MODULATE ) );
++	GL_Bind( pStage->bundle[1].image[0] );
++
++	GLES2_WorldVBO_DrawIndices( s_wbChunk, s_wbIndices, s_wbNumIndices,
++	                            s_wbSurfCount == 1, s_wbSingleFirstIndex, 0 );
++
++	qglDisable( GL_TEXTURE_2D );
++	GL_SelectTexture( 0 );
++
++	backEnd.pc.c_shaders++;
++	backEnd.pc.c_indexes += s_wbNumIndices;
++	backEnd.pc.c_totalIndexes += s_wbNumIndices;
++
++	s_wbNumIndices = 0;
++	s_wbSurfCount = 0;
++	s_wbShader = NULL;
++	s_wbChunk = -1;
++}
++
++static qboolean RB_TryBatchWorldVBO( surfaceType_t *surface, shader_t *shader,
++                                     int entityNum, int fogNum, int dlighted ) {
++	int chunkPlus1 = 0, firstIndex = 0, numIndices = 0;
++	const GLushort *srcIndices;
++
++	if ( entityNum != REFENTITYNUM_WORLD || dlighted ) {
++		return qfalse;
++	}
++	if ( ( fogNum && shader->fogPass ) || r_showtris->integer ||
++	     r_shownormals->integer || r_debugSort->integer ) {
++		return qfalse;
++	}
++	if ( shader->optimalStageIteratorFunc != RB_StageIteratorLightmappedMultitexture ) {
++		return qfalse;
++	}
++	if ( !shader->stages[0] || !shader->stages[0]->bundle[0].image[0] ||
++	     !shader->stages[0]->bundle[1].image[0] ||
++	     shader->stages[0]->bundle[0].numTexMods || shader->stages[0]->bundle[1].numTexMods ||
++	     shader->stages[0]->bundle[0].isVideoMap || shader->stages[0]->bundle[1].isVideoMap ) {
++		return qfalse;
++	}
++	if ( *surface == SF_FACE ) {
++		srfSurfaceFace_t *face = (srfSurfaceFace_t *)surface;
++		chunkPlus1 = face->vboChunk;
++		firstIndex = face->vboFirstIndex;
++		numIndices = face->numIndices;
++	} else if ( *surface == SF_TRIANGLES ) {
++		srfTriangles_t *tri = (srfTriangles_t *)surface;
++		chunkPlus1 = tri->vboChunk;
++		firstIndex = tri->vboFirstIndex;
++		numIndices = tri->numIndexes;
++	} else {
++		return qfalse;
++	}
++	if ( chunkPlus1 <= 0 || numIndices <= 0 || numIndices > WORLD_VBO_BATCH_MAX_INDICES ) {
++		return qfalse;
++	}
++	srcIndices = GLES2_WorldVBO_GetStaticIndices( chunkPlus1 - 1, firstIndex );
++	if ( !srcIndices ) {
++		return qfalse;
++	}
++
++	if ( tess.numIndexes ) {
++		RB_EndSurface();
++	}
++	if ( s_wbNumIndices && ( s_wbShader != shader || s_wbChunk != chunkPlus1 - 1 ||
++	                         s_wbNumIndices + numIndices > WORLD_VBO_BATCH_MAX_INDICES ) ) {
++		RB_FlushWorldVBOBatch();
++	}
++	if ( s_wbNumIndices == 0 ) {
++		s_wbShader = shader;
++		s_wbChunk = chunkPlus1 - 1;
++		s_wbSingleFirstIndex = firstIndex;
++	}
++	Com_Memcpy( s_wbIndices + s_wbNumIndices, srcIndices, (size_t)numIndices * sizeof( GLushort ) );
++	s_wbNumIndices += numIndices;
++	s_wbSurfCount++;
++	return qtrue;
++}
++#endif
++
+ /*
+ ==================
+ RB_RenderDrawSurfList
+@@ -598,6 +717,12 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
+ 		if ( drawSurf->sort == oldSort ) {
+ 			// fast path, same as previous sort
++#ifdef USE_GLES2
++			if ( RB_TryBatchWorldVBO( drawSurf->surface, oldShader, oldEntityNum, oldFogNum, oldDlighted ) ) {
++				continue;
++			}
++			RB_FlushWorldVBOBatch();
++#endif
+ 			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+ 			continue;
+ 		}
+@@ -610,6 +735,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 		// entities merged into a single batch, like smoke and blood puff sprites
+ 		if (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted 
+ 			|| ( entityNum != oldEntityNum && !shader->entityMergable ) ) {
++#ifdef USE_GLES2
++			RB_FlushWorldVBOBatch();
++#endif
+ 			if (oldShader != NULL) {
+ 				RB_EndSurface();
+ 			}
+@@ -623,6 +751,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 		// change the modelview matrix if needed
+ 		//
+ 		if ( entityNum != oldEntityNum ) {
++#ifdef USE_GLES2
++			RB_FlushWorldVBOBatch();
++#endif
+ 			depthRange = isCrosshair = qfalse;
+ 
+ 			if ( entityNum != REFENTITYNUM_WORLD ) {
+@@ -724,12 +855,21 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+ 		}
+ 
+ 		// add the triangles for this surface
++#ifdef USE_GLES2
++		if ( RB_TryBatchWorldVBO( drawSurf->surface, shader, entityNum, fogNum, dlighted ) ) {
++			continue;
++		}
++		RB_FlushWorldVBOBatch();
++#endif
+ 		rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
+ 	}
+ 
+ 	backEnd.refdef.floatTime = originalTime;
+ 
+ 	// draw the contents of the last shader batch
++#ifdef USE_GLES2
++	RB_FlushWorldVBOBatch();
++#endif
+ 	if (oldShader != NULL) {
+ 		RB_EndSurface();
+ 	}
+@@ -876,6 +1016,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+ 							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
+ 							0.5f / cols, ( rows - 0.5f ) / rows };
+ 	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
++	qglDisableClientState (GL_COLOR_ARRAY);
+ 	qglEnableClientState (GL_VERTEX_ARRAY);
+ 	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
+ 	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
+@@ -1106,12 +1247,13 @@ void RB_ShowImages( void ) {
+ 		qglVertex2f( x, y + h );
+ 		qglEnd();
+ 		*/
+-		GLfloat texcoords[] = { 0.0f, 0.0f, 1.0f, 0.0f, 1.1f, 1.1f, 0.0f, 1.0f };
++		GLfloat texcoords[] = { 0.0f, 0.0f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 1.0f };
+ 		GLfloat vertices [] = { x, y, x + w, y, x + w, y + h, x, y + h };
++		qglDisableClientState (GL_COLOR_ARRAY);
+ 		qglEnableClientState (GL_VERTEX_ARRAY);
+ 		qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
+ 		qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
+-		qglTexCoordPointer ( 2, GL_FLOAT, 0, vertices );
++		qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
+ 		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
+ 	}
+ 
+@@ -1226,6 +1368,9 @@ const void	*RB_SwapBuffers( const void *data ) {
+ 	glState.texEnv[glState.currenttmu] = GL_MODULATE;
+ 	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
+ 	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
++#ifdef USE_GLES2
++	GLES2_ResetFrameState();
++#endif
+ #endif
+ 
+ 	backEnd.projection2D = qfalse;
+diff --git a/code/renderer_oa/tr_bloom.c b/code/renderer_oa/tr_bloom.c
+index 6b2be8e..dbbc321 100644
+--- a/code/renderer_oa/tr_bloom.c
++++ b/code/renderer_oa/tr_bloom.c
+@@ -142,6 +142,7 @@ static void ID_INLINE R_Bloom_Quad( int width, int height, float texX, float tex
+ 							x,							height,
+ 							width,						height,
+ 							width,						y };
++	qglDisableClientState (GL_COLOR_ARRAY);
+ 	qglEnableClientState (GL_VERTEX_ARRAY);
+ 	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
+ 	qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
+@@ -171,6 +172,7 @@ static void ID_INLINE R_Bloom_Quad_Lens(int offsert, int width, int height, floa
+ 							width + offsert,			y - offsert,
+ 							x - offsert,				y - offsert,
+ 							x - offsert,				height + offsert };
++	qglDisableClientState (GL_COLOR_ARRAY);
+ 	qglEnableClientState (GL_VERTEX_ARRAY);
+ 	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
+ 	qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
+diff --git a/code/renderer_oa/tr_image.c b/code/renderer_oa/tr_image.c
+index a0830ac..f0977ed 100644
+--- a/code/renderer_oa/tr_image.c
++++ b/code/renderer_oa/tr_image.c
+@@ -502,11 +502,11 @@ static void R_qglTexImage2D( GLint miplevel, GLint internalFormat,
+ 	qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, depthimage ? GL_DEPTH_COMPONENT : GL_RGBA, depthimage ? GL_FLOAT : GL_UNSIGNED_BYTE, pixels);
+ #else
+ 	qglPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+-	if( internalFormat == GL_RGBA )
+-		qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+-	else if( internalFormat == GL_RGB ) {
++	if( internalFormat == GL_RGBA || internalFormat == GL_LUMINANCE_ALPHA )
++		qglTexImage2D (GL_TEXTURE_2D, miplevel, GL_RGBA, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
++	else if( internalFormat == GL_RGB || internalFormat == GL_LUMINANCE ) {
+ 		unsigned *converted = ConvertPixels_RGBA_RGB( pixels, width * height );
+-		qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, converted);
++		qglTexImage2D (GL_TEXTURE_2D, miplevel, GL_RGB, width, height, 0, GL_RGB, GL_UNSIGNED_BYTE, converted);
+ 		free(converted);
+ 	} else
+ 		Com_Printf("R_qglTexImage2D: texture format %d (0x%x) not supported in GLES\n", internalFormat, internalFormat);
+@@ -927,6 +927,7 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
+ 	qglTexParameterf( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode );
+ 
+ 	qglBindTexture( GL_TEXTURE_2D, 0 );
++	glState.currenttextures[glState.currenttmu] = 0;
+ 
+ 	if ( image->TMU == 1 ) {
+ 		GL_SelectTexture( 0 );
+diff --git a/code/renderer_oa/tr_init.c b/code/renderer_oa/tr_init.c
+index 7b008dd..a484a5d 100644
+--- a/code/renderer_oa/tr_init.c
++++ b/code/renderer_oa/tr_init.c
+@@ -218,6 +218,10 @@ static void InitOpenGL( void )
+ 		GLimp_Init();
+ 		GLimp_InitExtraExtensions();
+ 
++#ifdef USE_GLES2
++		GLES2_Init();
++#endif
++
+ 		strcpy( renderer_buffer, glConfig.renderer_string );
+ 		Q_strlwr( renderer_buffer );
+ 
+@@ -268,12 +272,14 @@ void GL_CheckErrors( void ) {
+ 		case GL_INVALID_OPERATION:
+ 			strcpy( s, "GL_INVALID_OPERATION" );
+ 			break;
++#ifndef USE_GLES2
+ 		case GL_STACK_OVERFLOW:
+ 			strcpy( s, "GL_STACK_OVERFLOW" );
+ 			break;
+ 		case GL_STACK_UNDERFLOW:
+ 			strcpy( s, "GL_STACK_UNDERFLOW" );
+ 			break;
++#endif
+ 		case GL_OUT_OF_MEMORY:
+ 			strcpy( s, "GL_OUT_OF_MEMORY" );
+ 			break;
+@@ -1003,6 +1009,9 @@ void GfxInfo_f( void )
+ 	if ( r_finish->integer ) {
+ 		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
+ 	}
++#ifdef USE_GLES2
++	ri.Printf( PRINT_ALL, "pipeline: %s\n", GLES2_PipelineInfo() );
++#endif
+ }
+ 
+ /*
+@@ -1427,6 +1436,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+ 		R_SyncRenderThread();
+ 		R_ShutdownCommandBuffers();
+ 		R_DeleteTextures();
++#ifdef USE_GLES2
++		R_DestroyWorldVBOs();
++		GLES2_Shutdown();
++#endif
+ 	}
+ 
+ 	R_DoneFreeType();
+diff --git a/code/renderer_oa/tr_local.h b/code/renderer_oa/tr_local.h
+index 30cc078..864887d 100644
+--- a/code/renderer_oa/tr_local.h
++++ b/code/renderer_oa/tr_local.h
+@@ -620,6 +620,11 @@ typedef struct {
+ 	int			numPoints;
+ 	int			numIndices;
+ 	int			ofsIndices;
++#ifdef USE_GLES2
++	int			vboChunk;		// 0 = none, 1..N = chunk index + 1
++	int			vboFirstVert;
++	int			vboFirstIndex;
++#endif
+ 	float		points[1][VERTEXSIZE];	// variable sized
+ 										// there is a variable length list of indices here also
+ } srfSurfaceFace_t;
+@@ -643,6 +648,11 @@ typedef struct {
+ 
+ 	int				numVerts;
+ 	drawVert_t		*verts;
++#ifdef USE_GLES2
++	int				vboChunk;		// 0 = none, 1..N = chunk index + 1
++	int				vboFirstVert;
++	int				vboFirstIndex;
++#endif
+ } srfTriangles_t;
+ 
+ // inter-quake-model
+@@ -1390,6 +1400,11 @@ model_t		*R_AllocModel( void );
+ void    	R_Init( void );
+ image_t		*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode );
+ 
++#ifdef USE_GLES2
++void		R_CreateWorldVBOs( void );
++void		R_DestroyWorldVBOs( void );
++#endif
++
+ image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
+ 					, qboolean allowPicmip, int wrapClampMode );
+ qboolean	R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
+diff --git a/code/renderer_oa/tr_shade.c b/code/renderer_oa/tr_shade.c
+index 359e32d..09ef324 100644
+--- a/code/renderer_oa/tr_shade.c
++++ b/code/renderer_oa/tr_shade.c
+@@ -211,9 +211,13 @@ instead of using the single glDrawElements call that may be inefficient
+ without compiled vertex arrays.
+ ==================
+ */
++#ifndef USE_GLES2
+ static GLushort indexes_short[SHADER_MAX_INDEXES];
++#endif
+ static void R_DrawElements( int numIndexes, const glIndex_t *indexes ) {
+-#ifdef GL_VERSION_ES_CM_1_0
++#ifdef USE_GLES2
++	GLES2_DrawElements( numIndexes, indexes, tess.numVertexes );
++#elif defined(GL_VERSION_ES_CM_1_0)
+ 	int i;
+ 	//Com_Printf("R_DrawElements(): r_primitives %d numIndexes %d\n", r_primitives->integer, numIndexes);
+ 	if ( r_primitives->integer != 2 && r_primitives->integer != 0 ) {
+diff --git a/code/sdl/sdl_glimp.c b/code/sdl/sdl_glimp.c
+index 4ad71dc..5796178 100644
+--- a/code/sdl/sdl_glimp.c
++++ b/code/sdl/sdl_glimp.c
+@@ -662,6 +662,13 @@ static void GLimp_InitExtensions( void )
+ 	}
+ */
+ #else
++#ifdef USE_GLES2
++	{
++		GLint glint = 0;
++		qglGetIntegerv( GL_MAX_COMBINED_TEXTURE_IMAGE_UNITS, &glint );
++		glConfig.numTextureUnits = ( glint >= 2 ) ? ( glint > 8 ? 8 : (int)glint ) : 2;
++	}
++#endif
+ 	ri.Printf( PRINT_ALL, "...using GL_ARB_multitexture\n" );
+ #endif
+ 
 diff --git a/code/sdl/sdl_input.c b/code/sdl/sdl_input.c
 index 99f0434..43597c7 100644
 --- a/code/sdl/sdl_input.c
 +++ b/code/sdl/sdl_input.c
-@@ -35,4 +35,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -34,6 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include TR_LOCAL_H
  #include "../client/client.h"
  #include "../sys/sys_local.h"
 +#ifdef __ANDROID__
@@ -973,7 +3684,9 @@ index 99f0434..43597c7 100644
 +#endif
  
  #ifdef MACOS_X
-@@ -50,10 +53,4 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ // Mouse acceleration needs to be disabled
+@@ -49,12 +52,6 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include <IOKit/hidsystem/event_status_driver.h>
  #endif
  
 -#ifdef __ANDROID__
@@ -984,13 +3697,17 @@ index 99f0434..43597c7 100644
 -
  static cvar_t *in_keyboardDebug     = NULL;
  
-@@ -64,5 +61,4 @@ static qboolean mouseAvailable = qfalse;
+ enum { NUM_JOYSTICKS = 3 };
+@@ -63,7 +60,6 @@ static SDL_Joystick *sticks[NUM_JOYSTICKS];
+ static qboolean mouseAvailable = qfalse;
  static qboolean mouseActive = qfalse;
  static qboolean keyRepeatEnabled = qfalse;
 -static qboolean hideScreenKeys = qfalse;
  
  static cvar_t *in_mouse             = NULL;
-@@ -866,101 +862,7 @@ IN_ProcessEvents
+ #ifdef MACOS_X_ACCELERATION_HACK
+@@ -865,103 +861,9 @@ static void IN_JoyMove( void )
+ IN_ProcessEvents
  ===============
  */
 -enum { MAX_POINTERS = 6, MAX_FILTERED = 2 };
@@ -1093,7 +3810,9 @@ index 99f0434..43597c7 100644
 +	static qboolean menuDown, menuPending;
  	SDL_Event e;
  	const char *character = NULL;
-@@ -1028,8 +930,6 @@ static void IN_ProcessEvents( void )
+ 	keyNum_t key = 0;
+@@ -1027,10 +929,8 @@ static void IN_ProcessEvents( void )
+ 				}
  				break;
  			
 -			case SDL_JOYAXISMOTION: // Android accelerometer and on-screen joystick
@@ -1103,7 +3822,9 @@ index 99f0434..43597c7 100644
 -						Com_QueueEvent( 0, SE_JOYSTICK_AXIS, e.jaxis.axis + JOY_AXIS_SCREENJOY_X, e.jaxis.value, 0, NULL );
  					if( e.jaxis.which == JOY_SDL_GYROSCOPE && e.jaxis.axis >= 2 && e.jaxis.axis <= 4 ) // joy 1 axes 2-4 = gyroscope
  						Com_QueueEvent( 0, SE_GYROSCOPE, e.jaxis.axis - 2, e.jaxis.value, 0, NULL );
-@@ -1039,62 +939,33 @@ static void IN_ProcessEvents( void )
+ 					if( e.jaxis.which == JOY_SDL_GYROSCOPE && e.jaxis.axis >= 5 && e.jaxis.axis <= 7 ) // joy 1 axes 5-7 = accelerometer
+@@ -1038,64 +938,35 @@ static void IN_ProcessEvents( void )
+ 					if( e.jaxis.which == JOY_SDL_GAMEPAD && e.jaxis.axis < 6 ) // joy 2-5 = gamepad
  					{
  						Com_QueueEvent( 0, SE_JOYSTICK_AXIS, e.jaxis.axis + JOY_AXIS_GAMEPADLEFT_X, e.jaxis.value, 0, NULL );
 -						if ( !hideScreenKeys && e.jaxis.axis == JOY_AXIS_GAMEPADRIGHT_X - JOY_AXIS_GAMEPADLEFT_X && abs(e.jaxis.value) > 20000 )
@@ -1186,7 +3907,9 @@ index 99f0434..43597c7 100644
 +
  			case SDL_QUIT:
  				Cbuf_ExecuteText(EXEC_NOW, "quit Closed window\n");
-@@ -1131,132 +1002,4 @@ static void IN_ProcessEvents( void )
+ 				break;
+@@ -1130,134 +1001,6 @@ static void IN_ProcessEvents( void )
+ 				break;
  		}
  	}
 -
@@ -1319,20 +4042,26 @@ index 99f0434..43597c7 100644
 -#endif
  }
  
-@@ -1283,5 +1026,4 @@ void IN_Frame( void )
+ void IN_OpenCloseGyroscope( void )
+@@ -1282,7 +1025,6 @@ void IN_Frame( void )
+ 
  	IN_JoyMove( );
  	IN_ProcessEvents( );
 -	IN_ShowHideScreenButtons( );
  	IN_OpenCloseGyroscope( );
  
-@@ -1311,5 +1053,5 @@ void IN_Frame( void )
+ 	// If not DISCONNECTED (main menu) or ACTIVE (in game), we're loading
+@@ -1310,7 +1052,7 @@ void IN_Frame( void )
+ 	if ( (vidRestartTime != 0) && (vidRestartTime < Sys_Milliseconds()) )
  	{
  		vidRestartTime = 0;
 -		Cbuf_AddText( "vid_restart" );
 +		Cbuf_AddText( "vid_restart\n" );
  	}
  }
-@@ -1334,4 +1076,18 @@ IN_Init
+ 
+@@ -1333,6 +1075,20 @@ void IN_InitKeyLockStates( void )
+ IN_Init
  ===============
  */
 +#ifdef __ANDROID__
@@ -1351,14 +4080,18 @@ index 99f0434..43597c7 100644
 +
  void IN_Init( void )
  {
-@@ -1355,6 +1111,4 @@ void IN_Init( void )
+ 	int appState;
+@@ -1354,8 +1110,6 @@ void IN_Init( void )
+ 	in_joystick = Cvar_Get( "in_joystick", "0", CVAR_ARCHIVE|CVAR_LATCH );
  	in_joystickDebug = Cvar_Get( "in_joystickDebug", "0", CVAR_TEMP );
  	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
 -	cg_touchscreenControls = Cvar_Get ("cg_touchscreenControls", "0", CVAR_ARCHIVE);
 -	cg_cameraRotateButton = Cvar_Get ("cg_cameraRotateButton", "1", CVAR_ARCHIVE);
  	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
  
-@@ -1377,22 +1131,7 @@ void IN_Init( void )
+ #ifdef MACOS_X_ACCELERATION_HACK
+@@ -1376,24 +1130,9 @@ void IN_Init( void )
+ 	IN_InitKeyLockStates( );
  
  	IN_InitJoystick( );
 -	#ifdef __ANDROID__
@@ -1384,224 +4117,13 @@ index 99f0434..43597c7 100644
 +#endif
  	Com_DPrintf( "------------------------------------\n" );
  }
-diff --git a/code/sys/sys_main.c b/code/sys/sys_main.c
-index dac7301..3e789fb 100644
---- a/code/sys/sys_main.c
-+++ b/code/sys/sys_main.c
-@@ -638,8 +638,4 @@ int main( int argc, char **argv )
- 	Sys_SetBinaryPath( Sys_Dirname( argv[ 0 ] ) );
- 	Sys_SetDefaultInstallPath( DEFAULT_BASEDIR );
--#ifdef __ANDROID__
--	if( getenv( "LIBDIR" ) ) // Shared libraries on Android are inside /data/data/<java.app.name>/files, which is not on SD card.
--		Sys_SetBinaryPath( getenv( "LIBDIR" ) );
--#endif
  
- 	// Concatenate the command line for passing to Com_Init
-diff --git a/code/renderer/tr_sky.c b/code/renderer/tr_sky.c
---- a/code/renderer/tr_sky.c
-+++ b/code/renderer/tr_sky.c
-@@ -838,3 +838,8 @@ void RB_StageIteratorSky( void ) {
- 	// draw the outer skybox
- 	if ( tess.shader->sky.outerbox[0] && tess.shader->sky.outerbox[0] != tr.defaultImage ) {
-+#ifdef GL_VERSION_ES_CM_1_0
-+		// DrawSkySide supplies positions and UVs only. Use the constant sky color
-+		// instead of the preceding batch's colors. The cloud pass sets its own arrays.
-+		qglDisableClientState( GL_COLOR_ARRAY );
-+#endif
- 		qglColor3f( tr.identityLight, tr.identityLight, tr.identityLight );
-diff --git a/code/client/cl_console.c b/code/client/cl_console.c
-index c65980b..edb7662 100644
---- a/code/client/cl_console.c
-+++ b/code/client/cl_console.c
-@@ -612,4 +612,6 @@ Draws the last few lines of output transparently over the game top
- ================
- */
-+#include "../../../arbede_hud.h"
-+
- void Con_DrawNotify (void)
- {
-@@ -620,77 +622,63 @@ void Con_DrawNotify (void)
- 	int		skip;
- 	int		currentColor;
--	int		count;
--	int		xOffset = 20;
--	int		screenSide;
--
--	for (screenSide = 0; screenSide <= r_cardboardStereo->integer; screenSide++, xOffset = SCREEN_WIDTH / 2) {
--		currentColor = 7;
--		re.SetColor( g_color_table[currentColor] );
-+	currentColor = 7;
-+	v = Cvar_VariableIntegerValue("arbede_hudTop");
-+	for (i= con.current-NUM_CON_TIMES+1 ; i<=con.current ; i++)
-+	{
-+		if (i < 0)
-+			continue;
-+		time = con.times[i % NUM_CON_TIMES];
-+		if (time == 0)
-+			continue;
-+		time = cls.realtime - time;
-+		if (time > con_notifytime->value*1000)
-+			continue;
-+		text = con.text + (i % con.totallines)*con.linewidth;
-+		if( i < con.current-ARBEDE_LINES+1 )
-+			continue;
- 
--		v = cg_weaponBarActiveWidth->integer ? 60 : 0;
--		if (r_cardboardStereo && r_cardboardStereo->integer) {
--			v += 20;
-+		if (cl.snap.ps.pm_type != PM_INTERMISSION && Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
-+			continue;
- 		}
--		count = cg_weaponBarActiveWidth->integer ? NUM_CON_TIMES - 2 : NUM_CON_TIMES; // Actual amount of lines to print
--		for (i= con.current-NUM_CON_TIMES+1 ; i<=con.current ; i++)
--		{
--			if (i < 0)
--				continue;
--			time = con.times[i % NUM_CON_TIMES];
--			if (time == 0)
--				continue;
--			time = cls.realtime - time;
--			if (time > con_notifytime->value*1000)
--				continue;
--			text = con.text + (i % con.totallines)*con.linewidth;
--			if( i < con.current-count+1 )
--				continue;
- 
--			if (cl.snap.ps.pm_type != PM_INTERMISSION && Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
-+		for (x = 0 ; x < con.linewidth && x < 40 ; x++) {
-+			char buf[2];
-+			if ( ( text[x] & 0xff ) == ' ' ) {
- 				continue;
- 			}
--
--			for (x = 0 ; x < con.linewidth ; x++) {
--				char buf[2];
--				if ( ( text[x] & 0xff ) == ' ' ) {
--					continue;
--				}
--				if ( ( (text[x]>>8) % NUMBER_OF_COLORS ) != currentColor ) {
--					currentColor = (text[x]>>8) % NUMBER_OF_COLORS;
--					re.SetColor( g_color_table[currentColor] );
--				}
--				buf[0] = text[x] & 0xff;
--				buf[1] = 0;
--				SCR_DrawBigStringColor( xOffset + con.xadjust + (x+1)*BIGCHAR_WIDTH, v, buf, g_color_table[currentColor], qtrue );
-+			if ( ( (text[x]>>8) % NUMBER_OF_COLORS ) != currentColor ) {
-+				currentColor = (text[x]>>8) % NUMBER_OF_COLORS;
-+				re.SetColor( g_color_table[currentColor] );
- 			}
--
--			v += BIGCHAR_HEIGHT;
-+			buf[0] = text[x] & 0xff;
-+			buf[1] = 0;
-+			SCR_DrawStringExt( 16 + x * ARBEDE_TEXT, v, ARBEDE_TEXT, buf, g_color_table[currentColor], qtrue, qtrue );
- 		}
- 
--		re.SetColor( NULL );
--
--		if (Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
--			return;
--		}
-+		v += ARBEDE_STEP;
-+	}
- 
--		// draw the chat line
--		if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
--		{
--			if (chat_team)
--			{
--				SCR_DrawBigString (8, v, "say_team:", 1.0f, qfalse );
--				skip = 10;
--			}
--			else
--			{
--				SCR_DrawBigString (8, v, "say:", 1.0f, qfalse );
--				skip = 5;
--			}
-+	re.SetColor( NULL );
- 
--			Field_BigDraw( &chatField, skip * BIGCHAR_WIDTH, v,
--				SCREEN_WIDTH - ( skip + 1 ) * BIGCHAR_WIDTH, qtrue, qtrue );
-+	if (Key_GetCatcher( ) & (KEYCATCH_UI | KEYCATCH_CGAME) ) {
-+		return;
-+	}
- 
--			v += BIGCHAR_HEIGHT;
-+	// draw the chat line
-+	if ( Key_GetCatcher( ) & KEYCATCH_MESSAGE )
-+	{
-+		if (chat_team)
-+		{
-+			SCR_DrawBigString (8, v, "say_team:", 1.0f, qfalse );
-+			skip = 10;
- 		}
-+		else
-+		{
-+			SCR_DrawBigString (8, v, "say:", 1.0f, qfalse );
-+			skip = 5;
-+		}
-+
-+		Field_BigDraw( &chatField, skip * BIGCHAR_WIDTH, v,
-+			SCREEN_WIDTH - ( skip + 1 ) * BIGCHAR_WIDTH, qtrue, qtrue );
- 	}
- 
-diff --git a/code/client/snd_openal.c b/code/client/snd_openal.c
-index 9d4d99c..73a6812 100644
---- a/code/client/snd_openal.c
-+++ b/code/client/snd_openal.c
-@@ -33,4 +33,5 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
- cvar_t *s_alPrecache;
- cvar_t *s_alGain;
-+static cvar_t *s_effectsVolume;
- cvar_t *s_alSources;
- cvar_t *s_alDopplerFactor;
-@@ -772,5 +773,5 @@ static void S_AL_SrcSetup(srcHandle_t src, sfxHandle_t sfx, alSrcPriority_t prio
- 	curSource->isTracking = qfalse;
- 	curSource->isStream = qfalse;
--	curSource->curGain = s_alGain->value * s_volume->value;
-+	curSource->curGain = s_alGain->value * s_volume->value * s_effectsVolume->value;
- 	curSource->scaleGain = curSource->curGain;
- 	curSource->local = local;
-@@ -1422,6 +1423,6 @@ void S_AL_SrcUpdate( void )
- 
- 		// Update source parameters
--		if((s_alGain->modified) || (s_volume->modified))
--			curSource->curGain = s_alGain->value * s_volume->value;
-+		if((s_alGain->modified) || s_volume->modified || s_effectsVolume->modified)
-+			curSource->curGain = s_alGain->value * s_volume->value * s_effectsVolume->value;
- 		if((s_alRolloff->modified) && (!curSource->local))
- 			qalSourcef(curSource->alSource, AL_ROLLOFF_FACTOR, s_alRolloff->value);
-@@ -2063,5 +2064,5 @@ void S_AL_StartBackgroundTrack( const char *intro, const char *loop )
- 
- 	// Set the initial gain property
--	S_AL_Gain(musicSource, s_alGain->value * s_musicVolume->value);
-+	S_AL_Gain(musicSource, s_alGain->value * s_volume->value * s_musicVolume->value);
- 	
- 	// Start playing
-@@ -2106,5 +2107,5 @@ void S_AL_MusicUpdate( void )
- 
- 	// Set the gain property
--	S_AL_Gain(musicSource, s_alGain->value * s_musicVolume->value);
-+	S_AL_Gain(musicSource, s_alGain->value * s_volume->value * s_musicVolume->value);
- }
- 
-@@ -2230,4 +2231,5 @@ void S_AL_Update( void )
- 	s_alGain->modified = qfalse;
- 	s_volume->modified = qfalse;
-+	s_effectsVolume->modified = qfalse;
- 	s_musicVolume->modified = qfalse;
- 	s_alMinDistance->modified = qfalse;
-@@ -2415,4 +2417,5 @@ qboolean S_AL_Init( soundInterface_t *si )
- 	// New console variables
- 	s_alPrecache = Cvar_Get( "s_alPrecache", "1", CVAR_ARCHIVE );
-+	s_effectsVolume = Cvar_Get("s_effectsVolume", "1", CVAR_ARCHIVE);
- 	s_alGain = Cvar_Get( "s_alGain", "1.0", CVAR_ARCHIVE );
- 	s_alSources = Cvar_Get( "s_alSources", "96", CVAR_ARCHIVE );
 diff --git a/code/server/sv_ccmds.c b/code/server/sv_ccmds.c
 index 363051a..e3d7fa5 100644
 --- a/code/server/sv_ccmds.c
 +++ b/code/server/sv_ccmds.c
-@@ -197,7 +197,7 @@ static void SV_Map_f( void ) {
+@@ -196,9 +196,9 @@ static void SV_Map_f( void ) {
+ 			killBots = qtrue;
  		} else {
  			cheat = qfalse;
 -			killBots = qfalse;
@@ -1611,3 +4133,19 @@ index 363051a..e3d7fa5 100644
 +		if( cheat && sv_gametype->integer == GT_SINGLE_PLAYER ) {
  			Cvar_SetValue( "g_gametype", GT_FFA );
  		}
+ 	}
+diff --git a/code/sys/sys_main.c b/code/sys/sys_main.c
+index dac7301..3e789fb 100644
+--- a/code/sys/sys_main.c
++++ b/code/sys/sys_main.c
+@@ -637,10 +637,6 @@ int main( int argc, char **argv )
+ 	Sys_ParseArgs( argc, argv );
+ 	Sys_SetBinaryPath( Sys_Dirname( argv[ 0 ] ) );
+ 	Sys_SetDefaultInstallPath( DEFAULT_BASEDIR );
+-#ifdef __ANDROID__
+-	if( getenv( "LIBDIR" ) ) // Shared libraries on Android are inside /data/data/<java.app.name>/files, which is not on SD card.
+-		Sys_SetBinaryPath( getenv( "LIBDIR" ) );
+-#endif
+ 
+ 	// Concatenate the command line for passing to Com_Init
+ 	for( i = 1; i < argc; i++ )

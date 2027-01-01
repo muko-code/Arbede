@@ -727,13 +727,23 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 					distance += 1; // Small penalty if we don't need alpha channel but it is present
 				int dist2 = distance;
 				if( (d > 0) != (mDepthSize > 0) )
-					distance += (mDepthSize > 0) ? 5 : 1; // Small penalty if we don't need zbuffer but it is present
+					distance += (mDepthSize > 0) ? 10 : 1; // Small penalty if we don't need zbuffer but it is present
+				else if( mDepthSize > 0 && d < 24 )
+					distance += 1; // Prefer 24-bit depth on modern Adreno/Mali/Xclipse GPUs
 				int dist3 = distance;
 				if( (s > 0) != (mStencilSize > 0) )
 					distance += (mStencilSize > 0) ? 5 : 1; // Small penalty if we don't need stencil buffer but it is present
 				int dist4 = distance;
-				if( (rendertype & desiredtype) == 0 )
-					distance += 5;
+				if( mIsGles3 ) {
+					if( (rendertype & EGL_OPENGL_ES3_BIT) == 0 ) {
+						if( (rendertype & EGL_OPENGL_ES2_BIT) != 0 )
+							distance += 2; // Clean GLES 2.0 fallback when ES 3.0 config is unavailable
+						else
+							distance += 20;
+					}
+				} else if( (rendertype & desiredtype) == 0 ) {
+					distance += 20;
+				}
 				int dist5 = distance;
 				if( caveat == EGL10.EGL_SLOW_CONFIG )
 					distance += 4;
@@ -897,10 +907,22 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 			final int[] gles2_attrib_list = {EGL_CONTEXT_CLIENT_VERSION, 2, EGL10.EGL_NONE };
 			final int[] gles3_attrib_list = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL10.EGL_NONE };
 
-			mEglContext = mEgl.eglCreateContext(mEglDisplay, mEglConfig,
-					EGL10.EGL_NO_CONTEXT,
-					mEGLConfigChooser.isGles3Required() ? gles3_attrib_list :
-					mEGLConfigChooser.isGles2Required() ? gles2_attrib_list : null );
+			if (mEGLConfigChooser.isGles3Required()) {
+				mEglContext = mEgl.eglCreateContext(mEglDisplay, mEglConfig,
+						EGL10.EGL_NO_CONTEXT, gles3_attrib_list);
+				if (mEglContext == null || mEglContext == EGL10.EGL_NO_CONTEXT) {
+					Log.w("SDL", "GLSurfaceView_SDL::EglHelper::start(): GLES 3.0 context unavailable (0x"
+							+ Integer.toHexString(mEgl.eglGetError()) + "), falling back to GLES 2.0");
+					mEglContext = mEgl.eglCreateContext(mEglDisplay, mEglConfig,
+							EGL10.EGL_NO_CONTEXT, gles2_attrib_list);
+				} else {
+					Log.i("SDL", "GLSurfaceView_SDL::EglHelper::start(): created GLES 3.0 context");
+				}
+			} else {
+				mEglContext = mEgl.eglCreateContext(mEglDisplay, mEglConfig,
+						EGL10.EGL_NO_CONTEXT,
+						mEGLConfigChooser.isGles2Required() ? gles2_attrib_list : null);
+			}
 
 			if( mEglContext == null || mEglContext == EGL10.EGL_NO_CONTEXT )
 				Log.e("SDL", "GLSurfaceView_SDL::EglHelper::start(): mEglContext is EGL_NO_CONTEXT, error: " + mEgl.eglGetError());

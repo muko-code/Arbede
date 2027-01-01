@@ -279,9 +279,16 @@ public final class StartupTest {
             assert Files.isRegularFile(Path.of("res/drawable-" + d + "/icon.png"));
         }
 
-        // Lifecycle surface recovery guard.
+        // Lifecycle surface recovery & GLES 3.0 -> 2.0 fallback guards.
         String glView = Files.readString(Path.of("../../../java/GLSurfaceView_SDL.java"));
         assert glView.contains("destroySurface()") && glView.contains("hasContext()");
+        assert glView.contains("EGL_OPENGL_ES3_BIT") && glView.contains("EGL_OPENGL_ES2_BIT");
+        assert cfg.contains("NeedGles2=y") && cfg.contains("NeedGles3=y");
+        String manifest = Files.readString(Path.of("../../../AndroidManifestTemplate.xml"));
+        assert manifest.contains("android:glEsVersion=\"0x00020000\" android:required=\"true\"");
+        assert !manifest.contains("android:glEsVersion=\"0x00030000\"");
+        String buildSh = Files.readString(Path.of("AndroidBuild.sh"));
+        assert buildSh.contains("USE_GLES2=1") && buildSh.contains("-lGLESv2") && !buildSh.contains("-lGLESv1_CM");
     }
 
     public static void main(String[] args) throws Exception {
@@ -290,6 +297,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3 and catalog checks passed");
     }
 }
