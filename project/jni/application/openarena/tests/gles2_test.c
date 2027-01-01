@@ -60,6 +60,7 @@ enum {
 	GL_VERSION = 0x1F02,
 	GL_TEXTURE0 = 0x84C0,
 	GL_TEXTURE1 = 0x84C1,
+	GL_TEXTURE2 = 0x84C2,
 	GL_ARRAY_BUFFER = 0x8892,
 	GL_ELEMENT_ARRAY_BUFFER = 0x8893,
 	GL_STREAM_DRAW = 0x88E0,
@@ -94,6 +95,8 @@ typedef struct {
 	GLuint boundArrayBuffer;
 	GLuint boundElementBuffer;
 	GLuint activeProgram;
+	GLenum activeTexUnit;
+	GLuint boundTex[4];
 	int attribEnabled[8];
 	GLboolean colorMask[4];
 	GLboolean depthMask;
@@ -115,8 +118,14 @@ typedef struct {
 	int lastClipUniformSet;
 	GLfloat lastBacklerp;
 	GLfloat lastAmbient[3];
-	char lastVertexSrc[1408];
-	char lastFragmentSrc[1280];
+	GLfloat lastLightmapScale;
+	GLfloat lastIdentityLight;
+	GLfloat lastFogEyeT;
+	GLint lastNumDlights;
+	GLfloat lastDlightPosRad[32];
+	GLfloat lastDlightColor[32];
+	char lastVertexSrc[2048];
+	char lastFragmentSrc[3072];
 	GLuint nextId;
 } MockGL;
 
@@ -172,7 +181,13 @@ static void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
 }
 static void glDepthMask(GLboolean flag) { mgl.depthMask = flag; }
 static void glBlendFunc(GLenum s, GLenum d) { mgl.blendSrc = s; mgl.blendDst = d; }
-static void glActiveTexture(GLenum tex) { (void)tex; }
+static void glActiveTexture(GLenum tex) { mgl.activeTexUnit = tex; }
+static void glBindTexture(GLenum target, GLuint tex) {
+	(void)target;
+	if (mgl.activeTexUnit >= GL_TEXTURE0 && mgl.activeTexUnit < GL_TEXTURE0 + 4) {
+		mgl.boundTex[mgl.activeTexUnit - GL_TEXTURE0] = tex;
+	}
+}
 static void glGetFloatv(GLenum pname, GLfloat *params) { (void)pname; if (params) *params = 0.0f; }
 static void glGenBuffers(GLsizei n, GLuint *bufs) {
 	mgl.genBuffersCalls += n;
@@ -271,21 +286,39 @@ static GLint glGetUniformLocation(GLuint p, const GLchar *name) {
 	if (strcmp(name, "u_DirectedLight") == 0) return 9;
 	if (strcmp(name, "u_LightDir") == 0) return 10;
 	if (strcmp(name, "u_Alpha") == 0) return 11;
+	if (strcmp(name, "u_LightmapScale") == 0) return 12;
+	if (strcmp(name, "u_IdentityLight") == 0) return 13;
+	if (strcmp(name, "u_FogDistVec") == 0) return 14;
+	if (strcmp(name, "u_FogDepthVec") == 0) return 15;
+	if (strcmp(name, "u_FogColor") == 0) return 16;
+	if (strcmp(name, "u_FogEyeT") == 0) return 17;
+	if (strcmp(name, "u_FogTex") == 0) return 18;
+	if (strcmp(name, "u_NumDlights") == 0) return 19;
+	if (strcmp(name, "u_DlightPosRad") == 0) return 20;
+	if (strcmp(name, "u_DlightColor") == 0) return 21;
 	return -1;
 }
-static void glUniform1i(GLint loc, GLint v) { (void)loc; (void)v; }
+static void glUniform1i(GLint loc, GLint v) {
+	if (loc == 19) mgl.lastNumDlights = v;
+}
 static void glUniform1f(GLint loc, GLfloat v) {
 	if (loc == 6) mgl.lastBacklerp = v;
+	else if (loc == 12) mgl.lastLightmapScale = v;
+	else if (loc == 13) mgl.lastIdentityLight = v;
+	else if (loc == 17) mgl.lastFogEyeT = v;
 }
 static void glUniform3fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
 	if (loc == 8) memcpy(mgl.lastAmbient, v, 3 * sizeof(GLfloat));
 }
 static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
-	(void)count;
 	if (loc == 3) {
 		memcpy(mgl.lastClipPlane, v, 4 * sizeof(GLfloat));
 		mgl.lastClipUniformSet = 1;
+	} else if (loc == 20 && count > 0 && count <= 8) {
+		memcpy(mgl.lastDlightPosRad, v, (size_t)count * 4u * sizeof(GLfloat));
+	} else if (loc == 21 && count > 0 && count <= 8) {
+		memcpy(mgl.lastDlightColor, v, (size_t)count * 4u * sizeof(GLfloat));
 	}
 }
 static void glUniformMatrix4fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
@@ -345,21 +378,24 @@ int main(void) {
 	snprintf(cacheDir, sizeof(cacheDir), "/tmp/arbede_gles2_cache_%d", (int)getpid());
 	GLES2_SetCacheDir(cacheDir);
 
-	// 1. GLES 3.0 detection, shader precision qualifiers, warmup dummy draws (10 core + 4 MD3) & binary cache v2 cold build.
+	// 1. GLES 3.0 detection, shader precision qualifiers, warmup dummy draws (10 core + 7 world + 4 MD3) & binary cache v3 cold build.
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 1);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 3.0") != NULL);
 	int cached = -1, compiled = -1, draws = -1;
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 14 && draws == 22);
-	assert(mgl.programBinarySaves == 14);
+	assert(cached == 0 && compiled == 21 && draws == 40);
+	assert(mgl.programBinarySaves == 21);
 	assert(mgl.colorMask[0] == GL_TRUE && mgl.depthMask == GL_TRUE);
 	assert(mgl.scissorEnabled == GL_FALSE && mgl.scissorBox[2] == 1920 && mgl.scissorBox[3] == 1080);
 	assert(strstr(mgl.lastVertexSrc, "precision highp float;") != NULL);
 	assert(strstr(mgl.lastVertexSrc, "u_Backlerp") != NULL);
+	assert(strstr(mgl.lastVertexSrc, "v_LocalPos") != NULL);
 	assert(strstr(mgl.lastFragmentSrc, "GL_FRAGMENT_PRECISION_HIGH") != NULL);
 	assert(strstr(mgl.lastFragmentSrc, "precision mediump float;") != NULL);
+	assert(strstr(mgl.lastFragmentSrc, "Arbede_EvalDynamicLights") != NULL);
+	assert(strstr(mgl.lastFragmentSrc, "Arbede_SoftClampLit") != NULL);
 
 	// 2. Matrix stack (Ortho + Push/Pop + Translatef) and eye-space portal clip plane.
 	GLES2_MatrixMode(GL_PROJECTION);
@@ -425,12 +461,13 @@ int main(void) {
 	assert(mgl.lastDrawArraysMode == GL_TRIANGLE_FAN);
 	assert(mgl.lastDrawArraysCount == 4);
 
-	// 5. Static world BSP VBO/IBO upload (GL_STATIC_DRAW) & direct static IBO + batched draw.
+	// 5. Static world BSP VBO/IBO upload (GL_STATIC_DRAW) & direct static IBO + Phase 7A single-pass draw.
 	gles2Vert_t bspVerts[4];
 	memset(bspVerts, 0, sizeof(bspVerts));
 	for (int i = 0; i < 4; i++) {
 		bspVerts[i].xyz[0] = (GLfloat)i;
 		bspVerts[i].rgba[0] = bspVerts[i].rgba[1] = bspVerts[i].rgba[2] = bspVerts[i].rgba[3] = 255;
+		bspVerts[i].normal[2] = 127;
 	}
 	const int bspIdx[6] = { 0, 1, 2, 0, 2, 3 };
 	int chunk = -1, firstVert = -1, firstIndex = -1;
@@ -450,7 +487,58 @@ int main(void) {
 	GLES2_Disable(GL_TEXTURE_2D);
 	GLES2_ActiveTexture(GL_TEXTURE0);
 
-	// 6. MD3 GPU VBO cache + vertex-shader morphing (backlerp uniform, cache reuse, and ClearCache).
+	// 5b. Phase 7A dynamic lights cap (<= 8), single-pass world VBO with fog & dlights, and dynamic world lit path.
+	GLfloat dlPos[12 * 4], dlCol[12 * 4];
+	for (int i = 0; i < 12; i++) {
+		dlPos[i * 4 + 0] = (GLfloat)(i * 10);
+		dlPos[i * 4 + 1] = 5.0f;
+		dlPos[i * 4 + 2] = 12.0f;
+		dlPos[i * 4 + 3] = 1.0f / 200.0f;
+		dlCol[i * 4 + 0] = 1.0f;
+		dlCol[i * 4 + 1] = 0.5f;
+		dlCol[i * 4 + 2] = 0.2f;
+		dlCol[i * 4 + 3] = 1.0f;
+	}
+	GLES2_SetDynamicLights(12, dlPos, dlCol);
+	assert(GLES2_GetDynamicLightCount() == GLES2_MAX_DLIGHTS);
+	GLES2_SetDynamicLights(-2, dlPos, dlCol);
+	assert(GLES2_GetDynamicLightCount() == 0);
+	GLES2_SetDynamicLights(2, dlPos, dlCol);
+	assert(GLES2_GetDynamicLightCount() == 2);
+
+	gles2FogParams_t fog;
+	memset(&fog, 0, sizeof(fog));
+	fog.enabled = 1;
+	fog.fogTex = 777;
+	fog.distVec[2] = 0.002f;
+	fog.eyeT = -3.5f;
+	fog.color[0] = 0.8f; fog.color[1] = 0.3f; fog.color[2] = 0.1f; fog.color[3] = 1.0f;
+
+	GLES2_ActiveTexture(GL_TEXTURE0);
+	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
+	                              1, 0, 1.0f, 0.5f, &fog);
+	assert(mgl.lastNumDlights == 2);
+	assert(fabsf(mgl.lastDlightPosRad[4] - 10.0f) < 1e-4f);
+	assert(fabsf(mgl.lastDlightColor[1] - 0.5f) < 1e-4f);
+	assert(fabsf(mgl.lastLightmapScale - 1.0f) < 1e-4f);
+	assert(fabsf(mgl.lastIdentityLight - 0.5f) < 1e-4f);
+	assert(fabsf(mgl.lastFogEyeT - (-3.5f)) < 1e-4f);
+	assert(mgl.boundTex[2] == 777);
+	assert(mgl.activeTexUnit == GL_TEXTURE0);
+
+	// Dynamic single-pass world draw (curved patches / bmodels / vertex-lit world stages).
+	const float dynXyz[16] = { 0,0,0,1, 10,0,0,1, 10,10,0,1, 0,10,0,1 };
+	const float dynNorm[16] = { 0,0,1,0, 0,0,1,0, 0,0,1,0, 0,0,1,0 };
+	const float dynSt[16] = { 0,0, 0,0,  1,0, 1,0,  1,1, 1,1,  0,1, 0,1 };
+	const unsigned char dynRgba[16] = { 200,180,160,255, 200,180,160,255, 200,180,160,255, 200,180,160,255 };
+	int beforeWorldLit = mgl.drawElementsCalls;
+	GLES2_DrawWorldLitElements(6, idx, 4, dynXyz, dynNorm, dynSt, 4, dynSt + 2, 4, dynRgba,
+	                           1, 1, 1.0f, 1.0f, &fog);
+	assert(mgl.drawElementsCalls == beforeWorldLit + 1);
+	assert(mgl.attribEnabled[GLES2_ATTR_NORMAL] == 1);
+	assert(mgl.lastNumDlights == 2);
+
+	// 6. MD3 GPU VBO cache + vertex-shader morphing + per-pixel local-space dynamic lights.
 	float sinTable[1024];
 	for (int i = 0; i < 1024; i++) sinTable[i] = sinf((float)i * 2.0f * 3.14159265f / 1024.0f);
 	const short md3Frames[2 * 3 * 4] = {
@@ -464,26 +552,30 @@ int main(void) {
 	const float ldir[3] = { 0.0f, 0.0f, 1.0f };
 	int staticBeforeMd3 = mgl.bufferDataStaticCalls;
 	int genBeforeMd3 = mgl.genBuffersCalls;
+	GLES2_SetDynamicLights(1, dlPos, dlCol);
 	assert(GLES2_MD3_DrawSurface(md3Frames, 3, 2, 1, md3Frames, md3St, md3Tri, sinTable,
 	                             1, 0, 0.35f, amb, dir, ldir, 1.0f) == 1);
 	assert(GLES2_MD3_CacheCount() == 1);
 	assert(mgl.bufferDataStaticCalls == staticBeforeMd3 + 3); // posNormVbo + stVbo + ibo
 	assert(fabsf(mgl.lastBacklerp - 0.35f) < 1e-5f);
 	assert(fabsf(mgl.lastAmbient[0] - 0.4f) < 1e-5f);
+	assert(mgl.lastNumDlights == 1);
 
 	// Second draw of same MD3 surface hits GPU cache with ZERO new uploads.
+	GLES2_SetDynamicLights(0, NULL, NULL);
 	assert(GLES2_MD3_DrawSurface(md3Frames, 3, 2, 1, md3Frames, md3St, md3Tri, sinTable,
 	                             1, 0, 0.75f, amb, dir, ldir, 1.0f) == 1);
 	assert(mgl.genBuffersCalls == genBeforeMd3 + 3);
 	assert(mgl.bufferDataStaticCalls == staticBeforeMd3 + 3);
 	assert(fabsf(mgl.lastBacklerp - 0.75f) < 1e-5f);
+	assert(mgl.lastNumDlights == 0);
 
 	int delBeforeClear = mgl.deleteBuffersCalls;
 	GLES2_MD3_ClearCache();
 	assert(GLES2_MD3_CacheCount() == 0);
 	assert(mgl.deleteBuffersCalls == delBeforeClear + 3);
 
-	// 7. Lifecycle shutdown & warm restart from shader binary cache v2 (100% cache hit for core + MD3).
+	// 7. Lifecycle shutdown & warm restart from shader binary cache v3 (100% cache hit for core + world + MD3).
 	int createdBeforeShutdown = mgl.programsCreated;
 	GLES2_Shutdown();
 	assert(mgl.programsDeleted == createdBeforeShutdown);
@@ -492,13 +584,13 @@ int main(void) {
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 14 && compiled == 0 && draws == 22);
-	assert(mgl.programBinaryLoads == 14);
+	assert(cached == 21 && compiled == 0 && draws == 40);
+	assert(mgl.programBinaryLoads == 21);
 	GLES2_Shutdown();
 
 	// 8. Corrupted binary cache file falls back silently to source compilation and heals cache.
 	char corruptPath[256];
-	snprintf(corruptPath, sizeof(corruptPath), "%s/p_100_0_0.bin", cacheDir);
+	snprintf(corruptPath, sizeof(corruptPath), "%s/p_202_0_0.bin", cacheDir);
 	FILE *cf = fopen(corruptPath, "wb");
 	assert(cf != NULL);
 	fwrite("CORRUPT!", 1, 8, cf);
@@ -507,7 +599,7 @@ int main(void) {
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 13 && compiled == 1 && draws == 22);
+	assert(cached == 20 && compiled == 1 && draws == 40);
 	GLES2_Shutdown();
 
 	// 9. GPU/driver version change invalidates cached binaries safely + GLES 2.0 fallback without binary support.
@@ -516,13 +608,13 @@ int main(void) {
 	assert(GLES2_IsGLES3() == 0);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 2.0") != NULL);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 14 && draws == 22);
+	assert(cached == 0 && compiled == 21 && draws == 40);
 	GLES2_Shutdown();
 
 	// Clean temporary cache directory.
 	char rmCmd[256];
 	snprintf(rmCmd, sizeof(rmCmd), "rm -rf %s", cacheDir);
-	(void)system(rmCmd);
+	assert(system(rmCmd) == 0);
 
 	printf("gles2_test: all assertions passed\n");
 	return 0;
