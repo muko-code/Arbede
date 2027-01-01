@@ -341,7 +341,7 @@ public final class StartupTest {
         String enginePatch = Files.readString(Path.of("arbede-engine.patch"));
         assert enginePatch.contains("GLES2_MD3_DrawSurface") && enginePatch.contains("GLES2_MD3_ClearCache");
         assert enginePatch.contains("RB_TryDrawMD3GPU") && enginePatch.contains("RB_CanMergeSpriteEntities");
-        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 2u");
+        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 3u");
         assert enginePatch.contains("(2 * srcCount) / 3") && enginePatch.contains("burstCount >= 4");
         String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
         assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
@@ -364,6 +364,22 @@ public final class StartupTest {
         assert enginePatch.contains("Cvar_Get (\"in_gyroscope\", \"0\", CVAR_ROM)");
         String verifyPy = Files.readString(Path.of("verify_native.py"));
         assert verifyPy.contains("\"submitGyro\"");
+
+        // Phase 7A: Trilinear + Anisotropic Filtering (safe scope), per-pixel dlights (world + MD3), single-pass world.
+        assert enginePatch.contains("r_arbedeAniso")
+                && enginePatch.contains("r_arbedePerPixelDlight")
+                && enginePatch.contains("GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT")
+                && enginePatch.contains("R_DisableImageAnisotropy")
+                && enginePatch.contains("R_UpdateTextureFiltering")
+                && enginePatch.contains("GL_LINEAR_MIPMAP_LINEAR");
+        assert enginePatch.contains("Arbede_EvalDynamicLights")
+                && enginePatch.contains("Arbede_SoftClampLit")
+                && enginePatch.contains("GLES2_WorldVBO_DrawSinglePass")
+                && enginePatch.contains("GLES2_DrawWorldLitElements")
+                && enginePatch.contains("RB_UploadPerPixelDlights")
+                && enginePatch.contains("RB_FillFogParams")
+                && enginePatch.contains("staticDirectedLight")
+                && enginePatch.contains("staticLightDir");
     }
 
     public static void main(String[] args) throws Exception {
@@ -372,6 +388,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A and catalog checks passed");
     }
 }
