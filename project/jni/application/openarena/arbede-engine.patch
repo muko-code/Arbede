@@ -857,7 +857,7 @@ index 7ce809b..bd224f6 100644
  
  // This must not exceed MAX_CMD_LINE
 diff --git a/code/client/cl_main.c b/code/client/cl_main.c
-index 3a0fdcf..a705090 100644
+index 3a0fdcf..848dd3d 100644
 --- a/code/client/cl_main.c
 +++ b/code/client/cl_main.c
 @@ -24,9 +24,7 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -916,7 +916,7 @@ index 3a0fdcf..a705090 100644
  	cl_anglespeedkey = Cvar_Get ("cl_anglespeedkey", "1.5", 0);
  
  	cl_maxpackets = Cvar_Get ("cl_maxpackets", "30", CVAR_ARCHIVE );
-@@ -3795,28 +3779,19 @@ void CL_Init( void ) {
+@@ -3795,28 +3779,21 @@ void CL_Init( void ) {
  	j_side =         Cvar_Get ("j_side",         "0.25", CVAR_ARCHIVE);
  	j_up =           Cvar_Get ("j_up",           "1", CVAR_ARCHIVE);
  
@@ -925,7 +925,10 @@ index 3a0fdcf..a705090 100644
  	j_androidAccelerometerTapSensitivity = Cvar_Get ("j_androidAccelerometerTapSensitivity", "60", CVAR_ARCHIVE);
 -	j_androidAutoCenterViewSpeed = Cvar_Get ("j_androidAutoCenterViewSpeed", "0.02", CVAR_ARCHIVE);
  
- 	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
+-	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
++	// Arbede handles gyroscope directly via TouchOverlay/GyroAim in pure float.
++	in_gyroscope = Cvar_Get ("in_gyroscope", "0", CVAR_ROM);
++	Cvar_Set ("in_gyroscope", "0");
  	in_gyroscopeSensitivity = Cvar_Get ("in_gyroscopeSensitivity", "2", CVAR_ARCHIVE);
  	in_gyroscopeAxesSwap = Cvar_Get ("in_gyroscopeAxesSwap", "0", CVAR_ARCHIVE);
 -	in_swipeAngle = Cvar_Get ("in_swipeAngle", "180", CVAR_ARCHIVE);
@@ -949,7 +952,7 @@ index 3a0fdcf..a705090 100644
  	in_swapGamepadSticks = Cvar_Get ("in_swapGamepadSticks", "0", CVAR_ARCHIVE);
  	cg_thirdPerson = Cvar_Get ("cg_thirdPerson", "0", 0);
  	cg_crosshairSize = Cvar_Get ("cg_crosshairSize", "30", 0);
-@@ -4198,6 +4173,7 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
+@@ -4198,6 +4175,7 @@ void CL_ServerInfoPacket( netadr_t from, msg_t *msg ) {
  	cls.localServers[i].g_humanplayers = 0;
  	cls.localServers[i].g_needpass = 0;
  	cls.localServers[i].country[0] = '\0';
@@ -957,7 +960,7 @@ index 3a0fdcf..a705090 100644
  									 
  	Q_strncpyz( info, MSG_ReadString( msg ), MAX_INFO_STRING );
  	if (strlen(info)) {
-@@ -5003,42 +4979,6 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
+@@ -5003,42 +4981,6 @@ qboolean CL_CDKeyValidate( const char *key, const char *checksum ) {
  #endif
  }
  
@@ -1000,7 +1003,7 @@ index 3a0fdcf..a705090 100644
  void CL_DetermineNatType_f( void ) {
  	static int timeout = 0;
  	static int retries = 0;
-@@ -5047,9 +4987,6 @@ void CL_DetermineNatType_f( void ) {
+@@ -5047,9 +4989,6 @@ void CL_DetermineNatType_f( void ) {
  
  	if (cl_natType->integer == NAT_TYPE_PROCESSING_INIT)
  	{
@@ -1010,7 +1013,7 @@ index 3a0fdcf..a705090 100644
  		Cvar_SetValue( "cl_natType", NAT_TYPE_PROCESSING_GETMYADDR );
  		timeout = cls.realtime;
  		retries = 0;
-@@ -5151,9 +5088,8 @@ void CL_DetermineNatType_f( void ) {
+@@ -5151,9 +5090,8 @@ void CL_DetermineNatType_f( void ) {
  			retries ++;
  			if (retries >= NAT_MASTER_RETRIES || (cl_publicAddressPreservedByNAT->integer <= -2 && retries >= 3)) // Two ping with two replies are enough
  			{
@@ -1022,7 +1025,7 @@ index 3a0fdcf..a705090 100644
  				return;
  			}
  			i = NET_StringToAdr( Cvar_VariableString(MASTER1_CVAR), &to, NA_IP );
-@@ -5174,30 +5110,4 @@ void CL_DetermineNatType_f( void ) {
+@@ -5174,30 +5112,4 @@ void CL_DetermineNatType_f( void ) {
  									GAMENAME_FOR_MASTER, PROTOCOL_VERSION );
  		}
  	}
@@ -5390,7 +5393,7 @@ index 4ad71dc..16757a8 100644
  
  	if( r_fullscreen->modified )
 diff --git a/code/sdl/sdl_input.c b/code/sdl/sdl_input.c
-index 99f0434..f2c659d 100644
+index 99f0434..9999dbe 100644
 --- a/code/sdl/sdl_input.c
 +++ b/code/sdl/sdl_input.c
 @@ -34,6 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -5626,7 +5629,7 @@ index 99f0434..f2c659d 100644
  			case SDL_QUIT:
  				Cbuf_ExecuteText(EXEC_NOW, "quit Closed window\n");
  				break;
-@@ -1130,134 +1001,6 @@ static void IN_ProcessEvents( void )
+@@ -1130,142 +1001,14 @@ static void IN_ProcessEvents( void )
  				break;
  		}
  	}
@@ -5761,6 +5764,16 @@ index 99f0434..f2c659d 100644
  }
  
  void IN_OpenCloseGyroscope( void )
+ {
+-	if ( (in_gyroscope->integer || cl_voip->integer == VOIP_ENABLED) && sticks[JOY_SDL_GYROSCOPE] == NULL ) {
++	if ( cl_voip->integer == VOIP_ENABLED && sticks[JOY_SDL_GYROSCOPE] == NULL ) {
+ 		sticks[JOY_SDL_GYROSCOPE] = SDL_JoystickOpen( JOY_SDL_GYROSCOPE );
+ 	}
+-	if ( !(in_gyroscope->integer || cl_voip->integer == VOIP_ENABLED) && sticks[JOY_SDL_GYROSCOPE] != NULL ) {
++	if ( cl_voip->integer != VOIP_ENABLED && sticks[JOY_SDL_GYROSCOPE] != NULL ) {
+ 		SDL_JoystickClose( sticks[JOY_SDL_GYROSCOPE] );
+ 		sticks[JOY_SDL_GYROSCOPE] = NULL;
+ 	}
 @@ -1282,7 +1025,6 @@ void IN_Frame( void )
  
  	IN_JoyMove( );
@@ -5803,15 +5816,17 @@ index 99f0434..f2c659d 100644
  void IN_Init( void )
  {
  	int appState;
-@@ -1354,8 +1114,6 @@ void IN_Init( void )
+@@ -1354,9 +1114,7 @@ void IN_Init( void )
  	in_joystick = Cvar_Get( "in_joystick", "0", CVAR_ARCHIVE|CVAR_LATCH );
  	in_joystickDebug = Cvar_Get( "in_joystickDebug", "0", CVAR_TEMP );
  	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
 -	cg_touchscreenControls = Cvar_Get ("cg_touchscreenControls", "0", CVAR_ARCHIVE);
 -	cg_cameraRotateButton = Cvar_Get ("cg_cameraRotateButton", "1", CVAR_ARCHIVE);
- 	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
+-	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
++	in_gyroscope = Cvar_Get ("in_gyroscope", "0", CVAR_ROM);
  
  #ifdef MACOS_X_ACCELERATION_HACK
+ 	in_disablemacosxmouseaccel = Cvar_Get( "in_disablemacosxmouseaccel", "1", CVAR_ARCHIVE );
 @@ -1376,24 +1134,9 @@ void IN_Init( void )
  	IN_InitKeyLockStates( );
  

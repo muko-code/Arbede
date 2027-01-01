@@ -1,5 +1,6 @@
 // GPL-2.0-or-later. Included only by the Android client's cl_input.c.
 #include <jni.h>
+#include <math.h>
 #include <pthread.h>
 
 // Bit positions match ControlConfig. No Android pointer is turned into a key.
@@ -9,8 +10,13 @@ enum {
     TOUCH_LEFT_FIRE = 256
 };
 
+// Per-frame burst safety caps so resume/hitch accumulations never flip the camera.
+#define GYRO_MAX_YAW_PER_FRAME   90.0f
+#define GYRO_MAX_PITCH_PER_FRAME 45.0f
+
 typedef struct {
     float right, forward, yaw, pitch;
+    float gyroYaw, gyroPitch;
     unsigned held, tapped;
     int weaponSteps;
 } TouchSample;
@@ -39,6 +45,7 @@ JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_generation(JNIEnv *
 
 JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_submit(
         JNIEnv *env, jclass type, jint generation, jfloat x, jfloat y, jfloat yaw, jfloat pitch, jint buttons) {
+    if (!isfinite(x) || !isfinite(y) || !isfinite(yaw) || !isfinite(pitch)) return;
     pthread_mutex_lock(&touchLock);
     if ((touchGeneration & 1u) && touchGeneration == (unsigned)generation) {
         unsigned pressed = (unsigned)buttons & ~touch.held;
@@ -55,6 +62,20 @@ JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_submit(
             touch.yaw += yaw;
             touch.pitch += pitch;
         }
+    }
+    pthread_mutex_unlock(&touchLock);
+}
+
+// Dedicated Zero-GC float gyroscope accumulator. Runs on the 200 Hz sensor thread
+// without touching virtual buttons, stick axes, or touch-look state.
+JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_submitGyro(
+        JNIEnv *env, jclass type, jint generation, jfloat yaw, jfloat pitch) {
+    if (!isfinite(yaw) || !isfinite(pitch)) return;
+    pthread_mutex_lock(&touchLock);
+    if ((touchGeneration & 1u) && touchGeneration == (unsigned)generation
+            && !(touch.held & TOUCH_PAUSE)) {
+        touch.gyroYaw += yaw;
+        touch.gyroPitch += pitch;
     }
     pthread_mutex_unlock(&touchLock);
 }
@@ -96,6 +117,7 @@ static void CL_TouchMove(usercmd_t *cmd) {
     pthread_mutex_lock(&touchLock);
     TouchSample sample = touch;
     touch.yaw = touch.pitch = 0;
+    touch.gyroYaw = touch.gyroPitch = 0;
     touch.tapped = 0;
     pthread_mutex_unlock(&touchLock);
 
@@ -112,6 +134,14 @@ static void CL_TouchMove(usercmd_t *cmd) {
         cmd->forwardmove = ClampChar(cmd->forwardmove + lroundf(sample.forward * scale));
         cmd->buttons &= ~BUTTON_WALKING;
     }
-    cl.viewangles[YAW] += sample.yaw;
-    cl.viewangles[PITCH] += sample.pitch;
+
+    float gyroYaw = sample.gyroYaw;
+    if (gyroYaw > GYRO_MAX_YAW_PER_FRAME) gyroYaw = GYRO_MAX_YAW_PER_FRAME;
+    else if (gyroYaw < -GYRO_MAX_YAW_PER_FRAME) gyroYaw = -GYRO_MAX_YAW_PER_FRAME;
+    float gyroPitch = sample.gyroPitch;
+    if (gyroPitch > GYRO_MAX_PITCH_PER_FRAME) gyroPitch = GYRO_MAX_PITCH_PER_FRAME;
+    else if (gyroPitch < -GYRO_MAX_PITCH_PER_FRAME) gyroPitch = -GYRO_MAX_PITCH_PER_FRAME;
+
+    cl.viewangles[YAW] += sample.yaw + gyroYaw;
+    cl.viewangles[PITCH] += sample.pitch + gyroPitch;
 }
