@@ -1183,6 +1183,52 @@ index c8469ca..4748082 100644
  void	SCR_DrawBigStringColor( int x, int y, const char *s, vec4_t color, qboolean noColorEscape );	// ignores embedded color control characters
  void	SCR_DrawSmallStringExt( int x, int y, const char *string, float *setColor, qboolean forceColor, qboolean noColorEscape );
  void	SCR_DrawSmallChar( int x, int y, int ch );
+diff --git a/code/client/snd_mem.c b/code/client/snd_mem.c
+index d42084b..5be496d 100644
+--- a/code/client/snd_mem.c
++++ b/code/client/snd_mem.c
+@@ -32,7 +32,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include "snd_local.h"
+ #include "snd_codec.h"
+ 
+-#define DEF_COMSOUNDMEGS "8"
++#define MIN_COMSOUNDMEGS 16
++#define DEF_COMSOUNDMEGS "16"
++#define MAX_COMSOUNDMEGS 48
+ 
+ /*
+ ===============================================================================
+@@ -77,11 +79,19 @@ redo:
+ void SND_setup(void) {
+ 	sndBuffer *p, *q;
+ 	cvar_t	*cv;
+-	int scs;
++	int soundMegs, scs;
+ 
+ 	cv = Cvar_Get( "com_soundMegs", DEF_COMSOUNDMEGS, CVAR_LATCH | CVAR_ARCHIVE );
++	soundMegs = cv->integer;
++	if ( soundMegs < MIN_COMSOUNDMEGS ) {
++		soundMegs = MIN_COMSOUNDMEGS;
++		Com_Printf( "Minimum com_soundMegs is %i, allocating %i megs.\n", MIN_COMSOUNDMEGS, soundMegs );
++	} else if ( soundMegs > MAX_COMSOUNDMEGS ) {
++		soundMegs = MAX_COMSOUNDMEGS;
++		Com_Printf( "Maximum com_soundMegs is %i, clamping to %i megs.\n", MAX_COMSOUNDMEGS, soundMegs );
++	}
+ 
+-	scs = (cv->integer*1536);
++	scs = (soundMegs * 1536);
+ 
+ 	buffer = malloc(scs*sizeof(sndBuffer) );
+ 	// allocate the stack based hunk allocator
+@@ -97,7 +107,7 @@ void SND_setup(void) {
+ 	*(sndBuffer **)q = NULL;
+ 	freelist = p + scs - 1;
+ 
+-	Com_Printf("Sound memory manager started\n");
++	Com_Printf("Sound memory manager started (%i megs)\n", soundMegs);
+ }
+ 
+ void SND_shutdown(void)
 diff --git a/code/client/snd_openal.c b/code/client/snd_openal.c
 index 9d4d99c..73a6812 100644
 --- a/code/client/snd_openal.c
@@ -1264,10 +1310,79 @@ index 00566ae..51aed98 100644
  }
  
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index 25bb1c1..81c7f7b 100644
+index 25bb1c1..20adc9b 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
-@@ -2211,9 +2211,6 @@ int Com_EventLoop( void ) {
+@@ -37,9 +37,12 @@ int demo_protocols[] =
+ #define MAX_NUM_ARGVS	50
+ 
+ #define MIN_DEDICATED_COMHUNKMEGS 1
+-#define MIN_COMHUNKMEGS		56
+-#define DEF_COMHUNKMEGS		128
+-#define DEF_COMZONEMEGS		24
++#define MIN_COMHUNKMEGS		128
++#define DEF_COMHUNKMEGS		192
++#define MAX_COMHUNKMEGS		384
++#define MIN_COMZONEMEGS		32
++#define DEF_COMZONEMEGS		32
++#define MAX_COMZONEMEGS		96
+ #define DEF_COMHUNKMEGS_S	XSTRING(DEF_COMHUNKMEGS)
+ #define DEF_COMZONEMEGS_S	XSTRING(DEF_COMZONEMEGS)
+ 
+@@ -1435,11 +1438,16 @@ void Com_InitZoneMemory( void ) {
+ 
+ 	// allocate the random block zone
+ 	cv = Cvar_Get( "com_zoneMegs", DEF_COMZONEMEGS_S, CVAR_LATCH | CVAR_ARCHIVE );
+-
+-	if ( cv->integer < DEF_COMZONEMEGS ) {
+-		s_zoneTotal = 1024 * 1024 * DEF_COMZONEMEGS;
+-	} else {
+-		s_zoneTotal = cv->integer * 1024 * 1024;
++	{
++		int zoneMegs = cv->integer;
++		if ( zoneMegs < MIN_COMZONEMEGS ) {
++			zoneMegs = MIN_COMZONEMEGS;
++			Com_Printf( "Minimum com_zoneMegs is %i, allocating %i megs.\n", MIN_COMZONEMEGS, zoneMegs );
++		} else if ( zoneMegs > MAX_COMZONEMEGS ) {
++			zoneMegs = MAX_COMZONEMEGS;
++			Com_Printf( "Maximum com_zoneMegs is %i, clamping to %i megs.\n", MAX_COMZONEMEGS, zoneMegs );
++		}
++		s_zoneTotal = zoneMegs * 1024 * 1024;
+ 	}
+ 
+ 	mainzone = calloc( s_zoneTotal, 1 );
+@@ -1549,7 +1557,7 @@ void Com_InitHunkMemory( void ) {
+ 	// allocate the stack based hunk allocator
+ 	cv = Cvar_Get( "com_hunkMegs", DEF_COMHUNKMEGS_S, CVAR_LATCH | CVAR_ARCHIVE );
+ 
+-	// if we are not dedicated min allocation is 56, otherwise min is 1
++	// if we are not dedicated min allocation is 128 MB, otherwise min is 1 MB
+ 	if (com_dedicated && com_dedicated->integer) {
+ 		nMinAlloc = MIN_DEDICATED_COMHUNKMEGS;
+ 		pMsg = "Minimum com_hunkMegs for a dedicated server is %i, allocating %i megs.\n";
+@@ -1559,11 +1567,16 @@ void Com_InitHunkMemory( void ) {
+ 		pMsg = "Minimum com_hunkMegs is %i, allocating %i megs.\n";
+ 	}
+ 
+-	if ( cv->integer < nMinAlloc ) {
+-		s_hunkTotal = 1024 * 1024 * nMinAlloc;
+-	    Com_Printf(pMsg, nMinAlloc, s_hunkTotal / (1024 * 1024));
+-	} else {
+-		s_hunkTotal = cv->integer * 1024 * 1024;
++	{
++		int hunkMegs = cv->integer;
++		if ( hunkMegs < nMinAlloc ) {
++			hunkMegs = nMinAlloc;
++			Com_Printf( pMsg, nMinAlloc, hunkMegs );
++		} else if ( hunkMegs > MAX_COMHUNKMEGS ) {
++			hunkMegs = MAX_COMHUNKMEGS;
++			Com_Printf( "Maximum com_hunkMegs is %i, clamping to %i megs.\n", MAX_COMHUNKMEGS, hunkMegs );
++		}
++		s_hunkTotal = hunkMegs * 1024 * 1024;
+ 	}
+ 
+ 	s_hunkData = calloc( s_hunkTotal + 31, 1 );
+@@ -2211,9 +2224,6 @@ int Com_EventLoop( void ) {
  				Cbuf_AddText( (char *)ev.evPtr );
  				Cbuf_AddText( "\n" );
  			break;
@@ -1277,6 +1392,161 @@ index 25bb1c1..81c7f7b 100644
  			case SE_GYROSCOPE:
  				CL_GyroscopeEvent( ev.evValue, ev.evValue2, ev.evTime );
  			break;
+@@ -3065,9 +3075,10 @@ Com_Frame
+ */
+ void Com_Frame( void ) {
+ 
+-	int		msec, minMsec, realMsec;
+-	int		timeVal, timeValSV;
+-	static int	lastTime = 0, bias = 0;
++	int		msec, realMsec;
++	int64_t	minUsec, nowUsec, targetUsec;
++	static int	lastTime = 0;
++	static int64_t	lastFrameUsec = 0, biasUsec = 0;
+  
+ 	int		timeBeforeFirstEvents;
+ 	int		timeBeforeServer;
+@@ -3096,60 +3107,96 @@ void Com_Frame( void ) {
+ 		timeBeforeFirstEvents = Sys_Milliseconds ();
+ 	}
+ 
+-	// Figure out how much time we have
+-	if(!com_timedemo->integer)
+-	{
+-		if(com_dedicated->integer)
+-			minMsec = SV_FrameMsec();
+-		else
+-		{
+-			if(com_minimized->integer && com_maxfpsMinimized->integer > 0)
+-				minMsec = 1000 / com_maxfpsMinimized->integer;
+-			else if(com_unfocused->integer && com_maxfpsUnfocused->integer > 0)
+-				minMsec = 1000 / com_maxfpsUnfocused->integer;
+-			else if(com_maxfps->integer > 0)
+-				minMsec = 1000 / com_maxfps->integer;
+-			else
+-				minMsec = 1;
+-			
+-			timeVal = com_frameTime - lastTime;
+-			bias += timeVal - minMsec;
+-			
+-			if(bias > minMsec)
+-				bias = minMsec;
+-			
+-			// Adjust minMsec if previous frame took too long to render so
+-			// that framerate is stable at the requested value.
+-			minMsec -= bias;
++	// Figure out how much time we have in microseconds (eliminates 1000/maxfps rounding error).
++	if ( !com_timedemo->integer ) {
++		if ( com_dedicated->integer ) {
++			minUsec = (int64_t)SV_FrameMsec() * 1000LL;
++		} else {
++			int maxfps = 0;
++			if ( com_minimized->integer && com_maxfpsMinimized->integer > 0 )
++				maxfps = com_maxfpsMinimized->integer;
++			else if ( com_unfocused->integer && com_maxfpsUnfocused->integer > 0 )
++				maxfps = com_maxfpsUnfocused->integer;
++			else if ( com_maxfps->integer > 0 )
++				maxfps = com_maxfps->integer;
++
++			if ( maxfps > 0 ) {
++				if ( maxfps > 1000 )
++					maxfps = 1000;
++				minUsec = 1000000LL / maxfps;
++			} else {
++				minUsec = 0;
++			}
+ 		}
++	} else {
++		minUsec = 1000LL;
+ 	}
+-	else
+-		minMsec = 1;
+ 
+-	do
+-	{
+-		if(com_sv_running->integer)
+-		{
+-			timeValSV = SV_SendQueuedPackets();
+-			
+-			timeVal = Com_TimeVal(minMsec);
++	nowUsec = Sys_Microseconds();
++	if ( lastFrameUsec == 0 || Sys_ConsumeClockResumed() ||
++	     nowUsec < lastFrameUsec || ( nowUsec - lastFrameUsec ) > 250000LL ) {
++		lastFrameUsec = nowUsec;
++		biasUsec = 0;
++	}
++
++	if ( minUsec > 0 ) {
++		targetUsec = lastFrameUsec + minUsec - biasUsec;
++		for ( ;; ) {
++			int64_t remUsec, waitUsec;
++			int timeValSV = 0;
++			qboolean svRunning = com_sv_running->integer ? qtrue : qfalse;
++
++			if ( svRunning ) {
++				timeValSV = SV_SendQueuedPackets();
++			}
++
++			nowUsec = Sys_Microseconds();
++			remUsec = targetUsec - nowUsec;
++			if ( remUsec <= 0 ) {
++				break;
++			}
++
++			waitUsec = remUsec;
++			if ( svRunning ) {
++				int64_t svUsec = (int64_t)timeValSV * 1000LL;
++				if ( svUsec < waitUsec ) {
++					waitUsec = svUsec;
++				}
++			}
+ 
+-			if(timeValSV < timeVal)
+-				timeVal = timeValSV;
++			if ( com_busyWait->integer || waitUsec <= 350LL ) {
++				NET_Sleep( 0 );
++			} else if ( waitUsec >= 2000LL ) {
++				NET_Sleep( (int)( ( waitUsec - 1000LL ) / 1000LL ) );
++			} else {
++				Sys_SleepMicroseconds( waitUsec - 250LL );
++			}
+ 		}
+-		else
+-			timeVal = Com_TimeVal(minMsec);
+-		
+-		if(com_busyWait->integer || timeVal < 1)
+-			NET_Sleep(0);
+-		else
+-			NET_Sleep(timeVal - 1);
+-	} while(Com_TimeVal(minMsec));
++
++		nowUsec = Sys_Microseconds();
++		biasUsec += ( nowUsec - lastFrameUsec ) - minUsec;
++		if ( biasUsec > minUsec ) {
++			biasUsec = minUsec;
++		} else if ( biasUsec < -minUsec ) {
++			biasUsec = -minUsec;
++		}
++	} else {
++		if ( com_sv_running->integer ) {
++			SV_SendQueuedPackets();
++		}
++		NET_Sleep( 0 );
++		nowUsec = Sys_Microseconds();
++		biasUsec = 0;
++	}
++	lastFrameUsec = nowUsec;
+ 	
+ 	lastTime = com_frameTime;
+ 	com_frameTime = Com_EventLoop();
+ 	
+ 	msec = com_frameTime - lastTime;
++	if ( msec < 0 ) {
++		msec = 0;
++	}
+ 
+ 	Cbuf_Execute ();
+ 
 diff --git a/code/qcommon/q_shared.h b/code/qcommon/q_shared.h
 index ffcbe3c..78a640a 100644
 --- a/code/qcommon/q_shared.h
@@ -1291,7 +1561,7 @@ index ffcbe3c..78a640a 100644
  #define	MAX_GLOBAL_SERVERS				4096
  #define	MAX_OTHER_SERVERS					128
 diff --git a/code/qcommon/qcommon.h b/code/qcommon/qcommon.h
-index 71d3ccc..4aff0d9 100644
+index 71d3ccc..a930eec 100644
 --- a/code/qcommon/qcommon.h
 +++ b/code/qcommon/qcommon.h
 @@ -811,7 +811,6 @@ typedef enum {
@@ -1309,6 +1579,25 @@ index 71d3ccc..4aff0d9 100644
 -void CL_Mouse2Event( int dx, int dy, int time );
  
  void CL_JoystickEvent( int axis, int value, int time );
+ 
+@@ -1122,6 +1120,10 @@ void	Sys_Print( const char *msg );
+ // Sys_Milliseconds should only be used for profiling purposes,
+ // any game related timing information should come from event timestamps
+ int		Sys_Milliseconds (void);
++int64_t	Sys_Microseconds (void);
++void	Sys_PauseClock (void);
++void	Sys_ResumeClock (void);
++qboolean Sys_ConsumeClockResumed (void);
+ 
+ void	Sys_SnapVector( float *v );
+ 
+@@ -1161,6 +1163,7 @@ char *Sys_ConsoleInput(void);
+ char **Sys_ListFiles( const char *directory, const char *extension, char *filter, int *numfiles, qboolean wantsubs );
+ void	Sys_FreeFileList( char **list );
+ void	Sys_Sleep(int msec);
++void	Sys_SleepMicroseconds(int64_t usec);
+ 
+ qboolean Sys_LowPhysicalMemory( void );
  
 diff --git a/code/renderer/qgl.h b/code/renderer/qgl.h
 index 8832af9..1001d43 100644
@@ -3695,7 +3984,7 @@ index 4ad71dc..5796178 100644
  #endif
  
 diff --git a/code/sdl/sdl_input.c b/code/sdl/sdl_input.c
-index 99f0434..43597c7 100644
+index 99f0434..f7ce124 100644
 --- a/code/sdl/sdl_input.c
 +++ b/code/sdl/sdl_input.c
 @@ -34,6 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -4083,18 +4372,20 @@ index 99f0434..43597c7 100644
  	}
  }
  
-@@ -1333,6 +1075,20 @@ void IN_InitKeyLockStates( void )
+@@ -1333,6 +1075,22 @@ void IN_InitKeyLockStates( void )
  IN_Init
  ===============
  */
 +#ifdef __ANDROID__
 +static void Arbede_PutToBackground( void )
 +{
++	Sys_PauseClock();
 +	SDL_ANDROID_PauseAudioPlayback();
 +}
 +
 +static void Arbede_AppRestored( void )
 +{
++	Sys_ResumeClock();
 +	SDL_ANDROID_ResumeAudioPlayback();
 +	// Reload GL state/textures if the OS evicted the EGL context while backgrounded.
 +	vidRestartTime = 1;
@@ -4104,7 +4395,7 @@ index 99f0434..43597c7 100644
  void IN_Init( void )
  {
  	int appState;
-@@ -1354,8 +1110,6 @@ void IN_Init( void )
+@@ -1354,8 +1112,6 @@ void IN_Init( void )
  	in_joystick = Cvar_Get( "in_joystick", "0", CVAR_ARCHIVE|CVAR_LATCH );
  	in_joystickDebug = Cvar_Get( "in_joystickDebug", "0", CVAR_TEMP );
  	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
@@ -4113,7 +4404,7 @@ index 99f0434..43597c7 100644
  	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
  
  #ifdef MACOS_X_ACCELERATION_HACK
-@@ -1376,24 +1130,9 @@ void IN_Init( void )
+@@ -1376,24 +1132,9 @@ void IN_Init( void )
  	IN_InitKeyLockStates( );
  
  	IN_InitJoystick( );
@@ -4172,3 +4463,170 @@ index dac7301..3e789fb 100644
  
  	// Concatenate the command line for passing to Com_Init
  	for( i = 1; i < argc; i++ )
+diff --git a/code/sys/sys_unix.c b/code/sys/sys_unix.c
+index f372413..b8b8902 100644
+--- a/code/sys/sys_unix.c
++++ b/code/sys/sys_unix.c
+@@ -33,6 +33,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+ #include <unistd.h>
+ #include <sys/mman.h>
+ #include <sys/time.h>
++#include <time.h>
++#include <pthread.h>
+ #include <pwd.h>
+ #include <libgen.h>
+ #include <fcntl.h>
+@@ -80,33 +82,106 @@ char *Sys_DefaultHomePath(void)
+ 
+ /*
+ ================
+-Sys_Milliseconds
++Sys_Microseconds / Sys_Milliseconds
+ ================
+ */
+-/* base time in seconds, that's our origin
+-   timeval:tv_sec is an int:
+-   assuming this wraps every 0x7fffffff - ~68 years since the Epoch (1970) - we're safe till 2038 */
++static pthread_mutex_t sys_clockLock = PTHREAD_MUTEX_INITIALIZER;
++static int64_t sys_monoBaseUsec = 0;
++static int64_t sys_pauseOffsetUsec = 0;
++static int64_t sys_pauseStartUsec = 0;
++static int64_t sys_lastReturnedUsec = 0;
++static int sys_monoInitialized = 0;
++static int sys_clockPaused = 0;
++static int sys_clockResumed = 0;
++
+ unsigned long sys_timeBase = 0;
+-/* current time in ms, using sys_timeBase as origin
+-   NOTE: sys_timeBase*1000 + curtime -> ms since the Epoch
+-     0x7fffffff ms - ~24 days
+-   although timeval:tv_usec is an int, I'm not sure wether it is actually used as an unsigned int
+-     (which would affect the wrap period) */
+ int curtime;
+-int Sys_Milliseconds (void)
++
++static int64_t Sys_RawMonotonicUsec( void )
+ {
+-	struct timeval tp;
++#ifdef CLOCK_MONOTONIC
++	struct timespec ts;
++	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) == 0 ) {
++		return (int64_t)ts.tv_sec * 1000000LL + (int64_t)( ts.tv_nsec / 1000L );
++	}
++#endif
++	{
++		struct timeval tp;
++		gettimeofday( &tp, NULL );
++		return (int64_t)tp.tv_sec * 1000000LL + (int64_t)tp.tv_usec;
++	}
++}
+ 
+-	gettimeofday(&tp, NULL);
++void Sys_PauseClock( void )
++{
++	int64_t raw = Sys_RawMonotonicUsec();
++	pthread_mutex_lock( &sys_clockLock );
++	if ( !sys_monoInitialized ) {
++		sys_monoBaseUsec = raw;
++		sys_monoInitialized = 1;
++	}
++	if ( !sys_clockPaused ) {
++		sys_pauseStartUsec = raw;
++		sys_clockPaused = 1;
++	}
++	pthread_mutex_unlock( &sys_clockLock );
++}
+ 
+-	if (!sys_timeBase)
+-	{
+-		sys_timeBase = tp.tv_sec;
+-		return tp.tv_usec/1000;
++void Sys_ResumeClock( void )
++{
++	int64_t raw = Sys_RawMonotonicUsec();
++	pthread_mutex_lock( &sys_clockLock );
++	if ( !sys_monoInitialized ) {
++		sys_monoBaseUsec = raw;
++		sys_monoInitialized = 1;
++	}
++	if ( sys_clockPaused ) {
++		int64_t pausedFor = raw - sys_pauseStartUsec;
++		if ( pausedFor > 0 ) {
++			sys_pauseOffsetUsec += pausedFor;
++		}
++		sys_clockPaused = 0;
++		sys_clockResumed = 1;
++	}
++	pthread_mutex_unlock( &sys_clockLock );
++}
++
++qboolean Sys_ConsumeClockResumed( void )
++{
++	int resumed;
++	pthread_mutex_lock( &sys_clockLock );
++	resumed = sys_clockResumed;
++	sys_clockResumed = 0;
++	pthread_mutex_unlock( &sys_clockLock );
++	return resumed ? qtrue : qfalse;
++}
++
++int64_t Sys_Microseconds( void )
++{
++	int64_t raw = Sys_RawMonotonicUsec();
++	int64_t effective, elapsed;
++
++	pthread_mutex_lock( &sys_clockLock );
++	if ( !sys_monoInitialized ) {
++		sys_monoBaseUsec = raw;
++		sys_timeBase = (unsigned long)( raw / 1000000LL );
++		sys_monoInitialized = 1;
+ 	}
++	effective = sys_clockPaused ? sys_pauseStartUsec : raw;
++	elapsed = ( effective - sys_monoBaseUsec ) - sys_pauseOffsetUsec;
++	if ( elapsed < sys_lastReturnedUsec ) {
++		elapsed = sys_lastReturnedUsec;
++	} else {
++		sys_lastReturnedUsec = elapsed;
++	}
++	pthread_mutex_unlock( &sys_clockLock );
+ 
+-	curtime = (tp.tv_sec - sys_timeBase)*1000 + tp.tv_usec/1000;
++	return elapsed;
++}
+ 
++int Sys_Milliseconds( void )
++{
++	curtime = (int)( Sys_Microseconds() / 1000LL );
+ 	return curtime;
+ }
+ 
+@@ -449,6 +524,20 @@ Sys_Sleep
+ Block execution for msec or until input is recieved.
+ ==================
+ */
++void Sys_SleepMicroseconds( int64_t usec )
++{
++	struct timespec req, rem;
++
++	if ( usec <= 0 ) {
++		return;
++	}
++	req.tv_sec = (time_t)( usec / 1000000LL );
++	req.tv_nsec = (long)( ( usec % 1000000LL ) * 1000LL );
++	while ( nanosleep( &req, &rem ) == -1 && errno == EINTR ) {
++		req = rem;
++	}
++}
++
+ void Sys_Sleep( int msec )
+ {
+ 	if( msec == 0 )
+@@ -479,7 +568,7 @@ void Sys_Sleep( int msec )
+ 		if( msec < 0 )
+ 			msec = 10;
+ 
+-		usleep( msec * 1000 );
++		Sys_SleepMicroseconds( (int64_t)msec * 1000LL );
+ 	}
+ }
+ 

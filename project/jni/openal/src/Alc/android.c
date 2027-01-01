@@ -78,9 +78,78 @@ typedef struct
 #define STREAM_MUSIC 3
 #define CHANNEL_CONFIGURATION_MONO 2
 #define CHANNEL_CONFIGURATION_STEREO 3
+#define CHANNEL_OUT_MONO 4
+#define CHANNEL_OUT_STEREO 12
 #define ENCODING_PCM_8BIT 3
 #define ENCODING_PCM_16BIT 2
 #define MODE_STREAM 1
+#define USAGE_GAME 14
+#define CONTENT_TYPE_SONIFICATION 4
+#define AUDIO_SESSION_ID_GENERATE 0
+
+static jobject create_game_audio_track(JNIEnv* env, int sampleRateInHz, int isMono,
+                                       int audioFormat, int trackBytes)
+{
+    jclass cAttrBuilder = (*env)->FindClass(env, "android/media/AudioAttributes$Builder");
+    jclass cFmtBuilder = (*env)->FindClass(env, "android/media/AudioFormat$Builder");
+    if (cAttrBuilder && cFmtBuilder) {
+        jmethodID mAttrInit = (*env)->GetMethodID(env, cAttrBuilder, "<init>", "()V");
+        jmethodID mSetUsage = (*env)->GetMethodID(env, cAttrBuilder, "setUsage", "(I)Landroid/media/AudioAttributes$Builder;");
+        jmethodID mSetContent = (*env)->GetMethodID(env, cAttrBuilder, "setContentType", "(I)Landroid/media/AudioAttributes$Builder;");
+        jmethodID mAttrBuild = (*env)->GetMethodID(env, cAttrBuilder, "build", "()Landroid/media/AudioAttributes;");
+
+        jmethodID mFmtInit = (*env)->GetMethodID(env, cFmtBuilder, "<init>", "()V");
+        jmethodID mSetRate = (*env)->GetMethodID(env, cFmtBuilder, "setSampleRate", "(I)Landroid/media/AudioFormat$Builder;");
+        jmethodID mSetChan = (*env)->GetMethodID(env, cFmtBuilder, "setChannelMask", "(I)Landroid/media/AudioFormat$Builder;");
+        jmethodID mSetEnc = (*env)->GetMethodID(env, cFmtBuilder, "setEncoding", "(I)Landroid/media/AudioFormat$Builder;");
+        jmethodID mFmtBuild = (*env)->GetMethodID(env, cFmtBuilder, "build", "()Landroid/media/AudioFormat;");
+
+        jmethodID mTrackModern = (*env)->GetMethodID(env, cAudioTrack, "<init>",
+            "(Landroid/media/AudioAttributes;Landroid/media/AudioFormat;III)V");
+
+        if (mAttrInit && mSetUsage && mSetContent && mAttrBuild &&
+            mFmtInit && mSetRate && mSetChan && mSetEnc && mFmtBuild && mTrackModern) {
+            jobject ab = (*env)->NewObject(env, cAttrBuilder, mAttrInit);
+            if (ab) {
+                jobject ab1 = (*env)->CallObjectMethod(env, ab, mSetUsage, USAGE_GAME);
+                jobject ab2 = ab1 ? (*env)->CallObjectMethod(env, ab1, mSetContent, CONTENT_TYPE_SONIFICATION) : NULL;
+                jobject attrs = ab2 ? (*env)->CallObjectMethod(env, ab2, mAttrBuild) : NULL;
+                jobject fb = attrs ? (*env)->NewObject(env, cFmtBuilder, mFmtInit) : NULL;
+                jobject fb1 = fb ? (*env)->CallObjectMethod(env, fb, mSetRate, sampleRateInHz) : NULL;
+                jobject fb2 = fb1 ? (*env)->CallObjectMethod(env, fb1, mSetChan, isMono ? CHANNEL_OUT_MONO : CHANNEL_OUT_STEREO) : NULL;
+                jobject fb3 = fb2 ? (*env)->CallObjectMethod(env, fb2, mSetEnc, audioFormat) : NULL;
+                jobject fmt = fb3 ? (*env)->CallObjectMethod(env, fb3, mFmtBuild) : NULL;
+                jobject track = fmt ? (*env)->NewObject(env, cAudioTrack, mTrackModern,
+                    attrs, fmt, trackBytes, MODE_STREAM, AUDIO_SESSION_ID_GENERATE) : NULL;
+                if ((*env)->ExceptionCheck(env)) {
+                    (*env)->ExceptionClear(env);
+                    track = NULL;
+                }
+                if (fmt) (*env)->DeleteLocalRef(env, fmt);
+                if (fb3) (*env)->DeleteLocalRef(env, fb3);
+                if (fb2) (*env)->DeleteLocalRef(env, fb2);
+                if (fb1) (*env)->DeleteLocalRef(env, fb1);
+                if (fb) (*env)->DeleteLocalRef(env, fb);
+                if (attrs) (*env)->DeleteLocalRef(env, attrs);
+                if (ab2) (*env)->DeleteLocalRef(env, ab2);
+                if (ab1) (*env)->DeleteLocalRef(env, ab1);
+                (*env)->DeleteLocalRef(env, ab);
+                (*env)->DeleteLocalRef(env, cAttrBuilder);
+                (*env)->DeleteLocalRef(env, cFmtBuilder);
+                if (track) return track;
+                goto legacy;
+            }
+        }
+    }
+    if ((*env)->ExceptionCheck(env)) (*env)->ExceptionClear(env);
+    if (cAttrBuilder) (*env)->DeleteLocalRef(env, cAttrBuilder);
+    if (cFmtBuilder) (*env)->DeleteLocalRef(env, cFmtBuilder);
+legacy:
+    return (*env)->NewObject(env, cAudioTrack, mAudioTrack,
+        STREAM_MUSIC, sampleRateInHz,
+        isMono ? CHANNEL_CONFIGURATION_MONO : CHANNEL_CONFIGURATION_STEREO,
+        audioFormat, trackBytes, MODE_STREAM);
+}
 
 static void* thread_function(void* arg)
 {
@@ -90,19 +159,25 @@ static void* thread_function(void* arg)
     JNIEnv* env;
     (*javaVM)->AttachCurrentThread(javaVM, &env, NULL);
 
-    (*env)->PushLocalFrame(env, 2);
+    (*env)->PushLocalFrame(env, 16);
 
     int sampleRateInHz = device->Frequency;
-    int channelConfig = aluChannelsFromFormat(device->Format) == 1 ? CHANNEL_CONFIGURATION_MONO : CHANNEL_CONFIGURATION_STEREO;
+    int isMono = aluChannelsFromFormat(device->Format) == 1;
+    int channelConfig = isMono ? CHANNEL_OUT_MONO : CHANNEL_OUT_STEREO;
     int audioFormat = aluBytesFromFormat(device->Format) == 1 ? ENCODING_PCM_8BIT : ENCODING_PCM_16BIT;
 
     int bufferSizeInBytes = (*env)->CallStaticIntMethod(env, cAudioTrack, 
         mGetMinBufferSize, sampleRateInHz, channelConfig, audioFormat);
+    if (bufferSizeInBytes <= 0) {
+        bufferSizeInBytes = (*env)->CallStaticIntMethod(env, cAudioTrack,
+            mGetMinBufferSize, sampleRateInHz,
+            isMono ? CHANNEL_CONFIGURATION_MONO : CHANNEL_CONFIGURATION_STEREO, audioFormat);
+    }
 
     int bufferSizeInSamples = bufferSizeInBytes / aluFrameSizeFromFormat(device->Format);
 
-    jobject track = (*env)->NewObject(env, cAudioTrack, mAudioTrack,
-        STREAM_MUSIC, sampleRateInHz, channelConfig, audioFormat, device->NumUpdates * bufferSizeInBytes, MODE_STREAM);
+    jobject track = create_game_audio_track(env, sampleRateInHz, isMono, audioFormat,
+        device->NumUpdates * bufferSizeInBytes);
 
 	jarray buffer = (*env)->NewByteArray(env, bufferSizeInBytes);
 
@@ -166,14 +241,15 @@ static ALCboolean android_open_playback(ALCdevice *device, const ALCchar *device
         /* Cache AudioTrack class and it's method id's
          * And do this only once!
          */
-        cAudioTrack = (*env)->FindClass(env, "android/media/AudioTrack");
-        if (!cAudioTrack)
+        jclass localAudioTrack = (*env)->FindClass(env, "android/media/AudioTrack");
+        if (!localAudioTrack)
         {
             AL_PRINT("android.media.AudioTrack class is not found. Are you running at least 1.5 version?");
             return ALC_FALSE;
         }
 
-        cAudioTrack = (*env)->NewGlobalRef(env, cAudioTrack);
+        cAudioTrack = (*env)->NewGlobalRef(env, localAudioTrack);
+        (*env)->DeleteLocalRef(env, localAudioTrack);
 
         mAudioTrack = (*env)->GetMethodID(env, cAudioTrack, "<init>", "(IIIIII)V");
         mGetMinBufferSize = (*env)->GetStaticMethodID(env, cAudioTrack, "getMinBufferSize", "(III)I");

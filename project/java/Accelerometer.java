@@ -131,6 +131,9 @@ class AccelerometerReader implements SensorEventListener
 		// Difference between min/max in the previous measurement iteration,
 		// used to determine when we should stop measuring, when the change becomes negligilbe.
 		float measuredNoiseRange[] = null;
+		private final float rangeBuf[] = new float[3];
+		private final float prevRangeBuf[] = new float[3];
+		private boolean hasMeasuredNoiseRange = false;
 
 		// How long the algorithm is running, to stop it if it does not converge.
 		int measurementIteration = 0;
@@ -169,7 +172,6 @@ class AccelerometerReader implements SensorEventListener
 				return;
 
 			measurementIteration++;
-			Log.d( "SDL", "GYRO_NOISE: Measuring in progress... " + measurementIteration );
 			if( measurementIteration > 5 )
 			{
 				// We've collected enough data to use our noise min/max values as a new filter
@@ -178,9 +180,9 @@ class AccelerometerReader implements SensorEventListener
 			}
 			if( measurementIteration > 15 )
 			{
-				Log.d( "SDL", "GYRO_NOISE: Measuring done! Maximum number of iterations reached: " + measurementIteration );
 				noiseData = null;
 				measuredNoiseRange = null;
+				hasMeasuredNoiseRange = false;
 				return;
 			}
 
@@ -212,30 +214,26 @@ class AccelerometerReader implements SensorEventListener
 				}
 			}
 
-			Log.d( "SDL", "GYRO_NOISE: MIN MAX: " + Arrays.toString(noiseMin) + " " + Arrays.toString(noiseMax) );
-
 			if( !changed )
 				return;
 
 			// Determine when to stop measuring - check that the previous min/max range is close enough to the current one
-
-			float range[] = new float[noiseMin.length];
 			for( int i = 0; i < noiseMin.length; i++ )
-				range[i] = noiseMax[i] - noiseMin[i];
+				rangeBuf[i] = noiseMax[i] - noiseMin[i];
 
-			Log.d( "SDL", "GYRO_NOISE: RANGE:   " + Arrays.toString(range) + " " + Arrays.toString(measuredNoiseRange) );
-
-			if( measuredNoiseRange == null )
+			if( !hasMeasuredNoiseRange )
 			{
-				measuredNoiseRange = range;
+				System.arraycopy(rangeBuf, 0, prevRangeBuf, 0, prevRangeBuf.length);
+				measuredNoiseRange = prevRangeBuf;
+				hasMeasuredNoiseRange = true;
 				return; // First iteration, skip further checks
 			}
 
-			for( int i = 0; i < range.length; i++ )
+			for( int i = 0; i < rangeBuf.length; i++ )
 			{
-				if( measuredNoiseRange[i] / range[i] > 1.2f )
+				if( prevRangeBuf[i] / rangeBuf[i] > 1.2f )
 				{
-					measuredNoiseRange = range;
+					System.arraycopy(rangeBuf, 0, prevRangeBuf, 0, prevRangeBuf.length);
 					return;
 				}
 			}
@@ -245,7 +243,7 @@ class AccelerometerReader implements SensorEventListener
 			System.arraycopy(noiseMax, 0, filterMax, 0, filterMax.length);
 			noiseData = null;
 			measuredNoiseRange = null;
-			Log.d( "SDL", "GYRO_NOISE: Measuring done! Range converged on iteration " + measurementIteration );
+			hasMeasuredNoiseRange = false;
 		}
 
 		public void onSensorChanged(final SensorEvent event)

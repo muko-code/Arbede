@@ -149,6 +149,8 @@ static jmethodID JavaInitAudio = NULL;
 static jmethodID JavaDeinitAudio = NULL;
 static jmethodID JavaPauseAudioPlayback = NULL;
 static jmethodID JavaResumeAudioPlayback = NULL;
+static jmethodID JavaStartRecording = NULL;
+static jmethodID JavaStopRecording = NULL;
 
 // Audio recording
 
@@ -310,8 +312,12 @@ static void ANDROIDAUD_ThreadInit(_THIS)
 	(*jniEnvPlaying)->CallIntMethod( jniEnvPlaying, JavaAudioThread, JavaInitThread );
 
 	JavaGetBuffer = (*jniEnvPlaying)->GetMethodID(jniEnvPlaying, JavaAudioThreadClass, "getBuffer", "()[B");
-	audioBufferJNI = (*jniEnvPlaying)->CallObjectMethod( jniEnvPlaying, JavaAudioThread, JavaGetBuffer );
-	audioBufferJNI = (*jniEnvPlaying)->NewGlobalRef(jniEnvPlaying, audioBufferJNI);
+	(*jniEnvPlaying)->DeleteLocalRef(jniEnvPlaying, JavaAudioThreadClass);
+	{
+		jobject localBuf = (*jniEnvPlaying)->CallObjectMethod( jniEnvPlaying, JavaAudioThread, JavaGetBuffer );
+		audioBufferJNI = localBuf ? (*jniEnvPlaying)->NewGlobalRef(jniEnvPlaying, localBuf) : NULL;
+		if (localBuf) (*jniEnvPlaying)->DeleteLocalRef(jniEnvPlaying, localBuf);
+	}
 	//audioBuffer = (unsigned char *) (*jniEnvPlaying)->GetByteArrayElements(jniEnvPlaying, audioBufferJNI, &isCopy);
 	audioBuffer = (unsigned char *) (*jniEnvPlaying)->GetPrimitiveArrayCritical(jniEnvPlaying, audioBufferJNI, &isCopy);
 	if( !audioBuffer )
@@ -421,6 +427,9 @@ JNIEXPORT jint JNICALL JAVA_EXPORT_NAME(AudioThread_nativeAudioInitJavaCallbacks
 	JavaDeinitAudio = (*jniEnv)->GetMethodID(jniEnv, JavaAudioThreadClass, "deinitAudio", "()I");
 	JavaPauseAudioPlayback = (*jniEnv)->GetMethodID(jniEnv, JavaAudioThreadClass, "pauseAudioPlayback", "()I");
 	JavaResumeAudioPlayback = (*jniEnv)->GetMethodID(jniEnv, JavaAudioThreadClass, "resumeAudioPlayback", "()I");
+	JavaStartRecording = (*jniEnv)->GetMethodID(jniEnv, JavaAudioThreadClass, "startRecording", "(IIII)[B");
+	JavaStopRecording = (*jniEnv)->GetMethodID(jniEnv, JavaAudioThreadClass, "stopRecording", "()V");
+	(*jniEnv)->DeleteLocalRef(jniEnv, JavaAudioThreadClass);
 	return 0;
 }
 
@@ -465,8 +474,7 @@ JNIEXPORT void JNICALL JAVA_EXPORT_NAME(AudioThread_nativeAudioRecordCallback) (
 extern DECLSPEC int SDLCALL SDL_ANDROID_OpenAudioRecording(SDL_AudioSpec *spec)
 {
 	JNIEnv * jniEnv = NULL;
-	jclass JavaAudioThreadClass = NULL;
-	jmethodID JavaStartRecording = NULL;
+	jobject localRecBuf = NULL;
 
 	recording = *spec;
 
@@ -482,37 +490,31 @@ extern DECLSPEC int SDLCALL SDL_ANDROID_OpenAudioRecording(SDL_AudioSpec *spec)
 		return 0;
 	}
 
-	//__android_log_print(ANDROID_LOG_INFO, "libSDL", "SDL_ANDROID_OpenAudioRecording(): VM %p JavaAudioThread %p JavaStartRecording %p", jniVM, JavaAudioThread, JavaStartRecording);
-
 	(*jniVM)->AttachCurrentThread( jniVM, &jniEnv, NULL );
-	JavaAudioThreadClass = (*jniEnv)->GetObjectClass( jniEnv, JavaAudioThread );
-	JavaStartRecording = (*jniEnv)->GetMethodID( jniEnv, JavaAudioThreadClass, "startRecording", "(IIII)[B" );
+	if( !JavaStartRecording )
+		return 0;
 
-	recordingBufferJNI = (*jniEnv)->CallObjectMethod( jniEnv, JavaAudioThread, JavaStartRecording,
-														(jint)recording.freq, (jint)recording.channels,
-														(jint)(recording.format == AUDIO_S16 ? 1 : 0), (jint)recording.size );
-	if( !recordingBufferJNI )
+	localRecBuf = (*jniEnv)->CallObjectMethod( jniEnv, JavaAudioThread, JavaStartRecording,
+												(jint)recording.freq, (jint)recording.channels,
+												(jint)(recording.format == AUDIO_S16 ? 1 : 0), (jint)recording.size );
+	if( !localRecBuf )
 	{
 		__android_log_print(ANDROID_LOG_ERROR, "libSDL", "SDL_ANDROID_OpenAudioRecording(): Java did not return audio buffer");
 		return 0;
 	}
-	recordingBufferJNI = (*jniEnv)->NewGlobalRef( jniEnv, recordingBufferJNI );
+	recordingBufferJNI = (*jniEnv)->NewGlobalRef( jniEnv, localRecBuf );
+	(*jniEnv)->DeleteLocalRef( jniEnv, localRecBuf );
 	recordingBufferSize = (*jniEnv)->GetArrayLength( jniEnv, recordingBufferJNI );
-	//__android_log_print(ANDROID_LOG_INFO, "libSDL", "SDL_ANDROID_OpenAudioRecording(): JNI buffer %p len %d", recordingBufferJNI, recordingBufferSize);
 	return 1;
 }
 
 extern DECLSPEC void SDLCALL SDL_ANDROID_CloseAudioRecording(void)
 {
 	JNIEnv * jniEnv = NULL;
-	jclass JavaAudioThreadClass = NULL;
-	jmethodID JavaStopRecording = NULL;
 
 	(*jniVM)->AttachCurrentThread( jniVM, &jniEnv, NULL );
-	JavaAudioThreadClass = (*jniEnv)->GetObjectClass( jniEnv, JavaAudioThread );
-	JavaStopRecording = (*jniEnv)->GetMethodID( jniEnv, JavaAudioThreadClass, "stopRecording", "()V" );
-
-	(*jniEnv)->CallVoidMethod( jniEnv, JavaAudioThread, JavaStopRecording );
+	if( JavaStopRecording )
+		(*jniEnv)->CallVoidMethod( jniEnv, JavaAudioThread, JavaStopRecording );
 	if( recordingBufferJNI )
 		(*jniEnv)->DeleteGlobalRef( jniEnv, recordingBufferJNI );
 	recordingBufferJNI = NULL;

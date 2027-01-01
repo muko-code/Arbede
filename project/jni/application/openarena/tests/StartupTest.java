@@ -289,6 +289,19 @@ public final class StartupTest {
         assert !manifest.contains("android:glEsVersion=\"0x00030000\"");
         String buildSh = Files.readString(Path.of("AndroidBuild.sh"));
         assert buildSh.contains("USE_GLES2=1") && buildSh.contains("-lGLESv2") && !buildSh.contains("-lGLESv1_CM");
+
+        // Phase 6B: background music compatibility, USAGE_GAME AudioAttributes, Zero-GC & JNI hygiene.
+        String audioFocus = Files.readString(Path.of("../../../java/GameAudioFocus.java"));
+        assert !audioFocus.contains("requestAudioFocus") && !audioFocus.contains("AUDIOFOCUS_GAIN")
+                : "Game must not steal exclusive audio focus from background music";
+        String audioJava = Files.readString(Path.of("../../../java/Audio.java"));
+        assert audioJava.contains("AudioAttributes.USAGE_GAME") && audioJava.contains("AudioTrack.Builder");
+        String overlaySrc = Files.readString(Path.of("TouchOverlay.java"));
+        assert overlaySrc.contains("drainStatsInto(statScratch)") && overlaySrc.contains("framePending");
+        String sdlAudio = Files.readString(Path.of("../../sdl-1.2/src/audio/android/SDL_androidaudio.c"));
+        assert sdlAudio.contains("DeleteLocalRef") && sdlAudio.contains("JavaStartRecording");
+        String openalAndroid = Files.readString(Path.of("../../openal/src/Alc/android.c"));
+        assert openalAndroid.contains("USAGE_GAME") && openalAndroid.contains("DeleteLocalRef");
     }
 
     public static void main(String[] args) throws Exception {
@@ -297,6 +310,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3 and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B and catalog checks passed");
     }
 }
