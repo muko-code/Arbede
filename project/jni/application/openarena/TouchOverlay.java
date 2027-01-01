@@ -6,9 +6,14 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
+import android.os.Handler;
+import android.os.HandlerThread;
+import android.os.Process;
 import android.view.Display;
 import android.view.MotionEvent;
+import android.view.Surface;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
@@ -16,8 +21,13 @@ import android.view.WindowManager;
 
 /** Gameplay axes and legacy SDL input. ArenaMenu owns the two root screens. */
 final class TouchOverlay extends View implements Runnable, GyroAim.Source, SensorEventListener {
+    // 200 Hz (5000 us) is the maximum rate permitted on Android 12+ (targetSdk 37) without
+    // HIGH_SAMPLING_RATE_SENSORS; SecurityException still falls back cleanly to SENSOR_DELAY_GAME.
+    private static final int GYRO_SAMPLING_PERIOD_US = 5000;
+
     private static native int generation();
     private static native void submit(int generation, float x, float y, float yaw, float pitch, int buttons);
+    private static native void submitGyro(int generation, float yaw, float pitch);
     private static native void clear();
     private static native int menuPage();
     private static native int choose(int page, int action, byte[] data);
@@ -38,10 +48,17 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private final HudInsets bounds = new HudInsets();
     private final SensorManager sensors;
     private final Sensor sensor;
+    private final DisplayManager displayManager;
+    private final DisplayManager.DisplayListener displayListener;
+    private boolean displayListening;
+    private HandlerThread gyroThread;
+    private Handler gyroHandler;
     private final GyroAim gyro = new GyroAim(this);
     private final int[] statScratch = new int[5];
     private TouchAxes axes;
     private boolean resumed;
+    private volatile int displayRotation = Surface.ROTATION_90;
+    private volatile boolean gyroZoomed;
     private volatile boolean displayFpsSynced;
     private Dialog panel;
     private final ArenaHud hud = new ArenaHud();
@@ -56,9 +73,34 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         menu = new ArenaMenu(activity, this);
         sensors = context.getSystemService(SensorManager.class);
         sensor = sensors == null ? null : sensors.getDefaultSensor(Sensor.TYPE_GYROSCOPE);
+        displayManager = context.getSystemService(DisplayManager.class);
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) {}
+            @Override public void onDisplayRemoved(int displayId) {}
+            @Override public void onDisplayChanged(int displayId) { refreshDisplayRotation(); }
+        };
         axes = loadControls();
+        refreshDisplayRotation();
         setPointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    private Display resolveDisplay() {
+        Display display = getDisplay();
+        if (display == null && Build.VERSION.SDK_INT >= 30) {
+            try {
+                display = activity.getDisplay();
+            } catch (Throwable ignored) {}
+        }
+        if (display == null && activity.getWindowManager() != null) {
+            display = activity.getWindowManager().getDefaultDisplay();
+        }
+        return display;
+    }
+
+    private void refreshDisplayRotation() {
+        Display display = resolveDisplay();
+        if (display != null) displayRotation = display.getRotation();
     }
 
     void applyDisplayFps(int fpsLimit) {
@@ -72,15 +114,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     private float applyDisplayRefreshPolicy(int fpsLimit) {
         float maxHz = 60f;
-        Display display = getDisplay();
-        if (display == null && Build.VERSION.SDK_INT >= 30) {
-            try {
-                display = activity.getDisplay();
-            } catch (Throwable ignored) {}
-        }
-        if (display == null && activity.getWindowManager() != null) {
-            display = activity.getWindowManager().getDefaultDisplay();
-        }
+        Display display = resolveDisplay();
         if (display != null) {
             maxHz = Math.max(maxHz, display.getRefreshRate());
             Display.Mode active = display.getMode();
@@ -146,7 +180,20 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     void setResumed(boolean value) {
         resumed = value;
+        if (displayManager != null) {
+            if (value && !displayListening) {
+                displayManager.registerDisplayListener(displayListener, null);
+                displayListening = true;
+            } else if (!value && displayListening) {
+                displayManager.unregisterDisplayListener(displayListener);
+                displayListening = false;
+            }
+        }
+        if (value) refreshDisplayRotation();
         updateGyro();
+        if (!value && MainActivity.ApplicationLibraryLoaded) {
+            clear();
+        }
         if (value) {
             applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
         }
@@ -154,38 +201,72 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     @Override public void onWindowFocusChanged(boolean focused) {
         super.onWindowFocusChanged(focused);
+        if (focused) refreshDisplayRotation();
         updateGyro();
     }
 
     @Override protected void onDetachedFromWindow() {
         setResumed(false);
+        if (gyroThread != null) {
+            gyroThread.quitSafely();
+            gyroThread = null;
+            gyroHandler = null;
+        }
         if (panel != null) panel.dismiss();
         super.onDetachedFromWindow();
     }
 
     private void updateGyro() {
-        gyro.update(axes, sensor != null && (mode & 1) != 0, resumed, hasWindowFocus());
+        gyroZoomed = axes.pressed(ControlConfig.ZOOM);
+        synchronized (gyro) {
+            gyro.update(axes, sensor != null && (mode & 1) != 0, resumed, hasWindowFocus());
+        }
+    }
+
+    private Handler ensureGyroHandler() {
+        if (gyroHandler == null) {
+            gyroThread = new HandlerThread("ArbedeGyro", Process.THREAD_PRIORITY_DISPLAY);
+            gyroThread.start();
+            gyroHandler = new Handler(gyroThread.getLooper());
+        }
+        return gyroHandler;
     }
 
     @Override public boolean start() {
-        if (sensor == null) return false;
+        if (sensors == null || sensor == null) return false;
+        refreshDisplayRotation();
+        Handler handler = ensureGyroHandler();
         try {
-            return sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME);
-        } catch (SecurityException unavailable) {
+            if (sensors.registerListener(this, sensor, GYRO_SAMPLING_PERIOD_US, 0, handler)) {
+                return true;
+            }
+        } catch (SecurityException | IllegalArgumentException ignored) {
+            // Fall through to safe standard rate below.
+        }
+        try {
+            return sensors.registerListener(this, sensor, SensorManager.SENSOR_DELAY_GAME, 0, handler);
+        } catch (SecurityException | IllegalArgumentException unavailable) {
             return false;
         }
     }
 
-    @Override public void stop() { sensors.unregisterListener(this); }
+    @Override public void stop() {
+        if (sensors != null) sensors.unregisterListener(this);
+    }
 
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
     @Override public void onSensorChanged(SensorEvent event) {
-        if ((mode & 1) == 0) return;
-        android.view.Display display = getDisplay();
-        if (display == null || generation() != mode) return;
-        if (gyro.sample(axes, event.timestamp, display.getRotation(), event.values[0], event.values[1]))
-            submit(mode, axes.moveX, axes.moveY, gyro.yaw, gyro.pitch, axes.buttons);
+        int activeMode = mode;
+        if ((activeMode & 1) == 0) return;
+        float yaw, pitch;
+        synchronized (gyro) {
+            if (!gyro.sample(event.timestamp, displayRotation,
+                    event.values[0], event.values[1], gyroZoomed)) return;
+            yaw = gyro.yaw;
+            pitch = gyro.pitch;
+        }
+        submitGyro(activeMode, yaw, pitch);
     }
 
     // Render thread: notify the UI even when the user's fingers are stationary.
@@ -326,6 +407,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     }
 
     private void configure(WindowInsets insets) {
+        refreshDisplayRotation();
         bounds.update(insets);
         if (bounds.layout(this, axes)) reset();
         if (MainActivity.ApplicationLibraryLoaded && getHeight() > 0)

@@ -346,6 +346,24 @@ public final class StartupTest {
         String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
         assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
         assert vmPatch.contains("MAX_ACTIVE_PUFFS") && vmPatch.contains("maxOverlapDistSq");
+
+        // Phase 6D+: 200 Hz targetSdk 37-safe gyroscope, 1-Euro smoothing, dedicated float submitGyro, DisplayListener.
+        assert overlaySrc.contains("GYRO_SAMPLING_PERIOD_US = 5000")
+                && overlaySrc.contains("Sensor.TYPE_GYROSCOPE")
+                && overlaySrc.contains("SecurityException")
+                && overlaySrc.contains("submitGyro(")
+                && overlaySrc.contains("HandlerThread(\"ArbedeGyro\"")
+                && overlaySrc.contains("DisplayListener");
+        String gyroSrc = Files.readString(Path.of("GyroAim.java"));
+        assert gyroSrc.contains("MAX_DT_NANOS = 50_000_000L")
+                && gyroSrc.contains("MIN_CUTOFF_HZ")
+                && gyroSrc.contains("SPEED_BETA");
+        String inputHdr = Files.readString(Path.of("arbede_input.h"));
+        assert inputHdr.contains("Java_com_mukocode_arbede_TouchOverlay_submitGyro")
+                && inputHdr.contains("GYRO_MAX_PITCH_PER_FRAME");
+        assert enginePatch.contains("Cvar_Get (\"in_gyroscope\", \"0\", CVAR_ROM)");
+        String verifyPy = Files.readString(Path.of("verify_native.py"));
+        assert verifyPy.contains("\"submitGyro\"");
     }
 
     public static void main(String[] args) throws Exception {
@@ -354,6 +372,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro and catalog checks passed");
     }
 }

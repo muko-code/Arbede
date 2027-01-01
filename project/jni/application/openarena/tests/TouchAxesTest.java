@@ -392,6 +392,109 @@ public final class TouchAxesTest {
         assert !g.sample(a, 50_000_000L, 1, 1, 2);
     }
 
+    private static void gyroscopeSmoothingAndPrecision() {
+        TouchAxes a = screen(1);
+        Sensor sensor = new Sensor();
+        GyroAim g = new GyroAim(sensor);
+        a.config.gyroMode = ALWAYS;
+        g.update(a, true, true, true);
+
+        // 1. Sub-degree 200 Hz (5 ms) float integration stays smooth & accurate without stepping.
+        long t = 1_000_000_000L;
+        assert !g.sample(t, 1, 0.05f, -0.025f, false); // First sample seeds filter, zero jump.
+        float totalYaw = 0f, totalPitch = 0f;
+        for (int i = 0; i < 20; i++) {
+            t += 5_000_000L; // 200 Hz
+            assert g.sample(t, 1, 0.05f, -0.025f, false);
+            assert g.yaw > 0f && g.pitch < 0f;
+            totalYaw += g.yaw;
+            totalPitch += g.pitch;
+        }
+        near(totalYaw, (float)Math.toDegrees(0.05 * 0.1));
+        near(totalPitch, (float)Math.toDegrees(-0.025 * 0.1));
+
+        // 2. Resting MEMS bias (< 0.0015 rad/s) is cleanly suppressed to zero without drifting.
+        g.update(a, true, false, true);
+        g.update(a, true, true, true);
+        t += 500_000_000L;
+        assert !g.sample(t, 1, 0.0012f, -0.0012f, false);
+        t += 5_000_000L;
+        assert !g.sample(t, 1, 0.0012f, -0.0012f, false);
+        near(g.yaw, 0f);
+        near(g.pitch, 0f);
+
+        // 3. Static hand micro-tremor (alternating +/-0.015 rad/s at 200 Hz) is heavily attenuated (>85%).
+        g.update(a, true, false, true);
+        g.update(a, true, true, true);
+        t += 500_000_000L;
+        assert !g.sample(t, 1, 0f, 0f, false);
+        float maxTremorDeg = 0f;
+        float rawTremorDeg = (float)Math.toDegrees(0.015 * 0.005);
+        for (int i = 0; i < 40; i++) {
+            t += 5_000_000L;
+            float sign = (i & 1) == 0 ? 1f : -1f;
+            if (g.sample(t, 1, sign * 0.015f, 0f, false)) {
+                maxTremorDeg = Math.max(maxTremorDeg, Math.abs(g.yaw));
+            }
+        }
+        assert maxTremorDeg < rawTremorDeg * 0.15f : "Expected >85% tremor attenuation, got " + maxTremorDeg;
+
+        // 4. Slow deliberate micro-aim transitions smoothly without deadzone stepping,
+        //    and fast flicks track with near-zero lag (>85% within 15 ms).
+        g.update(a, true, false, true);
+        g.update(a, true, true, true);
+        t += 500_000_000L;
+        assert !g.sample(t, 1, 0f, 0f, false);
+        float prevStep = 0f;
+        for (int i = 1; i <= 10; i++) {
+            t += 5_000_000L;
+            float omega = 0.02f * i; // Gentle ramp 0.02 -> 0.20 rad/s
+            assert g.sample(t, 1, omega, 0f, false);
+            assert g.yaw > prevStep : "Slow ramp must increase monotonically without stepping";
+            prevStep = g.yaw;
+        }
+        // Fast flick: 3.0 rad/s step reaches >85% velocity within 3 samples (15 ms).
+        float flickOut = 0f;
+        for (int i = 0; i < 3; i++) {
+            t += 5_000_000L;
+            assert g.sample(t, 1, 3.0f, 0f, false);
+            flickOut = g.yaw;
+        }
+        float expectedFlick = (float)Math.toDegrees(3.0 * 0.005);
+        assert flickOut > expectedFlick * 0.85f : "Fast flick lagged: " + flickOut + " vs " + expectedFlick;
+
+        // 5. dt cap (75 ms hiccup clamped to 50 ms) and long stall (> 100 ms) dropped cleanly.
+        t += 75_000_000L;
+        assert g.sample(t, 1, 3.0f, 0f, false);
+        assert Math.abs(g.yaw - (float)Math.toDegrees(3.0 * 0.05)) < 0.25f
+                : "75ms gap must be capped to 50ms: " + g.yaw;
+        t += 150_000_000L; // > STALL_DT_NANOS -> reset & zero jump
+        assert !g.sample(t, 1, 3.0f, 0f, false);
+        near(g.yaw, 0f);
+        near(g.pitch, 0f);
+
+        // 6. ROTATION_90 (1) <-> ROTATION_270 (3) flip drops transition frame and keeps exact direction.
+        t += 150_000_000L;
+        assert !g.sample(t, 1, 1.0f, 0.5f, false); // Seed steady velocity in ROTATION_90
+        t += 5_000_000L;
+        assert g.sample(t, 1, 1.0f, 0.5f, false);
+        float yaw90 = g.yaw, pitch90 = g.pitch;
+        t += 5_000_000L;
+        assert !g.sample(t, 3, -1.0f, -0.5f, false); // Flip resets cleanly
+        t += 5_000_000L;
+        assert g.sample(t, 3, -1.0f, -0.5f, false);
+        near(g.yaw, yaw90);
+        near(g.pitch, pitch90);
+
+        // 7. Non-finite sensor values never poison filter state.
+        t += 5_000_000L;
+        assert !g.sample(t, 3, Float.NaN, 0f, false);
+        assert !g.sample(t, 3, 0f, Float.POSITIVE_INFINITY, false);
+        t += 5_000_000L;
+        assert g.sample(t, 3, -1.0f, -0.5f, false);
+        assert Float.isFinite(g.yaw) && Float.isFinite(g.pitch);
+    }
+
     public static void main(String[] args) {
         if (!TouchAxesTest.class.desiredAssertionStatus()) throw new AssertionError("Use -ea");
         joystick();
@@ -405,6 +508,7 @@ public final class TouchAxesTest {
         camera();
         pause();
         gyroscopeAndEditor();
-        System.out.println("HUD controls and preferences passed");
+        gyroscopeSmoothingAndPrecision();
+        System.out.println("HUD controls, 200Hz gyroscope smoothing, and preferences passed");
     }
 }

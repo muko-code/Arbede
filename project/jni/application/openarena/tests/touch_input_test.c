@@ -104,6 +104,57 @@ static void actions(void) {
     catcher = 0;
 }
 
+static void gyroscope(void) {
+    clc.state = CA_ACTIVE;
+    catcher = 0;
+    int game = mode();
+    assert(game & 1);
+    float baseYaw = cl.viewangles[YAW];
+    float basePitch = cl.viewangles[PITCH];
+
+    // Sub-degree 200 Hz samples accumulate losslessly in float without touching stick/buttons.
+    Java_com_mukocode_arbede_TouchOverlay_submit(NULL, NULL, game, 0.5f, 0.0f, -1.25f, 0.75f, TOUCH_FIRE);
+    for (int i = 0; i < 4; i++) {
+        Java_com_mukocode_arbede_TouchOverlay_submitGyro(NULL, NULL, game, 0.0625f, -0.03125f);
+    }
+    // Non-finite samples must be ignored without corrupting accumulation.
+    Java_com_mukocode_arbede_TouchOverlay_submitGyro(NULL, NULL, game, NAN, INFINITY);
+    usercmd_t cmd = frame();
+    assert((cmd.buttons & BUTTON_ATTACK) && cmd.rightmove == 64);
+    assert(fabsf(cl.viewangles[YAW] - (baseYaw - 1.25f + 0.25f)) < 0.0001f);
+    assert(fabsf(cl.viewangles[PITCH] - (basePitch + 0.75f - 0.125f)) < 0.0001f);
+
+    // Consumed gyro deltas do not repeat on the next frame.
+    float afterYaw = cl.viewangles[YAW], afterPitch = cl.viewangles[PITCH];
+    frame();
+    assert(cl.viewangles[YAW] == afterYaw && cl.viewangles[PITCH] == afterPitch);
+
+    // Per-frame burst safety clamps prevent extreme stall jumps from flipping the camera.
+    Java_com_mukocode_arbede_TouchOverlay_submitGyro(NULL, NULL, game, 240.0f, -180.0f);
+    frame();
+    assert(fabsf(cl.viewangles[YAW] - (afterYaw + GYRO_MAX_YAW_PER_FRAME)) < 0.0001f);
+    assert(fabsf(cl.viewangles[PITCH] - (afterPitch - GYRO_MAX_PITCH_PER_FRAME)) < 0.0001f);
+
+    // clear() (pause) and stale generations drop pending gyro deltas cleanly.
+    afterYaw = cl.viewangles[YAW];
+    afterPitch = cl.viewangles[PITCH];
+    Java_com_mukocode_arbede_TouchOverlay_submitGyro(NULL, NULL, game, 10.0f, 5.0f);
+    Java_com_mukocode_arbede_TouchOverlay_clear(NULL, NULL);
+    frame();
+    assert(cl.viewangles[YAW] == afterYaw && cl.viewangles[PITCH] == afterPitch);
+
+    Java_com_mukocode_arbede_TouchOverlay_submitGyro(NULL, NULL, game + 2, 10.0f, 5.0f);
+    frame();
+    assert(cl.viewangles[YAW] == afterYaw && cl.viewangles[PITCH] == afterPitch);
+
+    // TOUCH_PAUSE drops gyro input until resume.
+    press(game, TOUCH_PAUSE);
+    Java_com_mukocode_arbede_TouchOverlay_submitGyro(NULL, NULL, game, 15.0f, 8.0f);
+    frame();
+    assert(cl.viewangles[YAW] == afterYaw && cl.viewangles[PITCH] == afterPitch);
+    catcher = 0;
+}
+
 int main(void) {
     assert(!(mode() & 1));
     clc.state = CA_ACTIVE;
@@ -141,5 +192,6 @@ int main(void) {
     stationary();
     clc.state = CA_ACTIVE;
     actions();
-    puts("Native touch bridge and HUD actions passed");
+    gyroscope();
+    puts("Native touch bridge, float gyro accumulator, and HUD actions passed");
 }
