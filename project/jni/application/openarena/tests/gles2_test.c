@@ -90,6 +90,7 @@ static const GLubyte *glGetString(GLenum name) {
 static void glEnable(GLenum cap) { (void)cap; }
 static void glDisable(GLenum cap) { (void)cap; }
 static void glActiveTexture(GLenum tex) { (void)tex; }
+static void glGetFloatv(GLenum pname, GLfloat *params) { (void)pname; if (params) *params = 0.0f; }
 static void glGenBuffers(GLsizei n, GLuint *bufs) {
 	mgl.genBuffersCalls += n;
 	for (GLsizei i = 0; i < n; i++) bufs[i] = ++mgl.nextId;
@@ -213,6 +214,11 @@ int main(void) {
 	GLES2_LoadIdentity();
 	GLES2_PushMatrix();
 	GLES2_Translatef(10.0f, 20.0f, 30.0f);
+	GLfloat projRead[16], mvRead[16];
+	GLES2_GetFloatv(GL_PROJECTION_MATRIX, projRead);
+	GLES2_GetFloatv(GL_MODELVIEW_MATRIX, mvRead);
+	assert(fabsf(projRead[0] - (2.0f / 640.0f)) < 1e-5f);
+	assert(fabsf(mvRead[12] - 10.0f) < 1e-5f && fabsf(mvRead[14] - 30.0f) < 1e-5f);
 	const GLfloat planeEq[4] = { 0.0f, 0.0f, 1.0f, 5.0f };
 	GLES2_ClipPlane(GL_CLIP_PLANE0, planeEq);
 	GLES2_Enable(GL_CLIP_PLANE0);
