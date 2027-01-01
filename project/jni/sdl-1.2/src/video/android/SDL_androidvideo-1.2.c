@@ -223,6 +223,11 @@ static SDL_VideoDevice *ANDROID_CreateDevice(int devindex)
 	{
 		glLibraryHandle = dlopen("libGLESv3.so", RTLD_LAZY | RTLD_GLOBAL);
 		__android_log_print(ANDROID_LOG_INFO, "libSDL", "Loading libGLESv3.so: %p", glLibraryHandle);
+		if ( !glLibraryHandle )
+		{
+			glLibraryHandle = dlopen("libGLESv2.so", RTLD_LAZY | RTLD_GLOBAL);
+			__android_log_print(ANDROID_LOG_INFO, "libSDL", "Fallback loading libGLESv2.so: %p", glLibraryHandle);
+		}
 	}
 	else if ( SDL_ANDROID_UseGles2 )
 	{
