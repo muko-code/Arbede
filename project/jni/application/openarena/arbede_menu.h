@@ -54,6 +54,22 @@ JNIEXPORT jintArray JNICALL Java_com_mukocode_arbede_TouchOverlay_drainStats(JNI
     return result;
 }
 
+JNIEXPORT jboolean JNICALL Java_com_mukocode_arbede_TouchOverlay_drainStatsInto(JNIEnv *env, jclass type, jintArray dst) {
+    jint out[5];
+    if (!dst || (*env)->GetArrayLength(env, dst) < 5) return JNI_FALSE;
+    pthread_mutex_lock(&menuLock);
+    out[0] = statPendingMatches;
+    out[1] = statPendingWins;
+    out[2] = statPendingScore;
+    out[3] = statPendingDeaths;
+    out[4] = statPendingBest;
+    statPendingMatches = statPendingWins = statPendingScore = statPendingDeaths = statPendingBest = 0;
+    pthread_mutex_unlock(&menuLock);
+    if (!out[0] && !out[1] && !out[2] && !out[3] && !out[4]) return JNI_FALSE;
+    (*env)->SetIntArrayRegion(env, dst, 0, 5, out);
+    return JNI_TRUE;
+}
+
 JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_choose(JNIEnv *env, jclass type,
         jint page, jint action, jbyteArray data) {
     int serial = 0;

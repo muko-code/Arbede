@@ -19,7 +19,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private static native int choose(int page, int action, byte[] data);
     private static native void safeTop(int top);
     private static native boolean hasStats();
-    private static native int[] drainStats();
+    private static native boolean drainStatsInto(int[] out);
     static native byte[] reply(int serial);
 
     int send(int action, String data) {
@@ -34,11 +34,13 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private final SensorManager sensors;
     private final Sensor sensor;
     private final GyroAim gyro = new GyroAim(this);
+    private final int[] statScratch = new int[5];
     private TouchAxes axes;
     private boolean resumed;
     private Dialog panel;
     private final ArenaHud hud = new ArenaHud();
     private volatile int mode;
+    private volatile boolean framePending;
     private int menuId = -1, menuX, menuY;
     private boolean waiting = true;
 
@@ -110,27 +112,35 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     @Override public void onAccuracyChanged(Sensor sensor, int accuracy) {}
 
     @Override public void onSensorChanged(SensorEvent event) {
-        if (getDisplay() == null || generation() != mode) return;
-        if (gyro.sample(axes, event.timestamp, getDisplay().getRotation(), event.values[0], event.values[1]))
+        if ((mode & 1) == 0) return;
+        android.view.Display display = getDisplay();
+        if (display == null || generation() != mode) return;
+        if (gyro.sample(axes, event.timestamp, display.getRotation(), event.values[0], event.values[1]))
             submit(mode, axes.moveX, axes.moveY, gyro.yaw, gyro.pitch, axes.buttons);
     }
 
     // Render thread: notify the UI even when the user's fingers are stationary.
     void frame() {
-        if (generation() != mode || menuPage() != enginePage || hasStats()) post(this);
+        if (!framePending && (generation() != mode || menuPage() != enginePage || hasStats())) {
+            framePending = true;
+            post(this);
+        }
     }
 
     void syncAfterResume() {
         reset();
-        if (MainActivity.ApplicationLibraryLoaded) post(this);
+        if (MainActivity.ApplicationLibraryLoaded && !framePending) {
+            framePending = true;
+            post(this);
+        }
     }
 
     @Override public void run() {
+        framePending = false;
         if (!MainActivity.ApplicationLibraryLoaded) return;
-        int[] delta = drainStats();
-        if (delta != null && delta.length == 5) {
+        if (hasStats() && drainStatsInto(statScratch)) {
             CareerStats.record(activity.getSharedPreferences(CareerStats.PREFS, 0),
-                    delta[0], delta[1], delta[2], delta[3], delta[4]);
+                    statScratch[0], statScratch[1], statScratch[2], statScratch[3], statScratch[4]);
             menu.refreshStats();
         }
         int next = generation();
@@ -178,7 +188,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     void handle(MotionEvent event) {
         if (!MainActivity.ApplicationLibraryLoaded || axes.editing() || !resumed || !hasWindowFocus()) return;
-        run();
+        if (generation() != mode || menuPage() != enginePage || hasStats()) run();
         if (menu.getVisibility() == VISIBLE) return;
         int action = event.getActionMasked();
         if (action == MotionEvent.ACTION_CANCEL) {

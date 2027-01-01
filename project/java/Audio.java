@@ -25,6 +25,7 @@ package net.sourceforge.clonekeenplus;
 import android.os.Handler;
 import android.os.HandlerThread;
 import android.os.SystemClock;
+import android.media.AudioAttributes;
 import android.media.AudioTrack;
 import android.media.AudioManager;
 import android.media.AudioFormat;
@@ -42,6 +43,11 @@ class AudioThread
 	private final HandlerThread control = new HandlerThread("SDL audio control");
 	private final Handler handler;
 	private final GameAudioFocus focus;
+	private final Runnable acquireTask;
+	private final Runnable abandonTask;
+	private final Runnable pauseSurfaceTask;
+	private final Runnable resumeSurfaceTask;
+	private final Runnable updatePlaybackTask = this::updatePlayback;
 	private volatile AudioTrack mAudio;
 	private byte[] mAudioBuffer;
 	private int mVirtualBufSize;
@@ -60,11 +66,21 @@ class AudioThread
 			focused = granted;
 			updatePlayback();
 		});
+		acquireTask = focus::acquire;
+		abandonTask = focus::abandon;
+		pauseSurfaceTask = () -> {
+			surfaceActive = false;
+			updatePlayback();
+		};
+		resumeSurfaceTask = () -> {
+			surfaceActive = true;
+			updatePlayback();
+		};
 	}
 
 	void foreground(boolean active)
 	{
-		handler.post(active ? focus::acquire : focus::abandon);
+		handler.post(active ? acquireTask : abandonTask);
 	}
 
 	void close()
@@ -114,8 +130,9 @@ class AudioThread
 
 					mVirtualBufSize = bufSize;
 
-					if( AudioTrack.getMinBufferSize( rate, channels, encoding ) > bufSize )
-						bufSize = AudioTrack.getMinBufferSize( rate, channels, encoding );
+					int minBuf = AudioTrack.getMinBufferSize( rate, channels, encoding );
+					if( minBuf > bufSize )
+						bufSize = minBuf;
 
 					if(Globals.AudioBufferConfig != 0) {    // application's choice - use minimal buffer
 						bufSize = (int)((float)bufSize * (((float)(Globals.AudioBufferConfig - 1) * 2.5f) + 1.0f));
@@ -123,13 +140,22 @@ class AudioThread
 					}
 					mAudioBuffer = new byte[bufSize];
 
-					mAudio = new AudioTrack(AudioManager.STREAM_MUSIC,
-												rate,
-												channels,
-												encoding,
-												bufSize,
-												AudioTrack.MODE_STREAM );
-					handler.post(this::updatePlayback);
+					AudioAttributes attrs = new AudioAttributes.Builder()
+							.setUsage(AudioAttributes.USAGE_GAME)
+							.setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+							.build();
+					AudioFormat format = new AudioFormat.Builder()
+							.setSampleRate(rate)
+							.setChannelMask(channels)
+							.setEncoding(encoding)
+							.build();
+					mAudio = new AudioTrack.Builder()
+							.setAudioAttributes(attrs)
+							.setAudioFormat(format)
+							.setBufferSizeInBytes(bufSize)
+							.setTransferMode(AudioTrack.MODE_STREAM)
+							.build();
+					handler.post(updatePlaybackTask);
 			}
 			return mVirtualBufSize;
 	}
@@ -157,19 +183,13 @@ class AudioThread
 	
 	public int pauseAudioPlayback()
 	{
-		handler.post(() -> {
-			surfaceActive = false;
-			updatePlayback();
-		});
+		handler.post(pauseSurfaceTask);
 		return 1;
 	}
 
 	public int resumeAudioPlayback()
 	{
-		handler.post(() -> {
-			surfaceActive = true;
-			updatePlayback();
-		});
+		handler.post(resumeSurfaceTask);
 		return 1;
 	}
 

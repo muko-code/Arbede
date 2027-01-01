@@ -93,6 +93,10 @@ jobs:
           "$RUNNER_TEMP/sky_test"
           gcc -std=c11 -Wall -Wextra -Werror -Iengine/code/renderer tests/gles2_test.c -lm -o "$RUNNER_TEMP/gles2_test"
           "$RUNNER_TEMP/gles2_test"
+          awk '/^static pthread_mutex_t sys_clockLock/{p=1} p{print} p && /^}$/ && seen_ms{p=0} /^int Sys_Milliseconds/{seen_ms=1}' engine/code/sys/sys_unix.c > "$RUNNER_TEMP/clock_sys.inc"
+          awk '/^void Sys_SleepMicroseconds/{p=1} p{print} p && /^}$/{p=0}' engine/code/sys/sys_unix.c >> "$RUNNER_TEMP/clock_sys.inc"
+          gcc -std=c11 -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP" tests/timing_memory_test.c -o "$RUNNER_TEMP/timing_memory_test"
+          "$RUNNER_TEMP/timing_memory_test"
           gcc -std=gnu17 -O2 -ffunction-sections -Wl,--gc-sections tests/view_test.c vm/code/qcommon/q_math.c -lm -o "$RUNNER_TEMP/view_test"
           "$RUNNER_TEMP/view_test"
           sh -e ./BuildVM.sh
