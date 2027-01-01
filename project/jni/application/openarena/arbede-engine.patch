@@ -1311,7 +1311,7 @@ index 71d3ccc..4aff0d9 100644
  void CL_JoystickEvent( int axis, int value, int time );
  
 diff --git a/code/renderer/qgl.h b/code/renderer/qgl.h
-index 8832af9..a58bef3 100644
+index 8832af9..1001d43 100644
 --- a/code/renderer/qgl.h
 +++ b/code/renderer/qgl.h
 @@ -26,7 +26,12 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -1328,7 +1328,7 @@ index 8832af9..a58bef3 100644
  #	include <GLES/gl.h>
  #	include <GLES/glext.h>
  #else
-@@ -37,7 +42,48 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -37,7 +42,49 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  #endif
  #endif
  
@@ -1370,6 +1370,7 @@ index 8832af9..a58bef3 100644
 +#define glColorPointer GLES2_ColorPointer
 +#define glTexCoordPointer GLES2_TexCoordPointer
 +#define glDrawArrays GLES2_DrawArrays
++#define glGetFloatv GLES2_GetFloatv
 +#else
 +#define qglActiveTextureARB glActiveTexture
 +#define qglClientActiveTextureARB GLES2_ClientActiveTexture
@@ -1676,10 +1677,10 @@ index cefe06b..25a697e 100644
 +#endif
 diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
 new file mode 100644
-index 0000000..86d80d2
+index 0000000..7d1d53a
 --- /dev/null
 +++ b/code/renderer/tr_gles2.c
-@@ -0,0 +1,1240 @@
+@@ -0,0 +1,1255 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2367,6 +2368,21 @@ index 0000000..86d80d2
 +	g2.mvpDirty = 1;
 +}
 +
++void GLES2_GetFloatv( GLenum pname, GLfloat *params ) {
++	if ( !params ) {
++		return;
++	}
++	if ( pname == GL_PROJECTION_MATRIX ) {
++		memcpy( params, g2.projStack[g2.projTop], 16 * sizeof( GLfloat ) );
++		return;
++	}
++	if ( pname == GL_MODELVIEW_MATRIX ) {
++		memcpy( params, g2.mvStack[g2.mvTop], 16 * sizeof( GLfloat ) );
++		return;
++	}
++	glGetFloatv( pname, params );
++}
++
 +void GLES2_ClipPlane( GLenum plane, const GLfloat *eq ) {
 +	const GLfloat *mv;
 +	if ( plane != GL_CLIP_PLANE0 || !eq ) {
@@ -2922,10 +2938,10 @@ index 0000000..86d80d2
 +#endif /* USE_GLES2 */
 diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
 new file mode 100644
-index 0000000..a4e6b55
+index 0000000..4cd0ddb
 --- /dev/null
 +++ b/code/renderer/tr_gles2.h
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,143 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2963,6 +2979,12 @@ index 0000000..a4e6b55
 +#endif
 +#ifndef GL_PROJECTION
 +#define GL_PROJECTION               0x1701
++#endif
++#ifndef GL_MODELVIEW_MATRIX
++#define GL_MODELVIEW_MATRIX         0x0BA6
++#endif
++#ifndef GL_PROJECTION_MATRIX
++#define GL_PROJECTION_MATRIX        0x0BA7
 +#endif
 +#ifndef GL_ALPHA_TEST
 +#define GL_ALPHA_TEST               0x0BC0
@@ -3029,6 +3051,7 @@ index 0000000..a4e6b55
 +void GLES2_PopMatrix( void );
 +void GLES2_Ortho( GLfloat left, GLfloat right, GLfloat bottom, GLfloat top, GLfloat zNear, GLfloat zFar );
 +void GLES2_Translatef( GLfloat x, GLfloat y, GLfloat z );
++void GLES2_GetFloatv( GLenum pname, GLfloat *params );
 +void GLES2_ClipPlane( GLenum plane, const GLfloat *equation );
 +void GLES2_AlphaFunc( GLenum func, GLclampf ref );
 +void GLES2_TexEnvf( GLenum target, GLenum pname, GLfloat param );
