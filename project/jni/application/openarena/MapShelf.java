@@ -17,8 +17,8 @@ import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.ViewOutlineProvider;
-import android.widget.BaseAdapter;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.TextView;
 
@@ -28,13 +28,14 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Consumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 import static android.view.ViewGroup.LayoutParams.*;
 
-/** Spacious 3-column 16:9 map card grid shared by Normal, Creative, Tier, and Host screens. */
-final class MapShelf extends BaseAdapter {
+/** Horizontal-scrolling 3-row compact map carousel shared by Normal, Creative, Tier, and Host screens. */
+final class MapShelf {
     static final class Item {
         final String map;
         final String title;
@@ -56,21 +57,52 @@ final class MapShelf extends BaseAdapter {
     private final TacticalPanel panel;
     private final ArenaCatalog catalog;
     private final List<Item> items = new ArrayList<>();
+    private final List<Card> cards = new ArrayList<>();
+    private final HorizontalScrollView scroller;
+    private final GridPlane plane;
+    private final TextView emptyView;
+    private Consumer<Item> onPick;
     private String selectedMap;
-    private final LruCache<String, Bitmap> cache = new LruCache<String, Bitmap>(8 * 1024 * 1024) {
-        @Override protected int sizeOf(String id, Bitmap bitmap) { return bitmap.getByteCount(); }
-    };
+    private final LruCache<String, Bitmap> cache;
 
-    MapShelf(TacticalPanel panel, ArenaCatalog catalog) {
+    MapShelf(TacticalPanel panel, ArenaCatalog catalog, LruCache<String, Bitmap> cache) {
         this.panel = panel;
         this.catalog = catalog;
+        this.cache = cache;
+        this.scroller = new HorizontalScrollView(panel.getContext()) {
+            @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+                int w = MeasureSpec.getSize(widthMeasureSpec);
+                int h = MeasureSpec.getSize(heightMeasureSpec);
+                plane.updateViewport(w, h);
+                super.onMeasure(widthMeasureSpec, heightMeasureSpec);
+            }
+        };
+        scroller.setHorizontalScrollBarEnabled(false);
+        scroller.setOverScrollMode(View.OVER_SCROLL_IF_CONTENT_SCROLLS);
+        scroller.setFillViewport(true);
+        this.plane = new GridPlane();
+        scroller.addView(plane, new FrameLayout.LayoutParams(WRAP_CONTENT, MATCH_PARENT));
+
+        emptyView = new TextView(panel.getContext());
+        emptyView.setText(panel.text(R.string.arb_no_maps));
+        emptyView.setTextColor(TacticalPanel.MUTED);
+        emptyView.setTextSize(13);
+        emptyView.setGravity(Gravity.CENTER);
+        emptyView.setVisibility(View.GONE);
     }
 
-    String selected() { return selectedMap; }
+    View createView(Consumer<Item> listener) {
+        this.onPick = listener;
+        FrameLayout box = new FrameLayout(panel.getContext());
+        box.addView(scroller, MATCH_PARENT, MATCH_PARENT);
+        box.addView(emptyView, MATCH_PARENT, MATCH_PARENT);
+        rebuild();
+        return box;
+    }
 
     void select(String map) {
         selectedMap = map;
-        notifyDataSetChanged();
+        for (Card card : cards) card.updateSelection();
     }
 
     /** Populate with all unlocked maps matching the mode filter (-1 = all). */
@@ -82,7 +114,7 @@ final class MapShelf extends BaseAdapter {
         boolean found = false;
         for (Item item : items) if (item.map.equals(selectedMap)) { found = true; break; }
         if (!found) selectedMap = items.isEmpty() ? null : items.get(0).map;
-        notifyDataSetChanged();
+        rebuild();
         return selectedMap;
     }
 
@@ -112,13 +144,94 @@ final class MapShelf extends BaseAdapter {
         }
         ArenaCatalog.TierArena active = chosen != null ? chosen : fallback;
         selectedMap = active == null ? null : active.map;
-        notifyDataSetChanged();
+        rebuild();
         return active;
     }
 
-    @Override public int getCount() { return items.size(); }
-    @Override public Item getItem(int position) { return items.get(position); }
-    @Override public long getItemId(int position) { return position; }
+    private void rebuild() {
+        plane.removeAllViews();
+        cards.clear();
+        emptyView.setVisibility(items.isEmpty() ? View.VISIBLE : View.GONE);
+        scroller.setVisibility(items.isEmpty() ? View.GONE : View.VISIBLE);
+        for (Item item : items) {
+            Card card = new Card();
+            card.bind(item);
+            card.setOnClickListener(v -> {
+                if (onPick != null) onPick.accept(item);
+            });
+            cards.add(card);
+            plane.addView(card);
+        }
+        plane.requestLayout();
+        scrollToSelected();
+    }
+
+    private void scrollToSelected() {
+        if (selectedMap == null) return;
+        int selectedIndex = -1;
+        for (int i = 0; i < items.size(); i++) {
+            if (items.get(i).map.equals(selectedMap)) { selectedIndex = i; break; }
+        }
+        if (selectedIndex < 0) return;
+        final int col = selectedIndex / ArenaCatalog.ROWS;
+        scroller.post(() -> {
+            ArenaCatalog.GridMetrics m = plane.metrics;
+            if (m == null || col < m.visibleCols) return;
+            int targetX = Math.max(0, m.hPad + col * (m.cardW + m.hGap) - m.hPad);
+            scroller.scrollTo(targetX, 0);
+        });
+    }
+
+    /** Lays out cards column-major across exactly 3 horizontal rows, guaranteed never to clip vertically. */
+    private final class GridPlane extends ViewGroup {
+        private int viewportW, viewportH;
+        ArenaCatalog.GridMetrics metrics;
+
+        GridPlane() {
+            super(panel.getContext());
+        }
+
+        void updateViewport(int w, int h) {
+            if (w <= 0 || h <= 0) return;
+            viewportW = w;
+            viewportH = h;
+        }
+
+        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
+            int availH = viewportH > 0 ? viewportH : MeasureSpec.getSize(heightMeasureSpec);
+            int availW = viewportW > 0 ? viewportW : MeasureSpec.getSize(widthMeasureSpec);
+            if (availH <= 0) availH = panel.dp(210);
+            if (availW <= 0) availW = panel.dp(600);
+
+            int hPad = panel.dp(12);
+            int vPad = panel.dp(4);
+            int hGap = panel.dp(7);
+            int vGap = panel.dp(6);
+            metrics = ArenaCatalog.GridMetrics.compute(availW, availH, hPad, vPad, hGap, vGap, getChildCount());
+
+            int cwSpec = MeasureSpec.makeMeasureSpec(metrics.cardW, MeasureSpec.EXACTLY);
+            int chSpec = MeasureSpec.makeMeasureSpec(metrics.cardH, MeasureSpec.EXACTLY);
+            for (int i = 0; i < getChildCount(); i++) {
+                getChildAt(i).measure(cwSpec, chSpec);
+            }
+            setMeasuredDimension(metrics.totalW, availH);
+        }
+
+        @Override protected void onLayout(boolean changed, int l, int t, int r, int b) {
+            if (metrics == null) return;
+            int count = getChildCount();
+            int availH = b - t;
+            int gridH = metrics.rows * metrics.cardH + (metrics.rows - 1) * metrics.vGap;
+            int startY = Math.max(metrics.vPad, (availH - gridH) / 2);
+            for (int i = 0; i < count; i++) {
+                int col = i / metrics.rows;
+                int row = i % metrics.rows;
+                int x = metrics.hPad + col * (metrics.cardW + metrics.hGap);
+                int y = startY + row * (metrics.cardH + metrics.vGap);
+                getChildAt(i).layout(x, y, x + metrics.cardW, y + metrics.cardH);
+            }
+        }
+    }
 
     private final class FrameOverlay extends Drawable {
         private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -129,17 +242,17 @@ final class MapShelf extends BaseAdapter {
             Rect b = getBounds();
             float stroke = selected ? panel.dp(2) : panel.dp(1);
             float half = stroke * 0.5f;
-            float r = panel.dp(8);
+            float r = panel.dp(6);
             rect.set(b.left + half, b.top + half, b.right - half, b.bottom - half);
             paint.setStyle(Paint.Style.STROKE);
             if (selected) {
-                paint.setColor(0x44e88a2e);
+                paint.setColor(0x55e88a2e);
                 paint.setStrokeWidth(panel.dp(4));
                 c.drawRoundRect(rect, r, r, paint);
                 paint.setColor(TacticalPanel.AMBER);
                 paint.setStrokeWidth(stroke);
             } else {
-                paint.setColor(locked ? 0x33c8cfd8 : 0x77c8cfd8);
+                paint.setColor(locked ? 0x33c8cfd8 : 0x66c8cfd8);
                 paint.setStrokeWidth(stroke);
             }
             c.drawRoundRect(rect, r, r, paint);
@@ -157,10 +270,11 @@ final class MapShelf extends BaseAdapter {
         final TextView caption = new TextView(panel.getContext());
         final FrameOverlay frame = new FrameOverlay();
         volatile String id;
+        Item bound;
 
         Card() {
             super(panel.getContext());
-            int radius = panel.dp(8);
+            int radius = panel.dp(6);
             setClipToOutline(true);
             setOutlineProvider(new ViewOutlineProvider() {
                 @Override public void getOutline(View view, Outline outline) {
@@ -175,42 +289,43 @@ final class MapShelf extends BaseAdapter {
             lockScrim.setVisibility(GONE);
             addView(lockScrim, MATCH_PARENT, MATCH_PARENT);
 
-            badge.setTextSize(10);
+            badge.setTextSize(9);
             badge.setTypeface(Typeface.DEFAULT_BOLD);
-            badge.setPadding(panel.dp(8), panel.dp(3), panel.dp(8), panel.dp(3));
+            badge.setPadding(panel.dp(5), panel.dp(2), panel.dp(5), panel.dp(2));
             badge.setVisibility(GONE);
             LayoutParams badgeLp = new LayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity.TOP | Gravity.END);
-            badgeLp.setMargins(panel.dp(6), panel.dp(6), panel.dp(6), panel.dp(6));
+            badgeLp.setMargins(panel.dp(4), panel.dp(4), panel.dp(4), panel.dp(4));
             addView(badge, badgeLp);
 
             caption.setGravity(Gravity.CENTER);
             caption.setTypeface(Typeface.DEFAULT_BOLD);
-            caption.setTextSize(12);
-            caption.setLetterSpacing(0.04f);
+            caption.setTextSize(10.5f);
+            caption.setLetterSpacing(0.03f);
             caption.setSingleLine(true);
             caption.setEllipsize(TextUtils.TruncateAt.END);
-            caption.setBackgroundColor(0xcc12151a);
-            caption.setPadding(panel.dp(8), panel.dp(6), panel.dp(8), panel.dp(6));
+            caption.setBackgroundColor(0xc812151a);
+            caption.setPadding(panel.dp(5), panel.dp(3), panel.dp(5), panel.dp(3));
             addView(caption, new LayoutParams(MATCH_PARENT, WRAP_CONTENT, Gravity.BOTTOM));
 
             setForeground(frame);
         }
 
-        @Override protected void onMeasure(int widthMeasureSpec, int heightMeasureSpec) {
-            int w = MeasureSpec.getSize(widthMeasureSpec);
-            int h = Math.max(panel.dp(72), Math.round(w * 9f / 16f));
-            super.onMeasure(widthMeasureSpec, MeasureSpec.makeMeasureSpec(h, MeasureSpec.EXACTLY));
+        void updateSelection() {
+            if (bound == null) return;
+            boolean active = !bound.locked && bound.map.equals(selectedMap);
+            frame.selected = active;
+            frame.locked = bound.locked;
+            frame.invalidateSelf();
+            caption.setTextColor(bound.locked ? TacticalPanel.MUTED
+                    : active ? TacticalPanel.AMBER : TacticalPanel.TEXT);
         }
 
         void bind(Item item) {
+            bound = item;
             id = item.map;
-            boolean active = !item.locked && item.map.equals(selectedMap);
-            frame.selected = active;
-            frame.locked = item.locked;
-            frame.invalidateSelf();
             lockScrim.setVisibility(item.locked ? VISIBLE : GONE);
-            caption.setTextColor(item.locked ? TacticalPanel.MUTED : active ? TacticalPanel.TEXT : 0xffe4e8ee);
             caption.setText(item.title);
+            updateSelection();
             if (item.badge != null) {
                 badge.setVisibility(VISIBLE);
                 badge.setText(item.badge);
@@ -243,12 +358,6 @@ final class MapShelf extends BaseAdapter {
         }
     }
 
-    @Override public View getView(int position, View recycled, ViewGroup parent) {
-        Card card = recycled == null ? new Card() : (Card) recycled;
-        card.bind(getItem(position));
-        return card;
-    }
-
     private static Bitmap decode(ArenaCatalog.Shot shot) throws IOException {
         try (ZipFile archive = new ZipFile(shot.pack)) {
             ZipEntry entry = archive.getEntry(shot.entry);
@@ -266,7 +375,7 @@ final class MapShelf extends BaseAdapter {
                 options.inJustDecodeBounds = false;
                 options.inPreferredConfig = Bitmap.Config.RGB_565;
                 options.inSampleSize = 1;
-                while (side / options.inSampleSize > 512) options.inSampleSize *= 2;
+                while (side / options.inSampleSize > 320) options.inSampleSize *= 2;
                 try (InputStream jpg = archive.getInputStream(entry)) {
                     return BitmapFactory.decodeStream(jpg, null, options);
                 }

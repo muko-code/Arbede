@@ -48,11 +48,30 @@ public final class StartupTest {
                 entry(zip, "models/players/robot/lower.md3", "");
             }
             ArenaCatalog live = ArenaCatalog.read(dir.toFile());
-            // 3-column map grid filtering checks (All, FFA, Team, CTF).
-            assert ArenaCatalog.COLUMNS == 3 && live.shelf(-1).size() == 10;
+            // 3-row horizontal map carousel filtering and geometry checks (16:9 & 20:9).
+            assert ArenaCatalog.ROWS == 3 && live.shelf(-1).size() == 10;
             assert live.shelf(0).size() == 8;
             assert live.shelf(3).equals(java.util.List.of("arena1"));
             assert live.shelf(4).equals(java.util.List.of("ctf1"));
+            int[][] viewports = {
+                    {1136, 400, 2}, // 16:9 compact (568x320dp @ 2x)
+                    {1920, 720, 3}, // 16:9 standard (640x360dp @ 3x)
+                    {2400, 720, 3}, // 20:9 standard (800x360dp @ 3x)
+                    {2516, 798, 3}  // 20:9 large (915x412dp @ ~2.75x)
+            };
+            for (int[] vp : viewports) {
+                int w = vp[0], h = vp[1], d = vp[2];
+                ArenaCatalog.GridMetrics m = ArenaCatalog.GridMetrics.compute(
+                        w, h, 12 * d, 4 * d, 7 * d, 6 * d, 30);
+                assert m.rows == 3 && m.columns == 10;
+                assert m.totalH <= h : "3 rows must fit without vertical clipping";
+                assert m.cardH >= 50 * d && m.cardW > m.cardH;
+                assert m.totalW > w : "Carousel must scroll horizontally when maps overflow";
+                assert m.peekPx >= 12 * d && m.peekPx < m.cardW
+                        : "Next column must peek cleanly from the right edge (" + m.peekPx + "px)";
+            }
+            ArenaCatalog.GridMetrics few = ArenaCatalog.GridMetrics.compute(1920, 720, 36, 12, 21, 18, 4);
+            assert few.rows == 3 && few.columns == 2 && few.totalH <= 720 && few.peekPx == 0;
             assert live.displayName("arena1").equals("ARENA ONE");
             assert live.displayName("ctf1").equals("SPACE CTF");
             assert live.displayName("unlisted").equals("UNLISTED");
