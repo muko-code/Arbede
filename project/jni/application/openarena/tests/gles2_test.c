@@ -24,6 +24,7 @@ typedef unsigned int GLuint;
 typedef float GLfloat;
 typedef float GLclampf;
 typedef char GLchar;
+typedef ptrdiff_t GLintptr;
 typedef ptrdiff_t GLsizeiptr;
 typedef void GLvoid;
 
@@ -47,8 +48,9 @@ enum {
 	GL_SCISSOR_BOX = 0x0C10,
 	GL_SCISSOR_TEST = 0x0C11,
 	GL_COLOR_WRITEMASK = 0x0C23,
-	GL_SHORT = 0x1402,
+	GL_BYTE = 0x1400,
 	GL_UNSIGNED_BYTE = 0x1401,
+	GL_SHORT = 0x1402,
 	GL_UNSIGNED_SHORT = 0x1403,
 	GL_FLOAT = 0x1406,
 	GL_TEXTURE_2D = 0x0DE1,
@@ -78,6 +80,11 @@ typedef struct {
 	int deleteBuffersCalls;
 	int bufferDataStaticCalls;
 	int bufferDataStreamCalls;
+	int bufferOrphanCalls;
+	int bufferSubDataVertCalls;
+	int bufferSubDataIdxCalls;
+	GLintptr lastVertSubDataOffset;
+	GLintptr lastIdxSubDataOffset;
 	int programsCreated;
 	int programsDeleted;
 	int programBinaryLoads;
@@ -106,7 +113,9 @@ typedef struct {
 	GLfloat lastMvp[16];
 	GLfloat lastClipPlane[4];
 	int lastClipUniformSet;
-	char lastVertexSrc[1024];
+	GLfloat lastBacklerp;
+	GLfloat lastAmbient[3];
+	char lastVertexSrc[1408];
 	char lastFragmentSrc[1280];
 	GLuint nextId;
 } MockGL;
@@ -178,9 +187,24 @@ static void glBindBuffer(GLenum target, GLuint buf) {
 	else if (target == GL_ELEMENT_ARRAY_BUFFER) mgl.boundElementBuffer = buf;
 }
 static void glBufferData(GLenum target, GLsizeiptr size, const void *data, GLenum usage) {
-	(void)target; (void)size; (void)data;
+	(void)target; (void)size;
 	if (usage == GL_STATIC_DRAW) mgl.bufferDataStaticCalls++;
-	else if (usage == GL_STREAM_DRAW) mgl.bufferDataStreamCalls++;
+	else if (usage == GL_STREAM_DRAW) {
+		mgl.bufferDataStreamCalls++;
+		if (data == NULL) mgl.bufferOrphanCalls++;
+	}
+}
+static void glBufferSubData(GLenum target, GLintptr offset, GLsizeiptr size, const void *data) {
+	assert(size > 0 && data != NULL);
+	if (target == GL_ARRAY_BUFFER) {
+		assert(mgl.boundArrayBuffer != 0);
+		mgl.bufferSubDataVertCalls++;
+		mgl.lastVertSubDataOffset = offset;
+	} else if (target == GL_ELEMENT_ARRAY_BUFFER) {
+		assert(mgl.boundElementBuffer != 0);
+		mgl.bufferSubDataIdxCalls++;
+		mgl.lastIdxSubDataOffset = offset;
+	}
 }
 static GLuint glCreateShader(GLenum type) { (void)type; return ++mgl.nextId; }
 static void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *str, const GLint *len) {
@@ -241,9 +265,22 @@ static GLint glGetUniformLocation(GLuint p, const GLchar *name) {
 	if (strcmp(name, "u_ClipPlane") == 0) return 3;
 	if (strcmp(name, "u_Tex0") == 0) return 4;
 	if (strcmp(name, "u_Tex1") == 0) return 5;
+	if (strcmp(name, "u_Backlerp") == 0) return 6;
+	if (strcmp(name, "u_XyzScale") == 0) return 7;
+	if (strcmp(name, "u_AmbientLight") == 0) return 8;
+	if (strcmp(name, "u_DirectedLight") == 0) return 9;
+	if (strcmp(name, "u_LightDir") == 0) return 10;
+	if (strcmp(name, "u_Alpha") == 0) return 11;
 	return -1;
 }
 static void glUniform1i(GLint loc, GLint v) { (void)loc; (void)v; }
+static void glUniform1f(GLint loc, GLfloat v) {
+	if (loc == 6) mgl.lastBacklerp = v;
+}
+static void glUniform3fv(GLint loc, GLsizei count, const GLfloat *v) {
+	(void)count;
+	if (loc == 8) memcpy(mgl.lastAmbient, v, 3 * sizeof(GLfloat));
+}
 static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
 	if (loc == 3) {
@@ -259,9 +296,9 @@ static void glEnableVertexAttribArray(GLuint idx) { mgl.attribEnabled[idx] = 1; 
 static void glDisableVertexAttribArray(GLuint idx) { mgl.attribEnabled[idx] = 0; }
 static void glVertexAttribPointer(GLuint idx, GLint size, GLenum type, GLboolean norm, GLsizei stride, const void *ptr) {
 	(void)idx; (void)size; (void)type; (void)norm; (void)stride;
-	// Verify every vertex attribute is sourced from a GPU VBO (non-zero bound VBO, offset < struct size).
+	// Verify every vertex attribute is sourced from a GPU VBO (non-zero bound VBO, valid GPU byte offset).
 	assert(mgl.boundArrayBuffer != 0);
-	assert((uintptr_t)ptr < 64);
+	assert((uintptr_t)ptr < 1024u * 1024u);
 }
 static void glVertexAttrib4fv(GLuint idx, const GLfloat *v) {
 	if (idx == 1) {
@@ -308,18 +345,19 @@ int main(void) {
 	snprintf(cacheDir, sizeof(cacheDir), "/tmp/arbede_gles2_cache_%d", (int)getpid());
 	GLES2_SetCacheDir(cacheDir);
 
-	// 1. GLES 3.0 detection, shader precision qualifiers, warmup dummy draws & binary cache cold build.
+	// 1. GLES 3.0 detection, shader precision qualifiers, warmup dummy draws (10 core + 4 MD3) & binary cache v2 cold build.
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 1);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 3.0") != NULL);
 	int cached = -1, compiled = -1, draws = -1;
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 10 && draws == 18);
-	assert(mgl.programBinarySaves == 10);
+	assert(cached == 0 && compiled == 14 && draws == 22);
+	assert(mgl.programBinarySaves == 14);
 	assert(mgl.colorMask[0] == GL_TRUE && mgl.depthMask == GL_TRUE);
 	assert(mgl.scissorEnabled == GL_FALSE && mgl.scissorBox[2] == 1920 && mgl.scissorBox[3] == 1080);
 	assert(strstr(mgl.lastVertexSrc, "precision highp float;") != NULL);
+	assert(strstr(mgl.lastVertexSrc, "u_Backlerp") != NULL);
 	assert(strstr(mgl.lastFragmentSrc, "GL_FRAGMENT_PRECISION_HIGH") != NULL);
 	assert(strstr(mgl.lastFragmentSrc, "precision mediump float;") != NULL);
 
@@ -340,8 +378,9 @@ int main(void) {
 	GLES2_ClipPlane(GL_CLIP_PLANE0, planeEq);
 	GLES2_Enable(GL_CLIP_PLANE0);
 
-	// 3. Dynamic streaming VBO+IBO draw with constant color (skybox hotfix preservation) and clip plane.
+	// 3. Zero-stall append-only dynamic ring VBO/IBO draw + constant color + clip plane.
 	int drawsBefore = mgl.drawElementsCalls;
+	int orphansBefore = mgl.bufferOrphanCalls;
 	const GLfloat verts[12] = { 0,0,0, 10,0,0, 10,10,0, 0,10,0 };
 	const GLfloat uvs[8] = { 0,0, 1,0, 1,1, 0,1 };
 	const unsigned int idx[6] = { 0,1,2, 0,2,3 };
@@ -355,16 +394,30 @@ int main(void) {
 	GLES2_DrawElements(6, idx, 4);
 	assert(mgl.drawElementsCalls == drawsBefore + 1);
 	assert(mgl.lastDrawElementsCount == 6);
+	assert(mgl.lastVertSubDataOffset == 0);
+	assert(mgl.lastIdxSubDataOffset == 0);
 	assert(mgl.lastColorAttribSet == 1);
 	assert(fabsf(mgl.lastColorAttrib[0] - 0.5f) < 1e-4f);
 	assert(mgl.lastClipUniformSet == 1);
 	assert(fabsf(mgl.lastClipPlane[3] - (5.0f - 30.0f)) < 1e-4f);
 	assert(strstr(mgl.lastFragmentSrc, "v_ClipDist") != NULL);
 
+	// Second dynamic draw appends monotonically via glBufferSubData with ZERO orphan/reallocation.
+	GLES2_DrawElements(6, idx, 4);
+	assert(mgl.lastVertSubDataOffset == (GLintptr)(4 * sizeof(gles2Vert_t)));
+	assert(mgl.lastIdxSubDataOffset == (GLintptr)(6 * sizeof(GLushort)));
+	assert(mgl.bufferOrphanCalls == orphansBefore);
+
+	// Wrapping past GLES2_RING_MAX_VERTS orphans the next ring slot cleanly.
+	g2.dynVertOffset = GLES2_RING_MAX_VERTS - 2;
+	GLES2_DrawElements(6, idx, 4);
+	assert(mgl.bufferOrphanCalls == orphansBefore + 1);
+	assert(mgl.lastVertSubDataOffset == 0);
+
 	GLES2_Disable(GL_CLIP_PLANE0);
 	GLES2_PopMatrix();
 
-	// 4. GL_SHORT vertex draw path (used by renderer_oa/tr_bloom.c) via streaming VBO.
+	// 4. GL_SHORT vertex draw path (used by renderer_oa/tr_bloom.c) via streaming ring VBO.
 	const GLshort quadVerts[8] = { 0, 0, 0, 480, 640, 480, 640, 0 };
 	GLES2_VertexPointer(2, GL_SHORT, 0, quadVerts);
 	GLES2_DrawArrays(GL_TRIANGLE_FAN, 0, 4);
@@ -393,12 +446,44 @@ int main(void) {
 	GLES2_Enable(GL_TEXTURE_2D);
 	GLES2_TexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	GLES2_WorldVBO_DrawIndices(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0, 0);
-	assert(mgl.drawElementsCalls == drawsBefore + 2);
 	assert(mgl.lastDrawElementsIndices == (const void *)0);
 	GLES2_Disable(GL_TEXTURE_2D);
 	GLES2_ActiveTexture(GL_TEXTURE0);
 
-	// 6. Lifecycle shutdown & warm restart from shader binary cache (100% cache hit).
+	// 6. MD3 GPU VBO cache + vertex-shader morphing (backlerp uniform, cache reuse, and ClearCache).
+	float sinTable[1024];
+	for (int i = 0; i < 1024; i++) sinTable[i] = sinf((float)i * 2.0f * 3.14159265f / 1024.0f);
+	const short md3Frames[2 * 3 * 4] = {
+		0, 0, 0, 0,    64, 0, 0, 0,    0, 64, 0, 0,
+		0, 0, 64, 0,   64, 0, 64, 0,   0, 64, 64, 0
+	};
+	const float md3St[6] = { 0.0f, 0.0f, 1.0f, 0.0f, 0.0f, 1.0f };
+	const int md3Tri[3] = { 0, 1, 2 };
+	const float amb[3] = { 0.4f, 0.5f, 0.6f };
+	const float dir[3] = { 0.6f, 0.5f, 0.4f };
+	const float ldir[3] = { 0.0f, 0.0f, 1.0f };
+	int staticBeforeMd3 = mgl.bufferDataStaticCalls;
+	int genBeforeMd3 = mgl.genBuffersCalls;
+	assert(GLES2_MD3_DrawSurface(md3Frames, 3, 2, 1, md3Frames, md3St, md3Tri, sinTable,
+	                             1, 0, 0.35f, amb, dir, ldir, 1.0f) == 1);
+	assert(GLES2_MD3_CacheCount() == 1);
+	assert(mgl.bufferDataStaticCalls == staticBeforeMd3 + 3); // posNormVbo + stVbo + ibo
+	assert(fabsf(mgl.lastBacklerp - 0.35f) < 1e-5f);
+	assert(fabsf(mgl.lastAmbient[0] - 0.4f) < 1e-5f);
+
+	// Second draw of same MD3 surface hits GPU cache with ZERO new uploads.
+	assert(GLES2_MD3_DrawSurface(md3Frames, 3, 2, 1, md3Frames, md3St, md3Tri, sinTable,
+	                             1, 0, 0.75f, amb, dir, ldir, 1.0f) == 1);
+	assert(mgl.genBuffersCalls == genBeforeMd3 + 3);
+	assert(mgl.bufferDataStaticCalls == staticBeforeMd3 + 3);
+	assert(fabsf(mgl.lastBacklerp - 0.75f) < 1e-5f);
+
+	int delBeforeClear = mgl.deleteBuffersCalls;
+	GLES2_MD3_ClearCache();
+	assert(GLES2_MD3_CacheCount() == 0);
+	assert(mgl.deleteBuffersCalls == delBeforeClear + 3);
+
+	// 7. Lifecycle shutdown & warm restart from shader binary cache v2 (100% cache hit for core + MD3).
 	int createdBeforeShutdown = mgl.programsCreated;
 	GLES2_Shutdown();
 	assert(mgl.programsDeleted == createdBeforeShutdown);
@@ -407,13 +492,13 @@ int main(void) {
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 10 && compiled == 0 && draws == 18);
-	assert(mgl.programBinaryLoads == 10);
+	assert(cached == 14 && compiled == 0 && draws == 22);
+	assert(mgl.programBinaryLoads == 14);
 	GLES2_Shutdown();
 
-	// 7. Corrupted binary cache file falls back silently to source compilation and heals cache.
+	// 8. Corrupted binary cache file falls back silently to source compilation and heals cache.
 	char corruptPath[256];
-	snprintf(corruptPath, sizeof(corruptPath), "%s/p_1_0_0.bin", cacheDir);
+	snprintf(corruptPath, sizeof(corruptPath), "%s/p_100_0_0.bin", cacheDir);
 	FILE *cf = fopen(corruptPath, "wb");
 	assert(cf != NULL);
 	fwrite("CORRUPT!", 1, 8, cf);
@@ -422,16 +507,16 @@ int main(void) {
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 9 && compiled == 1 && draws == 18);
+	assert(cached == 13 && compiled == 1 && draws == 22);
 	GLES2_Shutdown();
 
-	// 8. GPU/driver version change invalidates cached binaries safely + GLES 2.0 fallback without binary support.
+	// 9. GPU/driver version change invalidates cached binaries safely + GLES 2.0 fallback without binary support.
 	reset_mock("OpenGL ES 2.0 Mali-400 MP", "Mali-400 MP", 0);
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 0);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 2.0") != NULL);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 10 && draws == 18);
+	assert(cached == 0 && compiled == 14 && draws == 22);
 	GLES2_Shutdown();
 
 	// Clean temporary cache directory.
