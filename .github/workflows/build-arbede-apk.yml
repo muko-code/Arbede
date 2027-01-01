@@ -176,31 +176,58 @@ jobs:
           grep -F "package: name='com.mukocode.arbede' versionCode='1' versionName='1.0'" <<< "$badging"
           grep -Fx "application-label:'MeydanArbedesi'" <<< "$badging"
           grep -F "launchable-activity: name='com.mukocode.arbede.MainActivity'" <<< "$badging"
-          # Resolve the actual launcher resources, including paths renamed by AAPT.
-          # Compare decoded pixels since PNG compression can change during packaging.
+          # Verify Adaptive Icon XML and pixel-exact mdpi..xxxhdpi PNGs via aapt2 dump resources
+          # (works cleanly even when AGP shortens res/ filenames to res/XX.png / res/BW.xml).
           icons=project/jni/application/openarena/res
-          for spec in 160:mdpi 240:hdpi 320:xhdpi 480:xxhdpi 640:xxxhdpi; do
-            dpi=${spec%:*}
-            density=${spec#*:}
-            path=$(sed -n "s/^application-icon-$dpi:'\([^']*\)'$/\1/p" <<< "$badging")
-            if [[ -z "$path" ]] ||
-               ! unzip -p Arbede.apk "$path" > "$RUNNER_TEMP/launcher.png" ||
-               ! compare -metric AE "$icons/mipmap-$density/ic_launcher.png" "$RUNNER_TEMP/launcher.png" null: 2>"$RUNNER_TEMP/icon-diff.txt"; then
-              cat "$RUNNER_TEMP/icon-diff.txt" 2>/dev/null || true
-              echo
-              echo "::error::Missing or incorrect MeydanArbedesi launcher icon for $density ($path)"
-              exit 1
-            fi
-          done
           adaptive=$(sed -n "s/^application-icon-65534:'\([^']*\)'$/\1/p" <<< "$sdk")
-          if [[ -z "$adaptive" ]]; then
-            echo "::error::Missing Adaptive Icon XML (application-icon-65534)"
+          if [[ -z "$adaptive" || "$adaptive" != *.xml ]]; then
+            echo "::error::Missing Adaptive Icon XML (application-icon-65534=$adaptive)"
             exit 1
           fi
-          res_dump=$("$aapt2" dump resources Arbede.apk)
-          grep -q 'mipmap/ic_launcher_foreground' <<< "$res_dump"
-          grep -q 'mipmap/ic_launcher_round' <<< "$res_dump"
-          grep -q 'color/ic_launcher_background' <<< "$res_dump"
+          "$aapt2" dump resources Arbede.apk > "$RUNNER_TEMP/resources.txt"
+          python3 - "$RUNNER_TEMP/resources.txt" Arbede.apk "$icons" "$RUNNER_TEMP" <<'PY'
+          import os, re, subprocess, sys, zipfile
+          res_txt, apk_path, icons_dir, tmp_dir = sys.argv[1:5]
+          entries = {}
+          current = None
+          with open(res_txt, encoding="utf-8", errors="replace") as f:
+              for raw in f:
+                  m = re.match(r"^\s*resource\s+0x[0-9a-fA-F]+\s+(\S+)", raw)
+                  if m:
+                      current = m.group(1)
+                      entries.setdefault(current, {})
+                      continue
+                  if current:
+                      m2 = re.match(r"^\s*\(([^)]*)\)\s+\(file\)\s+(\S+)\s+type=(\S+)", raw)
+                      if m2:
+                          entries[current][m2.group(1)] = (m2.group(2), m2.group(3))
+                      m3 = re.match(r"^\s*\(\)\s+(#[0-9a-fA-F]+)", raw)
+                      if m3:
+                          entries[current]["value"] = m3.group(1).lower()
+          assert entries.get("color/ic_launcher_background", {}).get("value") == "#ffc6c6c6", (
+              f"Unexpected ic_launcher_background: {entries.get('color/ic_launcher_background')}"
+          )
+          for xml_res in ("mipmap/ic_launcher", "mipmap/ic_launcher_round"):
+              cfg = entries.get(xml_res, {}).get("anydpi-v26")
+              assert cfg and cfg[1] == "XML", f"Missing anydpi-v26 XML for {xml_res}: {entries.get(xml_res)}"
+          densities = ("mdpi", "hdpi", "xhdpi", "xxhdpi", "xxxhdpi")
+          with zipfile.ZipFile(apk_path) as zf:
+              for name in ("ic_launcher", "ic_launcher_round", "ic_launcher_foreground"):
+                  res_map = entries.get(f"mipmap/{name}", {})
+                  for d in densities:
+                      found = res_map.get(f"{d}-v4") or res_map.get(d)
+                      assert found and found[1] == "PNG", f"Missing {d} PNG for mipmap/{name}: {res_map}"
+                      extracted = os.path.join(tmp_dir, f"{name}_{d}.png")
+                      with open(extracted, "wb") as out:
+                          out.write(zf.read(found[0]))
+                      expected = os.path.join(icons_dir, f"mipmap-{d}", f"{name}.png")
+                      proc = subprocess.run(
+                          ["compare", "-metric", "AE", expected, extracted, "null:"],
+                          capture_output=True, text=True
+                      )
+                      assert proc.returncode == 0, f"Pixel mismatch for mipmap-{d}/{name}.png ({found[0]}): {proc.stderr}"
+          print("Verified Adaptive Icon XML, #ffc6c6c6 background, and all 15 mdpi..xxxhdpi PNGs pixel-exact.")
+          PY
           # AndroidData is copied verbatim. AAPT can rename and recompress the TV banner.
           unzip -p Arbede.apk assets/logo.png | cmp - "$icons/../icon.png"
           banner=$(sed -n "s/^application: .* banner='\([^']*\)'.*/\1/p" <<< "$badging")
