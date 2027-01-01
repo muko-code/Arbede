@@ -69,7 +69,7 @@ jobs:
         working-directory: project/jni/application/openarena
         run: |
           classes=$(mktemp -d)
-          javac --release 11 -d "$classes" MenuState.java Room.java GameSettings.java Tga.java tests/RoomTest.java ArenaCatalog.java CrashReport.java CareerStats.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
+          javac --release 11 -d "$classes" MenuState.java Room.java GameSettings.java Tga.java tests/RoomTest.java ArenaCatalog.java CrashReport.java CareerStats.java DisplayFps.java ControlConfig.java TouchAxes.java GyroAim.java tests/stubs/android/content/SharedPreferences.java tests/StartupTest.java tests/TouchAxesTest.java
           java -ea -cp "$classes" com.mukocode.arbede.StartupTest
           java -ea -cp "$classes" com.mukocode.arbede.RoomTest
           java -ea -cp "$classes" com.mukocode.arbede.TouchAxesTest
@@ -97,6 +97,8 @@ jobs:
           awk '/^void Sys_SleepMicroseconds/{p=1} p{print} p && /^}$/{p=0}' engine/code/sys/sys_unix.c >> "$RUNNER_TEMP/clock_sys.inc"
           gcc -std=c11 -Wall -Wextra -Werror -pthread -I"$RUNNER_TEMP" tests/timing_memory_test.c -o "$RUNNER_TEMP/timing_memory_test"
           "$RUNNER_TEMP/timing_memory_test"
+          gcc -std=c11 -Wall -Wextra -Werror -pthread -Iengine/code/sys tests/adpf_test.c -o "$RUNNER_TEMP/adpf_test"
+          "$RUNNER_TEMP/adpf_test"
           gcc -std=gnu17 -O2 -ffunction-sections -Wl,--gc-sections tests/view_test.c vm/code/qcommon/q_math.c -lm -o "$RUNNER_TEMP/view_test"
           "$RUNNER_TEMP/view_test"
           sh -e ./BuildVM.sh

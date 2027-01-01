@@ -4,7 +4,9 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define GLES2_TEST_MOCK 1
 #define USE_GLES2 1
@@ -28,18 +30,31 @@ typedef void GLvoid;
 enum {
 	GL_FALSE = 0,
 	GL_TRUE = 1,
+	GL_NO_ERROR = 0,
 	GL_TRIANGLES = 0x0004,
 	GL_TRIANGLE_STRIP = 0x0005,
 	GL_TRIANGLE_FAN = 0x0006,
 	GL_LESS = 0x0201,
 	GL_GREATER = 0x0204,
 	GL_GEQUAL = 0x0206,
+	GL_ONE = 1,
+	GL_SRC_ALPHA = 0x0302,
+	GL_ONE_MINUS_SRC_ALPHA = 0x0303,
+	GL_CULL_FACE = 0x0B44,
+	GL_DEPTH_TEST = 0x0B71,
+	GL_DEPTH_WRITEMASK = 0x0B72,
+	GL_BLEND = 0x0BE2,
+	GL_SCISSOR_BOX = 0x0C10,
+	GL_SCISSOR_TEST = 0x0C11,
+	GL_COLOR_WRITEMASK = 0x0C23,
 	GL_SHORT = 0x1402,
 	GL_UNSIGNED_BYTE = 0x1401,
 	GL_UNSIGNED_SHORT = 0x1403,
 	GL_FLOAT = 0x1406,
 	GL_TEXTURE_2D = 0x0DE1,
 	GL_REPLACE = 0x1E01,
+	GL_VENDOR = 0x1F00,
+	GL_RENDERER = 0x1F01,
 	GL_VERSION = 0x1F02,
 	GL_TEXTURE0 = 0x84C0,
 	GL_TEXTURE1 = 0x84C1,
@@ -54,19 +69,34 @@ enum {
 };
 
 typedef struct {
+	const char *vendorStr;
+	const char *rendererStr;
 	const char *versionStr;
+	int numBinaryFormats;
+	int rejectNextProgramBinary;
 	int genBuffersCalls;
 	int deleteBuffersCalls;
 	int bufferDataStaticCalls;
 	int bufferDataStreamCalls;
 	int programsCreated;
 	int programsDeleted;
+	int programBinaryLoads;
+	int programBinarySaves;
 	int drawElementsCalls;
 	int drawArraysCalls;
 	GLuint boundArrayBuffer;
 	GLuint boundElementBuffer;
 	GLuint activeProgram;
 	int attribEnabled[8];
+	GLboolean colorMask[4];
+	GLboolean depthMask;
+	GLboolean scissorEnabled;
+	GLboolean blendEnabled;
+	GLboolean depthEnabled;
+	GLboolean cullEnabled;
+	GLint scissorBox[4];
+	GLenum blendSrc;
+	GLenum blendDst;
 	const void *lastDrawElementsIndices;
 	GLsizei lastDrawElementsCount;
 	GLenum lastDrawArraysMode;
@@ -83,12 +113,56 @@ typedef struct {
 
 static MockGL mgl;
 
+static GLenum glGetError(void) { return GL_NO_ERROR; }
 static const GLubyte *glGetString(GLenum name) {
+	if (name == GL_VENDOR) return (const GLubyte *)(mgl.vendorStr ? mgl.vendorStr : "MockGPU");
+	if (name == GL_RENDERER) return (const GLubyte *)(mgl.rendererStr ? mgl.rendererStr : "Adreno 740");
 	if (name == GL_VERSION) return (const GLubyte *)mgl.versionStr;
 	return (const GLubyte *)"";
 }
-static void glEnable(GLenum cap) { (void)cap; }
-static void glDisable(GLenum cap) { (void)cap; }
+static void glEnable(GLenum cap) {
+	if (cap == GL_SCISSOR_TEST) mgl.scissorEnabled = GL_TRUE;
+	else if (cap == GL_BLEND) mgl.blendEnabled = GL_TRUE;
+	else if (cap == GL_DEPTH_TEST) mgl.depthEnabled = GL_TRUE;
+	else if (cap == GL_CULL_FACE) mgl.cullEnabled = GL_TRUE;
+}
+static void glDisable(GLenum cap) {
+	if (cap == GL_SCISSOR_TEST) mgl.scissorEnabled = GL_FALSE;
+	else if (cap == GL_BLEND) mgl.blendEnabled = GL_FALSE;
+	else if (cap == GL_DEPTH_TEST) mgl.depthEnabled = GL_FALSE;
+	else if (cap == GL_CULL_FACE) mgl.cullEnabled = GL_FALSE;
+}
+static GLboolean glIsEnabled(GLenum cap) {
+	if (cap == GL_SCISSOR_TEST) return mgl.scissorEnabled;
+	if (cap == GL_BLEND) return mgl.blendEnabled;
+	if (cap == GL_DEPTH_TEST) return mgl.depthEnabled;
+	if (cap == GL_CULL_FACE) return mgl.cullEnabled;
+	return GL_FALSE;
+}
+static void glGetBooleanv(GLenum pname, GLboolean *params) {
+	if (pname == GL_COLOR_WRITEMASK) {
+		memcpy(params, mgl.colorMask, 4);
+	} else if (pname == GL_DEPTH_WRITEMASK) {
+		*params = mgl.depthMask;
+	}
+}
+static void glGetIntegerv(GLenum pname, GLint *params) {
+	if (pname == 0x87FE /* GL_NUM_PROGRAM_BINARY_FORMATS */) {
+		*params = mgl.numBinaryFormats;
+	} else if (pname == GL_SCISSOR_BOX) {
+		memcpy(params, mgl.scissorBox, sizeof(mgl.scissorBox));
+	} else {
+		*params = 0;
+	}
+}
+static void glScissor(GLint x, GLint y, GLsizei w, GLsizei h) {
+	mgl.scissorBox[0] = x; mgl.scissorBox[1] = y; mgl.scissorBox[2] = w; mgl.scissorBox[3] = h;
+}
+static void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
+	mgl.colorMask[0] = r; mgl.colorMask[1] = g; mgl.colorMask[2] = b; mgl.colorMask[3] = a;
+}
+static void glDepthMask(GLboolean flag) { mgl.depthMask = flag; }
+static void glBlendFunc(GLenum s, GLenum d) { mgl.blendSrc = s; mgl.blendDst = d; }
 static void glActiveTexture(GLenum tex) { (void)tex; }
 static void glGetFloatv(GLenum pname, GLfloat *params) { (void)pname; if (params) *params = 0.0f; }
 static void glGenBuffers(GLsizei n, GLuint *bufs) {
@@ -127,7 +201,34 @@ static GLuint glCreateProgram(void) { mgl.programsCreated++; return ++mgl.nextId
 static void glAttachShader(GLuint p, GLuint s) { (void)p; (void)s; }
 static void glBindAttribLocation(GLuint p, GLuint idx, const GLchar *name) { (void)p; (void)idx; (void)name; }
 static void glLinkProgram(GLuint p) { (void)p; }
-static void glGetProgramiv(GLuint p, GLenum pname, GLint *params) { (void)p; (void)pname; *params = GL_TRUE; }
+static void glGetProgramiv(GLuint p, GLenum pname, GLint *params) {
+	(void)p;
+	if (pname == 0x8741 /* GL_PROGRAM_BINARY_LENGTH */) {
+		*params = 16;
+	} else if (pname == GL_LINK_STATUS) {
+		if (mgl.rejectNextProgramBinary) {
+			mgl.rejectNextProgramBinary = 0;
+			*params = GL_FALSE;
+		} else {
+			*params = GL_TRUE;
+		}
+	} else {
+		*params = GL_TRUE;
+	}
+}
+static void glGetProgramBinary(GLuint p, GLsizei bufSize, GLsizei *length, GLenum *binaryFormat, void *binary) {
+	static const char fakeBin[16] = "ARBEDE_MOCK_BIN";
+	(void)p;
+	assert(bufSize >= 16);
+	memcpy(binary, fakeBin, 16);
+	*length = 16;
+	*binaryFormat = 0x9999;
+	mgl.programBinarySaves++;
+}
+static void glProgramBinary(GLuint p, GLenum binaryFormat, const void *binary, GLsizei length) {
+	(void)p; (void)binaryFormat; (void)binary; (void)length;
+	mgl.programBinaryLoads++;
+}
 static void glGetProgramInfoLog(GLuint p, GLsizei maxLen, GLsizei *len, GLchar *log) {
 	(void)p; (void)maxLen; if (len) *len = 0; if (log) log[0] = '\0';
 }
@@ -190,18 +291,34 @@ static void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
 
 #include "tr_gles2.c"
 
-static void reset_mock(const char *ver) {
+static void reset_mock(const char *ver, const char *renderer, int numBinFormats) {
 	memset(&mgl, 0, sizeof(mgl));
+	mgl.vendorStr = "Qualcomm";
+	mgl.rendererStr = renderer;
 	mgl.versionStr = ver;
+	mgl.numBinaryFormats = numBinFormats;
+	mgl.colorMask[0] = mgl.colorMask[1] = mgl.colorMask[2] = mgl.colorMask[3] = GL_TRUE;
+	mgl.depthMask = GL_TRUE;
+	mgl.scissorBox[2] = 1920;
+	mgl.scissorBox[3] = 1080;
 }
 
 int main(void) {
-	// 1. GLES 3.0 detection, shader precision qualifiers, and streaming VBO ring creation.
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)");
+	char cacheDir[128];
+	snprintf(cacheDir, sizeof(cacheDir), "/tmp/arbede_gles2_cache_%d", (int)getpid());
+	GLES2_SetCacheDir(cacheDir);
+
+	// 1. GLES 3.0 detection, shader precision qualifiers, warmup dummy draws & binary cache cold build.
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 1);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 3.0") != NULL);
-	assert(mgl.programsCreated == 3);
+	int cached = -1, compiled = -1, draws = -1;
+	GLES2_WarmupStats(&cached, &compiled, &draws);
+	assert(cached == 0 && compiled == 10 && draws == 18);
+	assert(mgl.programBinarySaves == 10);
+	assert(mgl.colorMask[0] == GL_TRUE && mgl.depthMask == GL_TRUE);
+	assert(mgl.scissorEnabled == GL_FALSE && mgl.scissorBox[2] == 1920 && mgl.scissorBox[3] == 1080);
 	assert(strstr(mgl.lastVertexSrc, "precision highp float;") != NULL);
 	assert(strstr(mgl.lastFragmentSrc, "GL_FRAGMENT_PRECISION_HIGH") != NULL);
 	assert(strstr(mgl.lastFragmentSrc, "precision mediump float;") != NULL);
@@ -224,6 +341,7 @@ int main(void) {
 	GLES2_Enable(GL_CLIP_PLANE0);
 
 	// 3. Dynamic streaming VBO+IBO draw with constant color (skybox hotfix preservation) and clip plane.
+	int drawsBefore = mgl.drawElementsCalls;
 	const GLfloat verts[12] = { 0,0,0, 10,0,0, 10,10,0, 0,10,0 };
 	const GLfloat uvs[8] = { 0,0, 1,0, 1,1, 0,1 };
 	const unsigned int idx[6] = { 0,1,2, 0,2,3 };
@@ -235,7 +353,7 @@ int main(void) {
 	GLES2_VertexPointer(3, GL_FLOAT, 0, verts);
 	GLES2_TexCoordPointer(2, GL_FLOAT, 0, uvs);
 	GLES2_DrawElements(6, idx, 4);
-	assert(mgl.drawElementsCalls == 1);
+	assert(mgl.drawElementsCalls == drawsBefore + 1);
 	assert(mgl.lastDrawElementsCount == 6);
 	assert(mgl.lastColorAttribSet == 1);
 	assert(fabsf(mgl.lastColorAttrib[0] - 0.5f) < 1e-4f);
@@ -275,22 +393,51 @@ int main(void) {
 	GLES2_Enable(GL_TEXTURE_2D);
 	GLES2_TexEnvf(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
 	GLES2_WorldVBO_DrawIndices(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0, 0);
-	assert(mgl.drawElementsCalls == 2);
+	assert(mgl.drawElementsCalls == drawsBefore + 2);
 	assert(mgl.lastDrawElementsIndices == (const void *)0);
 	GLES2_Disable(GL_TEXTURE_2D);
 	GLES2_ActiveTexture(GL_TEXTURE0);
 
-	// 6. Lifecycle shutdown & GLES 2.0 fallback re-init (pause/resume context loss recovery).
+	// 6. Lifecycle shutdown & warm restart from shader binary cache (100% cache hit).
 	int createdBeforeShutdown = mgl.programsCreated;
 	GLES2_Shutdown();
 	assert(mgl.programsDeleted == createdBeforeShutdown);
 	assert(GLES2_WorldVBO_ChunkCount() == 0);
 
-	reset_mock("OpenGL ES 2.0 Mali-400 MP");
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
+	GLES2_Init();
+	GLES2_WarmupStats(&cached, &compiled, &draws);
+	assert(cached == 10 && compiled == 0 && draws == 18);
+	assert(mgl.programBinaryLoads == 10);
+	GLES2_Shutdown();
+
+	// 7. Corrupted binary cache file falls back silently to source compilation and heals cache.
+	char corruptPath[256];
+	snprintf(corruptPath, sizeof(corruptPath), "%s/p_1_0_0.bin", cacheDir);
+	FILE *cf = fopen(corruptPath, "wb");
+	assert(cf != NULL);
+	fwrite("CORRUPT!", 1, 8, cf);
+	fclose(cf);
+
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
+	GLES2_Init();
+	GLES2_WarmupStats(&cached, &compiled, &draws);
+	assert(cached == 9 && compiled == 1 && draws == 18);
+	GLES2_Shutdown();
+
+	// 8. GPU/driver version change invalidates cached binaries safely + GLES 2.0 fallback without binary support.
+	reset_mock("OpenGL ES 2.0 Mali-400 MP", "Mali-400 MP", 0);
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 0);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 2.0") != NULL);
+	GLES2_WarmupStats(&cached, &compiled, &draws);
+	assert(cached == 0 && compiled == 10 && draws == 18);
 	GLES2_Shutdown();
+
+	// Clean temporary cache directory.
+	char rmCmd[256];
+	snprintf(rmCmd, sizeof(rmCmd), "rm -rf %s", cacheDir);
+	(void)system(rmCmd);
 
 	printf("gles2_test: all assertions passed\n");
 	return 0;

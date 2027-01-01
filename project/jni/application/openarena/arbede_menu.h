@@ -17,6 +17,8 @@ static int menuPage, menuRequest, menuSerial, readySerial, hudTop = 84;
 static char menuData[4096], menuReply[32768];
 static int statPendingMatches, statPendingWins, statPendingScore, statPendingDeaths, statPendingBest;
 static int statLiveActive, statLiveReported, statLiveScore, statLiveDeaths, statLiveRank;
+static int pendingFps = 60, pendingFpsDirty = 0;
+static float pendingDisplayHz = 60.0f;
 
 JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_menuPage(JNIEnv *env, jclass type) {
     pthread_mutex_lock(&menuLock);
@@ -28,6 +30,17 @@ JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_menuPage(JNIEnv *en
 JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_safeTop(JNIEnv *env, jclass type, jint top) {
     pthread_mutex_lock(&menuLock);
     hudTop = top;
+    pthread_mutex_unlock(&menuLock);
+}
+
+JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(
+        JNIEnv *env, jclass type, jint maxFps, jfloat maxDisplayHz) {
+    int normalized = (maxFps == 0 || maxFps == 60 || maxFps == 90 || maxFps == 120) ? maxFps : 60;
+    float hz = (maxDisplayHz >= 30.0f && maxDisplayHz <= 360.0f) ? maxDisplayHz : 60.0f;
+    pthread_mutex_lock(&menuLock);
+    pendingFps = normalized;
+    pendingDisplayHz = hz;
+    pendingFpsDirty = 1;
     pthread_mutex_unlock(&menuLock);
 }
 
@@ -175,6 +188,10 @@ static void Arbede_MenuFrame(int page) {
     pthread_mutex_lock(&menuLock);
     Menu_TrackStatsLocked();
     int top = hudTop;
+    int applyFps = pendingFpsDirty;
+    int fpsVal = pendingFps;
+    float hzVal = pendingDisplayHz;
+    pendingFpsDirty = 0;
     int action = page == menuPage ? menuRequest : 0;
     if (action == MENU_READ || (action == MENU_SERVERS && page == MENU_HOME))
         Menu_Snapshot(action);
@@ -187,6 +204,10 @@ static void Arbede_MenuFrame(int page) {
     if (previousTop != top) {
         Cvar_SetValue("arbede_hudTop", top);
         previousTop = top;
+    }
+    if (applyFps) {
+        Cvar_SetValue("com_maxfps", fpsVal);
+        Sys_ADPF_SetTargetFps(fpsVal, hzVal);
     }
     if (action == MENU_APPLY && (page == MENU_HOME || page == MENU_PAUSE || clc.state == CA_ACTIVE)) {
         Cbuf_AddText(command);

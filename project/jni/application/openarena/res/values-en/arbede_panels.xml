@@ -69,6 +69,7 @@
     <string name="arb_bloom">Bloom glow</string>
     <string name="arb_flares">Lens flares</string>
     <string name="arb_fps">Show frame rate (FPS)</string>
+    <string name="arb_fps_limit">FPS limit</string>
     <string name="arb_geometry">Geometry detail</string>
     <string name="arb_texture">Texture detail</string>
     <string name="arb_texture_filter">Texture filter</string>
@@ -150,5 +151,6 @@
     <string-array name="arb_detail"><item>High</item><item>Medium</item><item>Low</item></string-array>
     <string-array name="arb_aniso"><item>Off</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
     <string-array name="arb_rates"><item>10 kB/s</item><item>25 kB/s</item><item>50 kB/s</item></string-array>
+    <string-array name="arb_fps_limits"><item>60 FPS</item><item>90 FPS</item><item>120 FPS</item><item>Unlimited</item></string-array>
     <string-array name="arb_languages"><item>Türkçe</item><item>English</item></string-array>
 </resources>

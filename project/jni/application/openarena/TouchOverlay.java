@@ -6,9 +6,13 @@ import android.hardware.Sensor;
 import android.hardware.SensorEvent;
 import android.hardware.SensorEventListener;
 import android.hardware.SensorManager;
+import android.os.Build;
+import android.view.Display;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.Window;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 
 /** Gameplay axes and legacy SDL input. ArenaMenu owns the two root screens. */
 final class TouchOverlay extends View implements Runnable, GyroAim.Source, SensorEventListener {
@@ -18,6 +22,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private static native int menuPage();
     private static native int choose(int page, int action, byte[] data);
     private static native void safeTop(int top);
+    private static native void setDisplayFps(int maxFps, float maxDisplayHz);
     private static native boolean hasStats();
     private static native boolean drainStatsInto(int[] out);
     static native byte[] reply(int serial);
@@ -37,6 +42,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private final int[] statScratch = new int[5];
     private TouchAxes axes;
     private boolean resumed;
+    private volatile boolean displayFpsSynced;
     private Dialog panel;
     private final ArenaHud hud = new ArenaHud();
     private volatile int mode;
@@ -53,6 +59,66 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         axes = loadControls();
         setPointerIcon(android.view.PointerIcon.getSystemIcon(context, android.view.PointerIcon.TYPE_NULL));
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
+    }
+
+    void applyDisplayFps(int fpsLimit) {
+        int normalized = DisplayFps.normalize(fpsLimit);
+        float maxDisplayHz = applyDisplayRefreshPolicy(normalized);
+        if (MainActivity.ApplicationLibraryLoaded) {
+            setDisplayFps(normalized, maxDisplayHz);
+            displayFpsSynced = true;
+        }
+    }
+
+    private float applyDisplayRefreshPolicy(int fpsLimit) {
+        float maxHz = 60f;
+        Display display = getDisplay();
+        if (display == null && Build.VERSION.SDK_INT >= 30) {
+            try {
+                display = activity.getDisplay();
+            } catch (Throwable ignored) {}
+        }
+        if (display == null && activity.getWindowManager() != null) {
+            display = activity.getWindowManager().getDefaultDisplay();
+        }
+        if (display != null) {
+            maxHz = Math.max(maxHz, display.getRefreshRate());
+            Display.Mode active = display.getMode();
+            Display.Mode[] modes = display.getSupportedModes();
+            if (modes != null && modes.length > 0) {
+                float[] hzList = new float[modes.length];
+                int[] wList = new int[modes.length];
+                int[] hList = new int[modes.length];
+                int curW = active != null ? active.getPhysicalWidth() : 0;
+                int curH = active != null ? active.getPhysicalHeight() : 0;
+                for (int i = 0; i < modes.length; i++) {
+                    hzList[i] = modes[i].getRefreshRate();
+                    wList[i] = modes[i].getPhysicalWidth();
+                    hList[i] = modes[i].getPhysicalHeight();
+                    if ((curW == 0 || (wList[i] == curW && hList[i] == curH)) && hzList[i] > maxHz) {
+                        maxHz = hzList[i];
+                    }
+                }
+                int bestIdx = DisplayFps.pickDisplayModeIndex(fpsLimit, hzList, wList, hList, curW, curH);
+                Window window = activity.getWindow();
+                if (bestIdx >= 0 && window != null) {
+                    WindowManager.LayoutParams lp = window.getAttributes();
+                    int chosenModeId = modes[bestIdx].getModeId();
+                    float chosenHz = modes[bestIdx].getRefreshRate();
+                    if (lp.preferredDisplayModeId != chosenModeId || lp.preferredRefreshRate != chosenHz) {
+                        lp.preferredDisplayModeId = chosenModeId;
+                        lp.preferredRefreshRate = chosenHz;
+                        window.setAttributes(lp);
+                    }
+                }
+            }
+        }
+        if (activity.mGLView != null) {
+            float targetHz = DisplayFps.targetFrameRateHz(fpsLimit, maxHz);
+            activity.mGLView.setPreferredFrameRate(targetHz, DisplayFps.isFixedSourceFrameRate(fpsLimit));
+            activity.mGLView.setSwapInterval(DisplayFps.preferredSwapInterval(fpsLimit));
+        }
+        return maxHz;
     }
 
     private TouchAxes loadControls() {
@@ -81,6 +147,9 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     void setResumed(boolean value) {
         resumed = value;
         updateGyro();
+        if (value) {
+            applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
+        }
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
@@ -121,7 +190,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     // Render thread: notify the UI even when the user's fingers are stationary.
     void frame() {
-        if (!framePending && (generation() != mode || menuPage() != enginePage || hasStats())) {
+        if (!framePending && (!displayFpsSynced || generation() != mode || menuPage() != enginePage || hasStats())) {
             framePending = true;
             post(this);
         }
@@ -129,6 +198,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     void syncAfterResume() {
         reset();
+        applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
         if (MainActivity.ApplicationLibraryLoaded && !framePending) {
             framePending = true;
             post(this);
@@ -138,6 +208,9 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     @Override public void run() {
         framePending = false;
         if (!MainActivity.ApplicationLibraryLoaded) return;
+        if (!displayFpsSynced) {
+            applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
+        }
         if (hasStats() && drainStatsInto(statScratch)) {
             CareerStats.record(activity.getSharedPreferences(CareerStats.PREFS, 0),
                     statScratch[0], statScratch[1], statScratch[2], statScratch[3], statScratch[4]);
