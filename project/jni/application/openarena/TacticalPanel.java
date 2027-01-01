@@ -2,6 +2,7 @@ package com.mukocode.arbede;
 
 import android.app.Dialog;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorFilter;
@@ -9,20 +10,24 @@ import android.graphics.Paint;
 import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.RectF;
 import android.graphics.Typeface;
 import android.graphics.drawable.ColorDrawable;
 import android.graphics.drawable.Drawable;
 import android.os.Build;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.View;
 import android.view.Window;
 import android.view.WindowInsets;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Switch;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -32,12 +37,15 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
+import java.util.function.IntFunction;
 
 import static android.view.ViewGroup.LayoutParams.*;
 import static com.mukocode.arbede.MenuState.*;
 
 abstract class TacticalPanel extends FrameLayout {
-    static final int TEXT = 0xfff2f4f6, AMBER = 0xffe88a2e, SILVER = 0xffc8cfd8;
+    static final int TEXT = 0xfff2f4f6, AMBER = 0xffe88a2e, SILVER = 0xffc8cfd8,
+            MUTED = 0xff8d96a2, GLASS = 0xd912151a, SCRIM = 0xe20d1015,
+            DOCK_BG = 0xeb101318, DIVIDER = 0x38c8cfd8;
     private final HudInsets bounds = new HudInsets();
     final FrameLayout chrome;
     final TouchOverlay touch;
@@ -48,7 +56,7 @@ abstract class TacticalPanel extends FrameLayout {
 
     static Dialog show(MainActivity host, TouchOverlay touch, MenuState state, Runnable done) {
         Dialog dialog = new Dialog(host, R.style.ArbedeTheme);
-        TacticalPanel panel = state.panel == SINGLE || state.panel == MULTI
+        TacticalPanel panel = state.panel == SINGLE || state.panel == MULTI || state.panel == HOST
                 ? new RoomPanel(host, touch, state, dialog::dismiss)
                 : new ControlPanel(host, touch, state, dialog::dismiss);
         dialog.setContentView(panel);
@@ -117,6 +125,8 @@ abstract class TacticalPanel extends FrameLayout {
         }, 50);
     }
 
+    void cancelQueries() { query = -1; }
+
     @Override protected void onDetachedFromWindow() {
         worker.shutdownNow();
         super.onDetachedFromWindow();
@@ -132,56 +142,156 @@ abstract class TacticalPanel extends FrameLayout {
     }
 
     String text(int id) { return getResources().getString(id); }
+    String text(int id, Object... args) { return getResources().getString(id, args); }
     String[] labels(int id) { return getResources().getStringArray(id); }
     int dp(int value) { return Math.round(value * getResources().getDisplayMetrics().density); }
     void message(int id) { Toast.makeText(getContext(), id, Toast.LENGTH_SHORT).show(); }
 
-    final class Bevel extends Drawable {
-        private final Path path = new Path();
-        private final Paint brush = new Paint(Paint.ANTI_ALIAS_FLAG);
+    final class PillDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
         private boolean active, down;
-
-        @Override protected void onBoundsChange(Rect b) {
-            float k = dp(8), pad = dp(1);
-            path.reset();
-            path.moveTo(b.left + k, b.top + pad);
-            path.lineTo(b.right - pad, b.top + pad);
-            path.lineTo(b.right - pad, b.bottom - k);
-            path.lineTo(b.right - k, b.bottom - pad);
-            path.lineTo(b.left + pad, b.bottom - pad);
-            path.lineTo(b.left + pad, b.top + k);
-            path.close();
-        }
 
         @Override public boolean isStateful() { return true; }
         @Override protected boolean onStateChange(int[] flags) {
             active = down = false;
-            for (int flag : flags) {
-                if (flag == android.R.attr.state_selected || flag == android.R.attr.state_focused) active = true;
-                if (flag == android.R.attr.state_pressed) down = true;
+            for (int f : flags) {
+                if (f == android.R.attr.state_selected || f == android.R.attr.state_focused) active = true;
+                if (f == android.R.attr.state_pressed) down = true;
             }
             invalidateSelf();
             return true;
         }
 
-        @Override public void draw(Canvas canvas) {
-            brush.setStyle(Paint.Style.FILL);
-            brush.setColor(down ? 0xef96501b : active ? 0xe057341c : 0xcf14171c);
-            canvas.drawPath(path, brush);
-            brush.setStyle(Paint.Style.STROKE);
-            brush.setStrokeWidth(dp(1));
-            brush.setColor(active || down ? AMBER : SILVER);
-            canvas.drawPath(path, brush);
-            if (active) {
-                Rect b = getBounds();
-                brush.setStrokeWidth(dp(3));
-                canvas.drawLine(b.left + dp(2), b.top + dp(8), b.left + dp(2), b.bottom - dp(1), brush);
-            }
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float inset = dp(1);
+            rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            float r = rect.height() * 0.5f;
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(down ? 0x66e88a2e : active ? 0x33e88a2e : 0xaa12151a);
+            c.drawRoundRect(rect, r, r, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(active || down ? dp(1) * 1.4f : dp(1));
+            paint.setColor(active || down ? AMBER : 0x66c8cfd8);
+            c.drawRoundRect(rect, r, r, paint);
         }
 
-        @Override public void setAlpha(int alpha) { brush.setAlpha(alpha); }
-        @Override public void setColorFilter(ColorFilter filter) { brush.setColorFilter(filter); }
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
         @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    final class TabDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean active;
+
+        @Override public boolean isStateful() { return true; }
+        @Override protected boolean onStateChange(int[] flags) {
+            active = false;
+            for (int f : flags)
+                if (f == android.R.attr.state_selected) active = true;
+            invalidateSelf();
+            return true;
+        }
+
+        @Override public void draw(Canvas c) {
+            if (!active) return;
+            Rect b = getBounds();
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(AMBER);
+            c.drawRect(b.left, b.bottom - dp(3), b.right, b.bottom, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    /** Chamfered top-left amber primary CTA matching the concept dock button. */
+    final class ActionDrawable extends Drawable {
+        private final Path path = new Path();
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private boolean down;
+
+        @Override protected void onBoundsChange(Rect b) {
+            float cut = dp(10);
+            path.reset();
+            path.moveTo(b.left + cut, b.top);
+            path.lineTo(b.right - dp(3), b.top);
+            path.lineTo(b.right, b.top + dp(3));
+            path.lineTo(b.right, b.bottom - dp(3));
+            path.lineTo(b.right - dp(3), b.bottom);
+            path.lineTo(b.left + dp(3), b.bottom);
+            path.lineTo(b.left, b.bottom - dp(3));
+            path.lineTo(b.left, b.top + cut);
+            path.close();
+        }
+
+        @Override public boolean isStateful() { return true; }
+        @Override protected boolean onStateChange(int[] flags) {
+            down = false;
+            for (int f : flags) if (f == android.R.attr.state_pressed) down = true;
+            invalidateSelf();
+            return true;
+        }
+
+        @Override public void draw(Canvas c) {
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(down ? 0xffc86f1c : AMBER);
+            c.drawPath(path, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    final class GlassDrawable extends Drawable {
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+        private final RectF rect = new RectF();
+        private final int radius;
+        private boolean focused;
+
+        GlassDrawable(int radiusDp) { this.radius = dp(radiusDp); }
+
+        @Override public boolean isStateful() { return true; }
+        @Override protected boolean onStateChange(int[] flags) {
+            focused = false;
+            for (int f : flags)
+                if (f == android.R.attr.state_focused || f == android.R.attr.state_pressed) focused = true;
+            invalidateSelf();
+            return true;
+        }
+
+        @Override public void draw(Canvas c) {
+            Rect b = getBounds();
+            float inset = dp(1);
+            rect.set(b.left + inset, b.top + inset, b.right - inset, b.bottom - inset);
+            paint.setStyle(Paint.Style.FILL);
+            paint.setColor(GLASS);
+            c.drawRoundRect(rect, radius, radius, paint);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+            paint.setColor(focused ? AMBER : 0x55c8cfd8);
+            c.drawRoundRect(rect, radius, radius, paint);
+        }
+
+        @Override public void setAlpha(int alpha) { paint.setAlpha(alpha); }
+        @Override public void setColorFilter(ColorFilter filter) { paint.setColorFilter(filter); }
+        @Override public int getOpacity() { return PixelFormat.TRANSLUCENT; }
+    }
+
+    static final class Dock {
+        final LinearLayout bar;
+        final TextView summary;
+        final Button action;
+
+        Dock(LinearLayout bar, TextView summary, Button action) {
+            this.bar = bar;
+            this.summary = summary;
+            this.action = action;
+        }
     }
 
     LinearLayout row() {
@@ -196,97 +306,270 @@ abstract class TacticalPanel extends FrameLayout {
         return view;
     }
 
-    LinearLayout page(int heading) {
-        query = -1;
-        chrome.removeAllViews();
-        setBackgroundColor(0xeb0c1016);
-        LinearLayout body = column();
-        body.setPadding(dp(12), dp(4), dp(12), dp(6));
-        chrome.addView(body, MATCH_PARENT, MATCH_PARENT);
-        LinearLayout top = row();
-        body.addView(top, MATCH_PARENT, WRAP_CONTENT);
-        title(top, text(heading)).setLayoutParams(weight(1));
-        button(top, text(R.string.menu_back), this::back);
-        return body;
-    }
-
     LinearLayout.LayoutParams weight(float value) {
         return new LinearLayout.LayoutParams(0, WRAP_CONTENT, value);
     }
 
-    LinearLayout scroll(LinearLayout parent, float weight) {
-        ScrollView scroll = new ScrollView(getContext());
-        parent.addView(scroll, new LinearLayout.LayoutParams(0, MATCH_PARENT, weight));
-        LinearLayout list = column();
-        list.setPadding(dp(5), 0, dp(5), dp(12));
-        scroll.addView(list);
-        return list;
+    View divider(LinearLayout parent) {
+        View line = new View(getContext());
+        line.setBackgroundColor(DIVIDER);
+        parent.addView(line, MATCH_PARENT, Math.max(1, dp(1)));
+        return line;
     }
 
-    TextView title(LinearLayout parent, String text) {
-        TextView label = new TextView(getContext());
-        label.setText(text);
-        label.setTextColor(AMBER);
-        label.setTextSize(14);
-        label.setTypeface(Typeface.DEFAULT_BOLD);
-        label.setPadding(dp(8), dp(8), dp(8), dp(6));
-        parent.addView(label);
-        return label;
+    /** Creates the modern full-screen dark glass shell with `< TITLE` top bar. */
+    LinearLayout shell(int heading, Consumer<LinearLayout> topExtras) {
+        cancelQueries();
+        chrome.removeAllViews();
+        setBackgroundColor(SCRIM);
+        LinearLayout root = column();
+        chrome.addView(root, MATCH_PARENT, MATCH_PARENT);
+
+        LinearLayout header = row();
+        header.setPadding(dp(14), dp(8), dp(16), dp(6));
+        root.addView(header, MATCH_PARENT, WRAP_CONTENT);
+
+        TextView backBtn = new TextView(getContext());
+        backBtn.setText("‹");
+        backBtn.setTextColor(SILVER);
+        backBtn.setTextSize(26);
+        backBtn.setGravity(Gravity.CENTER);
+        backBtn.setMinWidth(dp(36));
+        backBtn.setMinHeight(dp(36));
+        backBtn.setPadding(dp(2), 0, dp(10), dp(2));
+        backBtn.setContentDescription(text(R.string.menu_back));
+        backBtn.setOnClickListener(v -> back());
+        header.addView(backBtn, WRAP_CONTENT, WRAP_CONTENT);
+
+        TextView titleView = new TextView(getContext());
+        titleView.setText(text(heading));
+        titleView.setTextColor(TEXT);
+        titleView.setTextSize(17);
+        titleView.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL));
+        titleView.setLetterSpacing(0.04f);
+        titleView.setPadding(0, 0, dp(18), 0);
+        header.addView(titleView, WRAP_CONTENT, WRAP_CONTENT);
+
+        if (topExtras != null) {
+            LinearLayout extras = row();
+            header.addView(extras, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+            topExtras.accept(extras);
+        }
+        return root;
     }
 
-    Button button(LinearLayout parent, String label, Runnable action) {
-        Button button = new Button(getContext());
-        button.setText(label);
-        button.setAllCaps(false);
-        button.setTextSize(13);
-        button.setTextColor(TEXT);
-        button.setMinWidth(0);
-        button.setMinimumWidth(dp(40));
-        button.setMinHeight(dp(42));
-        button.setMinimumHeight(dp(42));
-        button.setPadding(dp(10), dp(3), dp(10), dp(3));
-        button.setBackground(new Bevel());
-        button.setOnClickListener(v -> action.run());
-        int width = parent.getOrientation() == LinearLayout.VERTICAL ? MATCH_PARENT : WRAP_CONTENT;
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(width, WRAP_CONTENT);
-        lp.setMargins(dp(2), dp(2), dp(2), dp(2));
-        parent.addView(button, lp);
-        return button;
+    Dock addDock(LinearLayout root, String summaryText, String actionLabel, Runnable onAction) {
+        divider(root);
+        LinearLayout bar = row();
+        bar.setBackgroundColor(DOCK_BG);
+        bar.setPadding(dp(18), dp(8), dp(18), dp(8));
+        root.addView(bar, MATCH_PARENT, WRAP_CONTENT);
+
+        TextView summary = new TextView(getContext());
+        summary.setText(summaryText);
+        summary.setTextColor(SILVER);
+        summary.setTextSize(12);
+        summary.setLetterSpacing(0.04f);
+        summary.setSingleLine(true);
+        summary.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        bar.addView(summary, new LinearLayout.LayoutParams(0, WRAP_CONTENT, 1));
+
+        Button action = new Button(getContext());
+        action.setText(actionLabel);
+        action.setAllCaps(true);
+        action.setTextColor(0xffffffff);
+        action.setTextSize(13.5f);
+        action.setTypeface(Typeface.DEFAULT_BOLD);
+        action.setLetterSpacing(0.05f);
+        action.setMinHeight(dp(40));
+        action.setMinimumHeight(dp(40));
+        action.setMinWidth(dp(150));
+        action.setPadding(dp(22), dp(6), dp(22), dp(6));
+        action.setBackground(new ActionDrawable());
+        action.setOnClickListener(v -> onAction.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        lp.leftMargin = dp(14);
+        bar.addView(action, lp);
+        return new Dock(bar, summary, action);
+    }
+
+    TextView tabButton(LinearLayout parent, String label, boolean selected, Runnable action) {
+        TextView tab = new TextView(getContext());
+        tab.setText(label);
+        tab.setTextSize(13);
+        tab.setTypeface(Typeface.DEFAULT_BOLD);
+        tab.setLetterSpacing(0.04f);
+        tab.setTextColor(selected ? TEXT : MUTED);
+        tab.setSelected(selected);
+        tab.setBackground(new TabDrawable());
+        tab.setPadding(dp(4), dp(8), dp(4), dp(9));
+        tab.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        lp.rightMargin = dp(20);
+        parent.addView(tab, lp);
+        return tab;
+    }
+
+    TextView pillButton(LinearLayout parent, String label, boolean selected, boolean compact, Runnable action) {
+        TextView pill = new TextView(getContext());
+        pill.setText(label);
+        pill.setTextSize(compact ? 11.5f : 12.5f);
+        pill.setTypeface(Typeface.DEFAULT_BOLD);
+        pill.setTextColor(selected ? AMBER : SILVER);
+        pill.setSelected(selected);
+        pill.setGravity(Gravity.CENTER);
+        pill.setBackground(new PillDrawable());
+        pill.setPadding(dp(compact ? 12 : 14), dp(compact ? 5 : 7), dp(compact ? 12 : 14), dp(compact ? 5 : 7));
+        pill.setMinHeight(dp(compact ? 30 : 34));
+        pill.setOnClickListener(v -> action.run());
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT);
+        lp.rightMargin = dp(6);
+        parent.addView(pill, lp);
+        return pill;
+    }
+
+    void stylePill(TextView pill, boolean selected) {
+        pill.setSelected(selected);
+        pill.setTextColor(selected ? AMBER : SILVER);
+    }
+
+    void styleTab(TextView tab, boolean selected) {
+        tab.setSelected(selected);
+        tab.setTextColor(selected ? TEXT : MUTED);
+    }
+
+    TextView sectionLabel(LinearLayout parent, String label) {
+        TextView view = new TextView(getContext());
+        view.setText(label);
+        view.setTextColor(AMBER);
+        view.setTextSize(11.5f);
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        view.setLetterSpacing(0.06f);
+        view.setPadding(dp(2), dp(12), dp(2), dp(6));
+        parent.addView(view, MATCH_PARENT, WRAP_CONTENT);
+        return view;
+    }
+
+    TextView mutedNote(LinearLayout parent, String label) {
+        TextView view = new TextView(getContext());
+        view.setText(label);
+        view.setTextColor(MUTED);
+        view.setTextSize(13);
+        view.setPadding(dp(4), dp(12), dp(4), dp(8));
+        parent.addView(view, MATCH_PARENT, WRAP_CONTENT);
+        return view;
+    }
+
+    void pillGroup(LinearLayout parent, String label, String[] options, int selected, IntConsumer onSelect) {
+        LinearLayout block = column();
+        block.setPadding(0, dp(6), 0, dp(8));
+        parent.addView(block, MATCH_PARENT, WRAP_CONTENT);
+
+        TextView caption = new TextView(getContext());
+        caption.setText(label);
+        caption.setTextColor(SILVER);
+        caption.setTextSize(12.5f);
+        caption.setPadding(dp(2), 0, 0, dp(6));
+        block.addView(caption, MATCH_PARENT, WRAP_CONTENT);
+
+        HorizontalScrollView scroll = new HorizontalScrollView(getContext());
+        scroll.setHorizontalScrollBarEnabled(false);
+        block.addView(scroll, MATCH_PARENT, WRAP_CONTENT);
+        LinearLayout strip = row();
+        scroll.addView(strip, WRAP_CONTENT, WRAP_CONTENT);
+
+        TextView[] items = new TextView[options.length];
+        for (int i = 0; i < options.length; i++) {
+            int idx = i;
+            items[i] = pillButton(strip, options[i], i == selected, false, () -> {
+                for (int j = 0; j < items.length; j++) stylePill(items[j], j == idx);
+                onSelect.accept(idx);
+            });
+        }
+    }
+
+    Switch toggleRow(LinearLayout parent, String label, boolean value, Consumer<Boolean> onChange) {
+        Switch sw = new Switch(getContext());
+        sw.setText(label);
+        sw.setTextColor(TEXT);
+        sw.setTextSize(13.5f);
+        sw.setChecked(value);
+        sw.setPadding(dp(2), dp(10), dp(2), dp(10));
+        sw.setMinHeight(dp(44));
+        ColorStateList thumb = new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{AMBER, SILVER});
+        ColorStateList track = new ColorStateList(
+                new int[][]{{android.R.attr.state_checked}, {}},
+                new int[]{0x66e88a2e, 0x44c8cfd8});
+        sw.setThumbTintList(thumb);
+        sw.setTrackTintList(track);
+        sw.setOnCheckedChangeListener((v, checked) -> onChange.accept(checked));
+        parent.addView(sw, MATCH_PARENT, WRAP_CONTENT);
+        return sw;
+    }
+
+    SeekBar sliderRow(LinearLayout parent, String label, int min, int max, int initial,
+                      IntFunction<String> format, IntConsumer onChange) {
+        LinearLayout block = column();
+        block.setPadding(0, dp(6), 0, dp(6));
+        parent.addView(block, MATCH_PARENT, WRAP_CONTENT);
+
+        LinearLayout top = row();
+        block.addView(top, MATCH_PARENT, WRAP_CONTENT);
+
+        TextView caption = new TextView(getContext());
+        caption.setText(label);
+        caption.setTextColor(SILVER);
+        caption.setTextSize(12.5f);
+        top.addView(caption, weight(1));
+
+        TextView valueView = new TextView(getContext());
+        valueView.setTextColor(AMBER);
+        valueView.setTextSize(12.5f);
+        valueView.setTypeface(Typeface.DEFAULT_BOLD);
+        valueView.setText(format.apply(initial));
+        top.addView(valueView, WRAP_CONTENT, WRAP_CONTENT);
+
+        SeekBar bar = new SeekBar(getContext());
+        bar.setContentDescription(label);
+        bar.setMax(max - min);
+        bar.setProgress(Math.max(0, Math.min(max - min, initial - min)));
+        bar.setProgressTintList(ColorStateList.valueOf(AMBER));
+        bar.setThumbTintList(ColorStateList.valueOf(AMBER));
+        bar.setProgressBackgroundTintList(ColorStateList.valueOf(0x44c8cfd8));
+        bar.setPadding(dp(8), dp(6), dp(8), dp(6));
+        bar.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onStartTrackingTouch(SeekBar s) {}
+            @Override public void onStopTrackingTouch(SeekBar s) {}
+            @Override public void onProgressChanged(SeekBar s, int progress, boolean user) {
+                int current = min + progress;
+                valueView.setText(format.apply(current));
+                if (user) onChange.accept(current);
+            }
+        });
+        block.addView(bar, MATCH_PARENT, WRAP_CONTENT);
+        return bar;
     }
 
     EditText field(LinearLayout parent, int label, String value) {
-        title(parent, text(label));
+        TextView caption = new TextView(getContext());
+        caption.setText(text(label));
+        caption.setTextColor(SILVER);
+        caption.setTextSize(12.5f);
+        caption.setPadding(dp(2), dp(8), 0, dp(6));
+        parent.addView(caption, MATCH_PARENT, WRAP_CONTENT);
+
         EditText edit = new EditText(getContext());
         edit.setSingleLine();
         edit.setTextColor(TEXT);
-        edit.setHintTextColor(SILVER);
+        edit.setHintTextColor(MUTED);
+        edit.setTextSize(14);
         edit.setContentDescription(text(label));
         edit.setText(value);
-        edit.setBackground(new Bevel());
-        edit.setPadding(dp(10), dp(6), dp(10), dp(6));
+        edit.setBackground(new GlassDrawable(8));
+        edit.setPadding(dp(12), dp(8), dp(12), dp(8));
         parent.addView(edit, MATCH_PARENT, dp(44));
         return edit;
-    }
-
-    void choice(LinearLayout list, int label, String[] values, int selected, IntConsumer change) {
-        LinearLayout line = row();
-        list.addView(line, MATCH_PARENT, WRAP_CONTENT);
-        TextView caption = title(line, text(label));
-        caption.setLayoutParams(weight(1));
-        caption.setTextColor(TEXT);
-        TextView value = new TextView(getContext());
-        value.setGravity(Gravity.CENTER);
-        value.setTextColor(AMBER);
-        value.setText(values[selected]);
-        int[] index = {selected};
-        IntConsumer move = step -> {
-            int i = (index[0] + step + values.length) % values.length;
-            index[0] = i;
-            value.setText(values[i]);
-            change.accept(i);
-        };
-        button(line, "‹", () -> move.accept(-1)).setContentDescription(text(R.string.arb_previous));
-        line.addView(value, weight(1.12f));
-        button(line, "›", () -> move.accept(1)).setContentDescription(text(R.string.arb_next));
     }
 }
