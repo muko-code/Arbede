@@ -1,5 +1,5 @@
 diff --git a/Makefile b/Makefile
-index 6c391b6..c3bbcf1 100644
+index 6c391b6..2f5d398 100644
 --- a/Makefile
 +++ b/Makefile
 @@ -209,6 +209,10 @@ ifndef USE_GLES
@@ -47,6 +47,16 @@ index 6c391b6..c3bbcf1 100644
    
  ifneq ($(USE_RENDERER_DLOPEN), 0)
    Q3ROBJ += \
+@@ -1775,7 +1790,8 @@ ifeq ($(PLATFORM),mingw32)
+     $(B)/client/sys_win32.o
+ else
+   Q3OBJ += \
+-    $(B)/client/sys_unix.o
++    $(B)/client/sys_unix.o \
++    $(B)/client/sys_adpf.o
+ endif
+ 
+ ifeq ($(PLATFORM),darwin)
 diff --git a/code/client/cl_console.c b/code/client/cl_console.c
 index c65980b..edb7662 100644
 --- a/code/client/cl_console.c
@@ -1310,7 +1320,7 @@ index 00566ae..51aed98 100644
  }
  
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index 25bb1c1..20adc9b 100644
+index 25bb1c1..d97be3c 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
 @@ -37,9 +37,12 @@ int demo_protocols[] =
@@ -1392,7 +1402,7 @@ index 25bb1c1..20adc9b 100644
  			case SE_GYROSCOPE:
  				CL_GyroscopeEvent( ev.evValue, ev.evValue2, ev.evTime );
  			break;
-@@ -3065,9 +3075,10 @@ Com_Frame
+@@ -3065,9 +3075,13 @@ Com_Frame
  */
  void Com_Frame( void ) {
  
@@ -1400,13 +1410,16 @@ index 25bb1c1..20adc9b 100644
 -	int		timeVal, timeValSV;
 -	static int	lastTime = 0, bias = 0;
 +	int		msec, realMsec;
-+	int64_t	minUsec, nowUsec, targetUsec;
++	int64_t	minUsec, nowUsec, targetUsec, workStartUsec;
 +	static int	lastTime = 0;
 +	static int64_t	lastFrameUsec = 0, biasUsec = 0;
++#ifndef DEDICATED
++	static int	lastAdpfMaxFps = -1;
++#endif
   
  	int		timeBeforeFirstEvents;
  	int		timeBeforeServer;
-@@ -3096,60 +3107,96 @@ void Com_Frame( void ) {
+@@ -3096,60 +3110,99 @@ void Com_Frame( void ) {
  		timeBeforeFirstEvents = Sys_Milliseconds ();
  	}
  
@@ -1453,7 +1466,8 @@ index 25bb1c1..20adc9b 100644
 +					maxfps = 1000;
 +				minUsec = 1000000LL / maxfps;
 +			} else {
-+				minUsec = 0;
++				// Unlimited mode: keep a 250 FPS (4 ms) floor so Q3 integer-msec physics & netcode stay stable.
++				minUsec = 4000LL;
 +			}
  		}
 +	} else {
@@ -1486,7 +1500,9 @@ index 25bb1c1..20adc9b 100644
 +			if ( svRunning ) {
 +				timeValSV = SV_SendQueuedPackets();
 +			}
-+
+ 
+-			if(timeValSV < timeVal)
+-				timeVal = timeValSV;
 +			nowUsec = Sys_Microseconds();
 +			remUsec = targetUsec - nowUsec;
 +			if ( remUsec <= 0 ) {
@@ -1500,9 +1516,7 @@ index 25bb1c1..20adc9b 100644
 +					waitUsec = svUsec;
 +				}
 +			}
- 
--			if(timeValSV < timeVal)
--				timeVal = timeValSV;
++
 +			if ( com_busyWait->integer || waitUsec <= 350LL ) {
 +				NET_Sleep( 0 );
 +			} else if ( waitUsec >= 2000LL ) {
@@ -1536,6 +1550,8 @@ index 25bb1c1..20adc9b 100644
 +		biasUsec = 0;
 +	}
 +	lastFrameUsec = nowUsec;
++	workStartUsec = nowUsec;
++	Sys_ConsumeSwapWaitUsec();
  	
  	lastTime = com_frameTime;
  	com_frameTime = Com_EventLoop();
@@ -1546,6 +1562,31 @@ index 25bb1c1..20adc9b 100644
 +	}
  
  	Cbuf_Execute ();
+ 
+@@ -3259,6 +3312,24 @@ void Com_Frame( void ) {
+ 
+ 	Com_ReadFromPipe( );
+ 
++#ifndef DEDICATED
++	if ( !com_dedicated->integer ) {
++		int64_t swapWaitUsec = Sys_ConsumeSwapWaitUsec();
++		int64_t activeWorkUsec = ( Sys_Microseconds() - workStartUsec ) - swapWaitUsec;
++		int cfgMaxFps = com_maxfps ? com_maxfps->integer : 60;
++		if ( cfgMaxFps != lastAdpfMaxFps ) {
++			lastAdpfMaxFps = cfgMaxFps;
++			Sys_ADPF_SetTargetFps( cfgMaxFps, Sys_ADPF_GetDisplayRefreshHz() );
++		}
++		if ( activeWorkUsec < 100LL ) {
++			activeWorkUsec = 100LL;
++		} else if ( activeWorkUsec > 250000LL ) {
++			activeWorkUsec = 250000LL;
++		}
++		Sys_ADPF_ReportWorkDuration( activeWorkUsec * 1000LL );
++	}
++#endif
++
+ 	com_frameNumber++;
+ }
  
 diff --git a/code/qcommon/q_shared.h b/code/qcommon/q_shared.h
 index ffcbe3c..78a640a 100644
@@ -1561,7 +1602,7 @@ index ffcbe3c..78a640a 100644
  #define	MAX_GLOBAL_SERVERS				4096
  #define	MAX_OTHER_SERVERS					128
 diff --git a/code/qcommon/qcommon.h b/code/qcommon/qcommon.h
-index 71d3ccc..a930eec 100644
+index 71d3ccc..0cf1880 100644
 --- a/code/qcommon/qcommon.h
 +++ b/code/qcommon/qcommon.h
 @@ -811,7 +811,6 @@ typedef enum {
@@ -1580,7 +1621,7 @@ index 71d3ccc..a930eec 100644
  
  void CL_JoystickEvent( int axis, int value, int time );
  
-@@ -1122,6 +1120,10 @@ void	Sys_Print( const char *msg );
+@@ -1122,6 +1120,14 @@ void	Sys_Print( const char *msg );
  // Sys_Milliseconds should only be used for profiling purposes,
  // any game related timing information should come from event timestamps
  int		Sys_Milliseconds (void);
@@ -1588,10 +1629,14 @@ index 71d3ccc..a930eec 100644
 +void	Sys_PauseClock (void);
 +void	Sys_ResumeClock (void);
 +qboolean Sys_ConsumeClockResumed (void);
++void	Sys_RecordSwapWaitUsec (int64_t usec);
++int64_t	Sys_ConsumeSwapWaitUsec (void);
++
++#include "../sys/sys_adpf.h"
  
  void	Sys_SnapVector( float *v );
  
-@@ -1161,6 +1163,7 @@ char *Sys_ConsoleInput(void);
+@@ -1161,6 +1167,7 @@ char *Sys_ConsoleInput(void);
  char **Sys_ListFiles( const char *directory, const char *extension, char *filter, int *numfiles, qboolean wantsubs );
  void	Sys_FreeFileList( char **list );
  void	Sys_Sleep(int msec);
@@ -1888,10 +1933,10 @@ index 7be307a..550d156 100644
  
  	backEnd.projection2D = qfalse;
 diff --git a/code/renderer/tr_bsp.c b/code/renderer/tr_bsp.c
-index cefe06b..25a697e 100644
+index cefe06b..ed865c5 100644
 --- a/code/renderer/tr_bsp.c
 +++ b/code/renderer/tr_bsp.c
-@@ -1865,6 +1865,72 @@ void RE_LoadWorldMap( const char *name ) {
+@@ -1865,6 +1865,73 @@ void RE_LoadWorldMap( const char *name ) {
  	// only set tr.world now that we know the entire level has loaded properly
  	tr.world = &s_worldData;
  
@@ -1962,14 +2007,15 @@ index cefe06b..25a697e 100644
 +	}
 +
 +	GLES2_WorldVBO_EndBuild();
++	GLES2_WarmupShaders();
 +}
 +#endif
 diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
 new file mode 100644
-index 0000000..7d1d53a
+index 0000000..318493c
 --- /dev/null
 +++ b/code/renderer/tr_gles2.c
-@@ -0,0 +1,1255 @@
+@@ -0,0 +1,1597 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2006,6 +2052,10 @@ index 0000000..7d1d53a
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
++#include <sys/stat.h>
++#ifndef GLES2_TEST_MOCK
++#include <dlfcn.h>
++#endif
 +
 +#define TR_GLES2_IMPL 1
 +#ifdef GLES2_TEST_MOCK
@@ -2030,6 +2080,26 @@ index 0000000..7d1d53a
 +
 +#define GLES2_MAX_WORLD_CHUNKS  64
 +#define GLES2_CHUNK_MAX_VERTS   65535
++
++#define GLES2_BIN_CACHE_MAGIC   0x43534241u /* "ABSC" */
++#define GLES2_BIN_CACHE_VERSION 1u
++#define GLES2_BIN_CACHE_MAX_LEN (4u * 1024u * 1024u)
++
++typedef void ( *gles2GetProgramBinaryFn )( GLuint, GLsizei, GLsizei *, GLenum *, void * );
++typedef void ( *gles2ProgramBinaryFn )( GLuint, GLenum, const void *, GLsizei );
++typedef void ( *gles2ProgramParameteriFn )( GLuint, GLenum, GLint );
++
++typedef struct {
++	uint32_t magic;
++	uint32_t version;
++	uint32_t texMode;
++	uint32_t alphaMode;
++	uint32_t clipMode;
++	uint32_t binaryFormat;
++	uint32_t binaryLen;
++	uint32_t payloadCrc;
++	uint64_t fingerprint;
++} gles2BinHeader_t;
 +
 +enum {
 +	TEXMODE_NONE = 0,
@@ -2077,9 +2147,19 @@ index 0000000..7d1d53a
 +	GLushort    *staticIndices;
 +} gles2WorldChunk_t;
 +
++static char s_cacheDir[256] = { 0 };
++
 +static struct {
 +	int initialized;
 +	int isGLES3;
++	int warmedUp;
++	int hasProgramBinary;
++	int cachedLoads;
++	int compiledBuilds;
++	int warmupDraws;
++	gles2GetProgramBinaryFn pfnGetProgramBinary;
++	gles2ProgramBinaryFn    pfnProgramBinary;
++	gles2ProgramParameteriFn pfnProgramParameteri;
 +	char infoLine[192];
 +
 +	/* Shader cache */
@@ -2339,48 +2419,174 @@ index 0000000..7d1d53a
 +		texExpr,
 +		alphaExpr );
 +
-+	vs = GLES2_CompileShader( GL_VERTEX_SHADER, vsrc );
-+	if ( !vs ) {
-+		return 0;
-+	}
-+	fs = GLES2_CompileShader( GL_FRAGMENT_SHADER, fsrc );
-+	if ( !fs ) {
-+		glDeleteShader( vs );
-+		return 0;
-+	}
++	prog = 0;
++	{
++		uint64_t fp = 14695981039346656037ULL;
++		const char *parts[5];
++		int pIdx;
++		parts[0] = (const char *)glGetString( GL_VENDOR );
++		parts[1] = (const char *)glGetString( GL_RENDERER );
++		parts[2] = (const char *)glGetString( GL_VERSION );
++		parts[3] = vsrc;
++		parts[4] = fsrc;
++		for ( pIdx = 0; pIdx < 5; pIdx++ ) {
++			const unsigned char *s = (const unsigned char *)( parts[pIdx] ? parts[pIdx] : "" );
++			while ( *s ) {
++				fp ^= (uint64_t)( *s++ );
++				fp *= 1099511628211ULL;
++			}
++			fp ^= 0xFFu;
++			fp *= 1099511628211ULL;
++		}
 +
-+	prog = glCreateProgram();
-+	if ( !prog ) {
-+		glDeleteShader( vs );
-+		glDeleteShader( fs );
-+		return 0;
-+	}
++		/* Try validated disk binary cache first if driver supports program binaries */
++		if ( g2.hasProgramBinary && g2.pfnProgramBinary && s_cacheDir[0] ) {
++			char path[320];
++			FILE *f;
++			snprintf( path, sizeof( path ), "%s/p_%d_%d_%d.bin", s_cacheDir, texMode, alphaMode, clipMode );
++			f = fopen( path, "rb" );
++			if ( f ) {
++				gles2BinHeader_t hdr;
++				if ( fread( &hdr, sizeof( hdr ), 1, f ) == 1 &&
++				     hdr.magic == GLES2_BIN_CACHE_MAGIC &&
++				     hdr.version == GLES2_BIN_CACHE_VERSION &&
++				     hdr.texMode == (uint32_t)texMode &&
++				     hdr.alphaMode == (uint32_t)alphaMode &&
++				     hdr.clipMode == (uint32_t)clipMode &&
++				     hdr.fingerprint == fp &&
++				     hdr.binaryLen > 0 && hdr.binaryLen <= GLES2_BIN_CACHE_MAX_LEN ) {
++					unsigned char *buf = (unsigned char *)malloc( hdr.binaryLen );
++					if ( buf ) {
++						if ( fread( buf, 1, hdr.binaryLen, f ) == hdr.binaryLen ) {
++							uint32_t crc = 2166136261u;
++							uint32_t bi;
++							for ( bi = 0; bi < hdr.binaryLen; bi++ ) {
++								crc ^= buf[bi];
++								crc *= 16777619u;
++							}
++							if ( crc == hdr.payloadCrc ) {
++								GLuint cand = glCreateProgram();
++								if ( cand ) {
++									while ( glGetError() != GL_NO_ERROR ) {}
++									g2.pfnProgramBinary( cand, (GLenum)hdr.binaryFormat, buf, (GLsizei)hdr.binaryLen );
++									ok = 0;
++									glGetProgramiv( cand, GL_LINK_STATUS, &ok );
++									if ( ok && glGetError() == GL_NO_ERROR ) {
++										prog = cand;
++										g2.cachedLoads++;
++									} else {
++										glDeleteProgram( cand );
++									}
++								}
++							}
++						}
++						free( buf );
++					}
++				}
++				fclose( f );
++				if ( !prog ) {
++					remove( path );
++				}
++			}
++		}
 +
-+	glAttachShader( prog, vs );
-+	glAttachShader( prog, fs );
-+	glBindAttribLocation( prog, GLES2_ATTR_POS, "a_Pos" );
-+	glBindAttribLocation( prog, GLES2_ATTR_COLOR, "a_Color" );
-+	if ( useTex0 ) {
-+		glBindAttribLocation( prog, GLES2_ATTR_TEX0, "a_Tex0" );
-+	}
-+	if ( useTex1 ) {
-+		glBindAttribLocation( prog, GLES2_ATTR_TEX1, "a_Tex1" );
-+	}
-+	glLinkProgram( prog );
-+	glDeleteShader( vs );
-+	glDeleteShader( fs );
++		if ( !prog ) {
++			vs = GLES2_CompileShader( GL_VERTEX_SHADER, vsrc );
++			if ( !vs ) {
++				return 0;
++			}
++			fs = GLES2_CompileShader( GL_FRAGMENT_SHADER, fsrc );
++			if ( !fs ) {
++				glDeleteShader( vs );
++				return 0;
++			}
 +
-+	glGetProgramiv( prog, GL_LINK_STATUS, &ok );
-+	if ( !ok ) {
-+		char logBuf[512];
-+		GLsizei len = 0;
-+		glGetProgramInfoLog( prog, (GLsizei)sizeof( logBuf ) - 1, &len, logBuf );
-+		logBuf[len > 0 ? len : 0] = '\0';
-+		GLES2_Log( "GLES2 program link error: " );
-+		GLES2_Log( logBuf );
-+		GLES2_Log( "\n" );
-+		glDeleteProgram( prog );
-+		return 0;
++			prog = glCreateProgram();
++			if ( !prog ) {
++				glDeleteShader( vs );
++				glDeleteShader( fs );
++				return 0;
++			}
++
++			glAttachShader( prog, vs );
++			glAttachShader( prog, fs );
++			glBindAttribLocation( prog, GLES2_ATTR_POS, "a_Pos" );
++			glBindAttribLocation( prog, GLES2_ATTR_COLOR, "a_Color" );
++			if ( useTex0 ) {
++				glBindAttribLocation( prog, GLES2_ATTR_TEX0, "a_Tex0" );
++			}
++			if ( useTex1 ) {
++				glBindAttribLocation( prog, GLES2_ATTR_TEX1, "a_Tex1" );
++			}
++			if ( g2.hasProgramBinary && g2.pfnProgramParameteri ) {
++				g2.pfnProgramParameteri( prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE );
++			}
++			glLinkProgram( prog );
++			glDeleteShader( vs );
++			glDeleteShader( fs );
++
++			glGetProgramiv( prog, GL_LINK_STATUS, &ok );
++			if ( !ok ) {
++				char logBuf[512];
++				GLsizei len = 0;
++				glGetProgramInfoLog( prog, (GLsizei)sizeof( logBuf ) - 1, &len, logBuf );
++				logBuf[len > 0 ? len : 0] = '\0';
++				GLES2_Log( "GLES2 program link error: " );
++				GLES2_Log( logBuf );
++				GLES2_Log( "\n" );
++				glDeleteProgram( prog );
++				return 0;
++			}
++			g2.compiledBuilds++;
++
++			/* Save validated binary atomically for next startup */
++			if ( g2.hasProgramBinary && g2.pfnGetProgramBinary && s_cacheDir[0] ) {
++				GLint binLen = 0;
++				glGetProgramiv( prog, GL_PROGRAM_BINARY_LENGTH, &binLen );
++				if ( binLen > 0 && (uint32_t)binLen <= GLES2_BIN_CACHE_MAX_LEN ) {
++					unsigned char *buf = (unsigned char *)malloc( (size_t)binLen );
++					if ( buf ) {
++						GLsizei actualLen = 0;
++						GLenum binFmt = 0;
++						g2.pfnGetProgramBinary( prog, binLen, &actualLen, &binFmt, buf );
++						if ( actualLen > 0 && actualLen <= binLen && glGetError() == GL_NO_ERROR ) {
++							char path[320], tmpPath[336];
++							FILE *f;
++							gles2BinHeader_t hdr;
++							uint32_t crc = 2166136261u;
++							GLsizei bi;
++							for ( bi = 0; bi < actualLen; bi++ ) {
++								crc ^= buf[bi];
++								crc *= 16777619u;
++							}
++							hdr.magic = GLES2_BIN_CACHE_MAGIC;
++							hdr.version = GLES2_BIN_CACHE_VERSION;
++							hdr.texMode = (uint32_t)texMode;
++							hdr.alphaMode = (uint32_t)alphaMode;
++							hdr.clipMode = (uint32_t)clipMode;
++							hdr.binaryFormat = (uint32_t)binFmt;
++							hdr.binaryLen = (uint32_t)actualLen;
++							hdr.payloadCrc = crc;
++							hdr.fingerprint = fp;
++							snprintf( path, sizeof( path ), "%s/p_%d_%d_%d.bin", s_cacheDir, texMode, alphaMode, clipMode );
++							snprintf( tmpPath, sizeof( tmpPath ), "%s.tmp", path );
++							f = fopen( tmpPath, "wb" );
++							if ( f ) {
++								if ( fwrite( &hdr, sizeof( hdr ), 1, f ) == 1 &&
++								     fwrite( buf, 1, (size_t)actualLen, f ) == (size_t)actualLen ) {
++									fclose( f );
++									rename( tmpPath, path );
++								} else {
++									fclose( f );
++									remove( tmpPath );
++								}
++							}
++						}
++						free( buf );
++					}
++				}
++			}
++		}
 +	}
 +
 +	out->program = prog;
@@ -2487,6 +2693,189 @@ index 0000000..7d1d53a
 +	return prog;
 +}
 +
++void GLES2_SetCacheDir( const char *dir ) {
++	if ( !dir || !dir[0] ) {
++		s_cacheDir[0] = '\0';
++		return;
++	}
++	snprintf( s_cacheDir, sizeof( s_cacheDir ), "%s", dir );
++	mkdir( s_cacheDir, 0750 );
++}
++
++static void GLES2_InitProgramBinarySupport( void ) {
++	GLint numFormats = 0;
++	g2.hasProgramBinary = 0;
++	g2.pfnGetProgramBinary = NULL;
++	g2.pfnProgramBinary = NULL;
++	g2.pfnProgramParameteri = NULL;
++
++	glGetIntegerv( GL_NUM_PROGRAM_BINARY_FORMATS, &numFormats );
++	if ( glGetError() != GL_NO_ERROR || numFormats <= 0 ) {
++		return;
++	}
++#ifdef GLES2_TEST_MOCK
++	g2.pfnGetProgramBinary = glGetProgramBinary;
++	g2.pfnProgramBinary = glProgramBinary;
++	g2.pfnProgramParameteri = NULL;
++	g2.hasProgramBinary = 1;
++#else
++	g2.pfnGetProgramBinary = (gles2GetProgramBinaryFn)dlsym( RTLD_DEFAULT, "glGetProgramBinary" );
++	g2.pfnProgramBinary = (gles2ProgramBinaryFn)dlsym( RTLD_DEFAULT, "glProgramBinary" );
++	if ( !g2.pfnGetProgramBinary || !g2.pfnProgramBinary ) {
++		g2.pfnGetProgramBinary = (gles2GetProgramBinaryFn)dlsym( RTLD_DEFAULT, "glGetProgramBinaryOES" );
++		g2.pfnProgramBinary = (gles2ProgramBinaryFn)dlsym( RTLD_DEFAULT, "glProgramBinaryOES" );
++	}
++	if ( g2.isGLES3 ) {
++		g2.pfnProgramParameteri = (gles2ProgramParameteriFn)dlsym( RTLD_DEFAULT, "glProgramParameteri" );
++	}
++	if ( g2.pfnGetProgramBinary && g2.pfnProgramBinary ) {
++		g2.hasProgramBinary = 1;
++	}
++#endif
++}
++
++void GLES2_WarmupShaders( void ) {
++	static const struct {
++		int texMode;
++		int alphaMode;
++		int clipMode;
++		int warmBlend;
++	} coreShaders[] = {
++		{ TEXMODE_SINGLE_MODULATE, ATEST_NONE,  0, 1 },
++		{ TEXMODE_MULTI_MODULATE,  ATEST_NONE,  0, 0 },
++		{ TEXMODE_SINGLE_MODULATE, ATEST_GT_0,  0, 1 },
++		{ TEXMODE_SINGLE_MODULATE, ATEST_GE_80, 0, 0 },
++		{ TEXMODE_SINGLE_MODULATE, ATEST_LT_80, 0, 0 },
++		{ TEXMODE_NONE,            ATEST_NONE,  0, 1 },
++		{ TEXMODE_SINGLE_REPLACE,  ATEST_NONE,  0, 0 },
++		{ TEXMODE_MULTI_ADD,       ATEST_NONE,  0, 1 },
++		{ TEXMODE_MULTI_DECAL,     ATEST_NONE,  0, 0 },
++		{ TEXMODE_MULTI_MODULATE,  ATEST_NONE,  1, 0 }
++	};
++	static const gles2Vert_t dummyVerts[3] = {
++		{ { -2.0f, -2.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 255, 255, 255, 255 } },
++		{ { -2.0f, -2.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 0.0f }, { 255, 255, 255, 255 } },
++		{ { -2.0f, -2.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, 1.0f }, { 255, 255, 255, 255 } }
++	};
++	static const GLushort dummyIdx[3] = { 0, 1, 2 };
++	static const GLfloat identityMat[16] = {
++		1.0f, 0.0f, 0.0f, 0.0f,
++		0.0f, 1.0f, 0.0f, 0.0f,
++		0.0f, 0.0f, 1.0f, 0.0f,
++		0.0f, 0.0f, 0.0f, 1.0f
++	};
++	static const GLfloat dummyClip[4] = { 0.0f, 0.0f, 1.0f, 1.0f };
++	GLboolean prevScissor, prevBlend, prevDepth, prevCull, prevDepthMask;
++	GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
++	GLint prevScissorBox[4] = { 0, 0, 1, 1 };
++	size_t i;
++	char msg[160];
++
++	if ( !g2.initialized || g2.warmedUp ) {
++		return;
++	}
++
++	prevScissor = glIsEnabled( GL_SCISSOR_TEST );
++	prevBlend = glIsEnabled( GL_BLEND );
++	prevDepth = glIsEnabled( GL_DEPTH_TEST );
++	prevCull = glIsEnabled( GL_CULL_FACE );
++	glGetBooleanv( GL_COLOR_WRITEMASK, prevColorMask );
++	glGetBooleanv( GL_DEPTH_WRITEMASK, &prevDepthMask );
++	glGetIntegerv( GL_SCISSOR_BOX, prevScissorBox );
++
++	/* Invisible 1x1 masked dummy draw triggers Adreno/Mali/Xclipse driver JIT compilation now */
++	glEnable( GL_SCISSOR_TEST );
++	glScissor( 0, 0, 1, 1 );
++	glColorMask( GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE );
++	glDepthMask( GL_FALSE );
++	glDisable( GL_CULL_FACE );
++
++	GLES2_BindArrayBuffer( g2.dynVbo[0] );
++	glBufferData( GL_ARRAY_BUFFER, (GLsizeiptr)sizeof( dummyVerts ), dummyVerts, GL_STREAM_DRAW );
++	GLES2_BindElementBuffer( g2.dynIbo[0] );
++	glBufferData( GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)sizeof( dummyIdx ), dummyIdx, GL_STREAM_DRAW );
++
++	GLES2_SetAttribArray( GLES2_ATTR_POS, 1 );
++	glVertexAttribPointer( GLES2_ATTR_POS, 3, GL_FLOAT, GL_FALSE,
++	                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, xyz ) );
++	GLES2_SetAttribArray( GLES2_ATTR_COLOR, 1 );
++	glVertexAttribPointer( GLES2_ATTR_COLOR, 4, GL_UNSIGNED_BYTE, GL_TRUE,
++	                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, rgba ) );
++	GLES2_SetAttribArray( GLES2_ATTR_TEX0, 1 );
++	glVertexAttribPointer( GLES2_ATTR_TEX0, 2, GL_FLOAT, GL_FALSE,
++	                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, st0 ) );
++	GLES2_SetAttribArray( GLES2_ATTR_TEX1, 1 );
++	glVertexAttribPointer( GLES2_ATTR_TEX1, 2, GL_FLOAT, GL_FALSE,
++	                       sizeof( gles2Vert_t ), (const void *)offsetof( gles2Vert_t, st1 ) );
++
++	for ( i = 0; i < sizeof( coreShaders ) / sizeof( coreShaders[0] ); i++ ) {
++		gles2Program_t *p = GLES2_GetProgram( coreShaders[i].texMode,
++		                                      coreShaders[i].alphaMode,
++		                                      coreShaders[i].clipMode );
++		if ( !p || !p->program ) {
++			continue;
++		}
++		if ( g2.currentProgram != p->program ) {
++			glUseProgram( p->program );
++			g2.currentProgram = p->program;
++		}
++		if ( p->uMVP >= 0 ) {
++			glUniformMatrix4fv( p->uMVP, 1, GL_FALSE, identityMat );
++		}
++		if ( coreShaders[i].clipMode ) {
++			if ( p->uMV >= 0 ) {
++				glUniformMatrix4fv( p->uMV, 1, GL_FALSE, identityMat );
++			}
++			if ( p->uClipPlane >= 0 ) {
++				glUniform4fv( p->uClipPlane, 1, dummyClip );
++			}
++		}
++
++		/* Opaque depth-tested state */
++		glDisable( GL_BLEND );
++		glEnable( GL_DEPTH_TEST );
++		glDrawElements( GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, (const void *)0 );
++		g2.warmupDraws++;
++
++		/* Alpha-blended + additive effect states for key dynamic shaders */
++		if ( coreShaders[i].warmBlend ) {
++			glEnable( GL_BLEND );
++			glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++			glDrawElements( GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, (const void *)0 );
++			g2.warmupDraws++;
++
++			glBlendFunc( GL_SRC_ALPHA, GL_ONE );
++			glDrawElements( GL_TRIANGLES, 3, GL_UNSIGNED_SHORT, (const void *)0 );
++			g2.warmupDraws++;
++		}
++	}
++
++	/* Restore exact GL state */
++	glColorMask( prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3] );
++	glDepthMask( prevDepthMask );
++	glScissor( prevScissorBox[0], prevScissorBox[1], prevScissorBox[2], prevScissorBox[3] );
++	if ( !prevScissor ) glDisable( GL_SCISSOR_TEST );
++	if ( prevBlend ) glEnable( GL_BLEND ); else glDisable( GL_BLEND );
++	if ( prevDepth ) glEnable( GL_DEPTH_TEST ); else glDisable( GL_DEPTH_TEST );
++	if ( prevCull ) glEnable( GL_CULL_FACE ); else glDisable( GL_CULL_FACE );
++	glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++
++	g2.warmedUp = 1;
++	GLES2_ResetFrameState();
++
++	snprintf( msg, sizeof( msg ),
++		"Arbede shader warmup: %d cached, %d compiled, %d warmup draws (binaryCache=%s)\n",
++		g2.cachedLoads, g2.compiledBuilds, g2.warmupDraws,
++		g2.hasProgramBinary ? "on" : "off" );
++	GLES2_Log( msg );
++}
++
++void GLES2_WarmupStats( int *outCached, int *outCompiled, int *outDraws ) {
++	if ( outCached ) *outCached = g2.cachedLoads;
++	if ( outCompiled ) *outCompiled = g2.compiledBuilds;
++	if ( outDraws ) *outDraws = g2.warmupDraws;
++}
++
 +void GLES2_Init( void ) {
 +	const char *verStr;
 +	int i;
@@ -2498,6 +2887,7 @@ index 0000000..7d1d53a
 +
 +	verStr = (const char *)glGetString( GL_VERSION );
 +	g2.isGLES3 = ( verStr && strstr( verStr, "OpenGL ES 3." ) != NULL ) ? 1 : 0;
++	GLES2_InitProgramBinarySupport();
 +
 +	g2.matrixMode = GL_MODELVIEW;
 +	GLES2_MatIdentity( g2.projStack[0] );
@@ -2527,14 +2917,12 @@ index 0000000..7d1d53a
 +
 +	g2.initialized = 1;
 +
-+	/* Compile the three hottest core shaders immediately so the first frame renders cleanly */
-+	GLES2_GetProgram( TEXMODE_SINGLE_MODULATE, ATEST_NONE, 0 );
-+	GLES2_GetProgram( TEXMODE_MULTI_MODULATE, ATEST_NONE, 0 );
-+	GLES2_GetProgram( TEXMODE_SINGLE_MODULATE, ATEST_GT_0, 0 );
++	/* Precompile core permutations + driver JIT warmup (uses disk binary cache when valid) */
++	GLES2_WarmupShaders();
 +
 +	snprintf( g2.infoLine, sizeof( g2.infoLine ),
-+		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring stream, static world VBOs)",
-+		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE );
++		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring stream, static world VBOs, warmup+cache=%s)",
++		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE, g2.hasProgramBinary ? "bin" : "jit" );
 +	GLES2_Log( "Arbede renderer: " );
 +	GLES2_Log( g2.infoLine );
 +	GLES2_Log( "\n" );
@@ -3227,10 +3615,10 @@ index 0000000..7d1d53a
 +#endif /* USE_GLES2 */
 diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
 new file mode 100644
-index 0000000..4cd0ddb
+index 0000000..c2f93cc
 --- /dev/null
 +++ b/code/renderer/tr_gles2.h
-@@ -0,0 +1,143 @@
+@@ -0,0 +1,155 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -3317,6 +3705,15 @@ index 0000000..4cd0ddb
 +#ifndef GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT
 +#define GL_MAX_TEXTURE_MAX_ANISOTROPY_EXT   0x84FF
 +#endif
++#ifndef GL_PROGRAM_BINARY_LENGTH
++#define GL_PROGRAM_BINARY_LENGTH            0x8741
++#endif
++#ifndef GL_NUM_PROGRAM_BINARY_FORMATS
++#define GL_NUM_PROGRAM_BINARY_FORMATS       0x87FE
++#endif
++#ifndef GL_PROGRAM_BINARY_RETRIEVABLE_HINT
++#define GL_PROGRAM_BINARY_RETRIEVABLE_HINT  0x8257
++#endif
 +
 +/* Compact 32-byte GPU vertex used by both static world VBOs and dynamic streaming VBOs */
 +typedef struct {
@@ -3326,7 +3723,10 @@ index 0000000..4cd0ddb
 +	GLubyte rgba[4];
 +} gles2Vert_t;
 +
++void GLES2_SetCacheDir( const char *dir );
 +void GLES2_Init( void );
++void GLES2_WarmupShaders( void );
++void GLES2_WarmupStats( int *outCached, int *outCompiled, int *outDraws );
 +void GLES2_Shutdown( void );
 +void GLES2_ResetFrameState( void );
 +int  GLES2_IsGLES3( void );
@@ -3403,21 +3803,29 @@ index 39ede4a..4155062 100644
  	if ( image->TMU == 1 ) {
  		GL_SelectTexture( 0 );
 diff --git a/code/renderer/tr_init.c b/code/renderer/tr_init.c
-index b70115a..8d1eccd 100644
+index b70115a..ad68740 100644
 --- a/code/renderer/tr_init.c
 +++ b/code/renderer/tr_init.c
-@@ -200,6 +200,10 @@ static void InitOpenGL( void )
+@@ -200,6 +200,18 @@ static void InitOpenGL( void )
  		
  		GLimp_Init();
  
 +#ifdef USE_GLES2
-+		GLES2_Init();
++		{
++			cvar_t *home = ri.Cvar_Get( "fs_homepath", "", 0 );
++			if ( home && home->string && home->string[0] ) {
++				char cacheDir[MAX_OSPATH];
++				Com_sprintf( cacheDir, sizeof( cacheDir ), "%s/shadercache", home->string );
++				GLES2_SetCacheDir( cacheDir );
++			}
++			GLES2_Init();
++		}
 +#endif
 +
  		strcpy( renderer_buffer, glConfig.renderer_string );
  		Q_strlwr( renderer_buffer );
  
-@@ -247,12 +251,14 @@ void GL_CheckErrors( void ) {
+@@ -247,12 +259,14 @@ void GL_CheckErrors( void ) {
  		case GL_INVALID_OPERATION:
  			strcpy( s, "GL_INVALID_OPERATION" );
  			break;
@@ -3432,7 +3840,7 @@ index b70115a..8d1eccd 100644
  		case GL_OUT_OF_MEMORY:
  			strcpy( s, "GL_OUT_OF_MEMORY" );
  			break;
-@@ -1004,6 +1010,9 @@ void GfxInfo_f( void )
+@@ -1004,6 +1018,9 @@ void GfxInfo_f( void )
  	if ( r_finish->integer ) {
  		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
  	}
@@ -3442,7 +3850,7 @@ index b70115a..8d1eccd 100644
  }
  
  /*
-@@ -1299,6 +1308,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+@@ -1299,6 +1316,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
  		R_SyncRenderThread();
  		R_ShutdownCommandBuffers();
  		R_DeleteTextures();
@@ -3856,21 +4264,29 @@ index a0830ac..f0977ed 100644
  	if ( image->TMU == 1 ) {
  		GL_SelectTexture( 0 );
 diff --git a/code/renderer_oa/tr_init.c b/code/renderer_oa/tr_init.c
-index 7b008dd..a484a5d 100644
+index 7b008dd..90fb8ba 100644
 --- a/code/renderer_oa/tr_init.c
 +++ b/code/renderer_oa/tr_init.c
-@@ -218,6 +218,10 @@ static void InitOpenGL( void )
+@@ -218,6 +218,18 @@ static void InitOpenGL( void )
  		GLimp_Init();
  		GLimp_InitExtraExtensions();
  
 +#ifdef USE_GLES2
-+		GLES2_Init();
++		{
++			cvar_t *home = ri.Cvar_Get( "fs_homepath", "", 0 );
++			if ( home && home->string && home->string[0] ) {
++				char cacheDir[MAX_OSPATH];
++				Com_sprintf( cacheDir, sizeof( cacheDir ), "%s/shadercache", home->string );
++				GLES2_SetCacheDir( cacheDir );
++			}
++			GLES2_Init();
++		}
 +#endif
 +
  		strcpy( renderer_buffer, glConfig.renderer_string );
  		Q_strlwr( renderer_buffer );
  
-@@ -268,12 +272,14 @@ void GL_CheckErrors( void ) {
+@@ -268,12 +280,14 @@ void GL_CheckErrors( void ) {
  		case GL_INVALID_OPERATION:
  			strcpy( s, "GL_INVALID_OPERATION" );
  			break;
@@ -3885,7 +4301,7 @@ index 7b008dd..a484a5d 100644
  		case GL_OUT_OF_MEMORY:
  			strcpy( s, "GL_OUT_OF_MEMORY" );
  			break;
-@@ -1003,6 +1009,9 @@ void GfxInfo_f( void )
+@@ -1003,6 +1017,9 @@ void GfxInfo_f( void )
  	if ( r_finish->integer ) {
  		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
  	}
@@ -3895,7 +4311,7 @@ index 7b008dd..a484a5d 100644
  }
  
  /*
-@@ -1427,6 +1436,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+@@ -1427,6 +1444,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
  		R_SyncRenderThread();
  		R_ShutdownCommandBuffers();
  		R_DeleteTextures();
@@ -3966,7 +4382,7 @@ index 359e32d..09ef324 100644
  	//Com_Printf("R_DrawElements(): r_primitives %d numIndexes %d\n", r_primitives->integer, numIndexes);
  	if ( r_primitives->integer != 2 && r_primitives->integer != 0 ) {
 diff --git a/code/sdl/sdl_glimp.c b/code/sdl/sdl_glimp.c
-index 4ad71dc..5796178 100644
+index 4ad71dc..16757a8 100644
 --- a/code/sdl/sdl_glimp.c
 +++ b/code/sdl/sdl_glimp.c
 @@ -662,6 +662,13 @@ static void GLimp_InitExtensions( void )
@@ -3983,8 +4399,18 @@ index 4ad71dc..5796178 100644
  	ri.Printf( PRINT_ALL, "...using GL_ARB_multitexture\n" );
  #endif
  
+@@ -814,7 +821,9 @@ void GLimp_EndFrame( void )
+ 	// don't flip if drawing to front buffer
+ 	if ( Q_stricmp( r_drawBuffer->string, "GL_FRONT" ) != 0 )
+ 	{
++		int64_t swapStart = Sys_Microseconds();
+ 		SDL_GL_SwapBuffers();
++		Sys_RecordSwapWaitUsec( Sys_Microseconds() - swapStart );
+ 	}
+ 
+ 	if( r_fullscreen->modified )
 diff --git a/code/sdl/sdl_input.c b/code/sdl/sdl_input.c
-index 99f0434..f7ce124 100644
+index 99f0434..f2c659d 100644
 --- a/code/sdl/sdl_input.c
 +++ b/code/sdl/sdl_input.c
 @@ -34,6 +34,9 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -4372,13 +4798,14 @@ index 99f0434..f7ce124 100644
  	}
  }
  
-@@ -1333,6 +1075,22 @@ void IN_InitKeyLockStates( void )
+@@ -1333,6 +1075,24 @@ void IN_InitKeyLockStates( void )
  IN_Init
  ===============
  */
 +#ifdef __ANDROID__
 +static void Arbede_PutToBackground( void )
 +{
++	Sys_ADPF_Pause();
 +	Sys_PauseClock();
 +	SDL_ANDROID_PauseAudioPlayback();
 +}
@@ -4386,6 +4813,7 @@ index 99f0434..f7ce124 100644
 +static void Arbede_AppRestored( void )
 +{
 +	Sys_ResumeClock();
++	Sys_ADPF_Resume();
 +	SDL_ANDROID_ResumeAudioPlayback();
 +	// Reload GL state/textures if the OS evicted the EGL context while backgrounded.
 +	vidRestartTime = 1;
@@ -4395,7 +4823,7 @@ index 99f0434..f7ce124 100644
  void IN_Init( void )
  {
  	int appState;
-@@ -1354,8 +1112,6 @@ void IN_Init( void )
+@@ -1354,8 +1114,6 @@ void IN_Init( void )
  	in_joystick = Cvar_Get( "in_joystick", "0", CVAR_ARCHIVE|CVAR_LATCH );
  	in_joystickDebug = Cvar_Get( "in_joystickDebug", "0", CVAR_TEMP );
  	in_joystickThreshold = Cvar_Get( "joy_threshold", "0.15", CVAR_ARCHIVE );
@@ -4404,7 +4832,7 @@ index 99f0434..f7ce124 100644
  	in_gyroscope = Cvar_Get ("in_gyroscope", "1", CVAR_ARCHIVE);
  
  #ifdef MACOS_X_ACCELERATION_HACK
-@@ -1376,24 +1132,9 @@ void IN_Init( void )
+@@ -1376,24 +1134,9 @@ void IN_Init( void )
  	IN_InitKeyLockStates( );
  
  	IN_InitJoystick( );
@@ -4448,11 +4876,343 @@ index 363051a..e3d7fa5 100644
  			Cvar_SetValue( "g_gametype", GT_FFA );
  		}
  	}
+diff --git a/code/sys/sys_adpf.c b/code/sys/sys_adpf.c
+new file mode 100644
+index 0000000..257ea82
+--- /dev/null
++++ b/code/sys/sys_adpf.c
+@@ -0,0 +1,271 @@
++/*
++===========================================================================
++Copyright (C) 2026 MeydanArbedesi contributors
++
++This file is part of Quake III Arena / OpenArena source code.
++
++Quake III Arena source code is free software; you can redistribute it
++and/or modify it under the terms of the GNU General Public License as
++published by the Free Software Foundation; either version 2 of the License,
++or (at your option) any later version.
++===========================================================================
++*/
++
++/*
++ * Android Dynamic Performance Framework (ADPF) PerformanceHintManager bridge.
++ * - Dynamically resolves libandroid.so API 31+ symbols via dlopen/dlsym so minSdk 24
++ *   builds link cleanly and older Android versions gracefully no-op.
++ * - Binds the hint session to the actual native render/game loop Linux TID (SYS_gettid).
++ * - Reports active frame work duration only (excluding nanosleep/VSync/idle time),
++ *   with zero heap allocations and clean pause/resume/TID-change session lifecycle.
++ */
++
++#include <stddef.h>
++#include <stdint.h>
++#include <string.h>
++#include <pthread.h>
++
++#ifndef ADPF_TEST_MOCK
++#include <dlfcn.h>
++#include <unistd.h>
++#include <sys/syscall.h>
++#endif
++
++#include "sys_adpf.h"
++
++typedef struct APerformanceHintManager APerformanceHintManager;
++typedef struct APerformanceHintSession APerformanceHintSession;
++
++typedef APerformanceHintManager *( *pfnGetManager_t )( void );
++typedef APerformanceHintSession *( *pfnCreateSession_t )(
++	APerformanceHintManager *manager, const int32_t *threadIds, size_t size, int64_t initialTargetWorkDurationNanos );
++typedef int ( *pfnUpdateTarget_t )( APerformanceHintSession *session, int64_t targetDurationNanos );
++typedef int ( *pfnReportActual_t )( APerformanceHintSession *session, int64_t actualDurationNanos );
++typedef void ( *pfnCloseSession_t )( APerformanceHintSession *session );
++
++static pthread_mutex_t adpf_lock = PTHREAD_MUTEX_INITIALIZER;
++#if !defined(ADPF_TEST_MOCK) && defined(__ANDROID__)
++static void *adpf_lib = NULL;
++#endif
++static int adpf_probed = 0;
++static int adpf_supported = 0;
++static int adpf_paused = 0;
++
++static pfnGetManager_t    pfnGetManager = NULL;
++static pfnCreateSession_t pfnCreateSession = NULL;
++static pfnUpdateTarget_t  pfnUpdateTarget = NULL;
++static pfnReportActual_t  pfnReportActual = NULL;
++static pfnCloseSession_t  pfnCloseSession = NULL;
++
++static APerformanceHintManager *adpf_manager = NULL;
++static APerformanceHintSession *adpf_session = NULL;
++static int32_t adpf_tid = 0;
++static int64_t adpf_targetNanos = 16666667LL; /* default 60 Hz */
++static float   adpf_displayHz = 60.0f;
++
++static int32_t Sys_ADPF_CurrentTid( void ) {
++#ifdef ADPF_TEST_MOCK
++	return mock_adpf_gettid();
++#elif defined(__ANDROID__) || defined(__linux__)
++	return (int32_t)syscall( SYS_gettid );
++#else
++	return 0;
++#endif
++}
++
++static void Sys_ADPF_ProbeLocked( void ) {
++	if ( adpf_probed ) {
++		return;
++	}
++	adpf_probed = 1;
++	adpf_supported = 0;
++
++#ifdef ADPF_TEST_MOCK
++	pfnGetManager = mock_APerformanceHint_getManager;
++	pfnCreateSession = mock_APerformanceHint_createSession;
++	pfnUpdateTarget = mock_APerformanceHint_updateTargetWorkDuration;
++	pfnReportActual = mock_APerformanceHint_reportActualWorkDuration;
++	pfnCloseSession = mock_APerformanceHint_closeSession;
++#elif defined(__ANDROID__)
++	adpf_lib = dlopen( "libandroid.so", RTLD_NOW );
++	if ( !adpf_lib ) {
++		return;
++	}
++	pfnGetManager = (pfnGetManager_t)dlsym( adpf_lib, "APerformanceHint_getManager" );
++	pfnCreateSession = (pfnCreateSession_t)dlsym( adpf_lib, "APerformanceHint_createSession" );
++	pfnUpdateTarget = (pfnUpdateTarget_t)dlsym( adpf_lib, "APerformanceHint_updateTargetWorkDuration" );
++	pfnReportActual = (pfnReportActual_t)dlsym( adpf_lib, "APerformanceHint_reportActualWorkDuration" );
++	pfnCloseSession = (pfnCloseSession_t)dlsym( adpf_lib, "APerformanceHint_closeSession" );
++#else
++	return;
++#endif
++
++	if ( !pfnGetManager || !pfnCreateSession || !pfnUpdateTarget || !pfnReportActual || !pfnCloseSession ) {
++		return;
++	}
++	adpf_manager = pfnGetManager();
++	if ( !adpf_manager ) {
++		return;
++	}
++	adpf_supported = 1;
++}
++
++static void Sys_ADPF_CloseSessionLocked( void ) {
++	if ( adpf_session && pfnCloseSession ) {
++		pfnCloseSession( adpf_session );
++	}
++	adpf_session = NULL;
++	adpf_tid = 0;
++}
++
++int64_t Sys_ADPF_ComputeTargetNanos( int maxfps, float displayRefreshHz ) {
++	float effectiveHz;
++	if ( maxfps > 0 ) {
++		if ( maxfps > 250 ) {
++			maxfps = 250;
++		}
++		return 1000000000LL / (int64_t)maxfps;
++	}
++	/* Unlimited mode: align ADPF work target to the panel's maximum supported refresh rate */
++	effectiveHz = ( displayRefreshHz >= 30.0f && displayRefreshHz <= 360.0f ) ? displayRefreshHz : 60.0f;
++	return (int64_t)( 1000000000.0 / (double)effectiveHz );
++}
++
++void Sys_ADPF_Init( void ) {
++	pthread_mutex_lock( &adpf_lock );
++	Sys_ADPF_ProbeLocked();
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++void Sys_ADPF_SetDisplayRefreshHz( float hz ) {
++	if ( hz < 30.0f || hz > 360.0f ) {
++		return;
++	}
++	pthread_mutex_lock( &adpf_lock );
++	adpf_displayHz = hz;
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++float Sys_ADPF_GetDisplayRefreshHz( void ) {
++	float hz;
++	pthread_mutex_lock( &adpf_lock );
++	hz = adpf_displayHz;
++	pthread_mutex_unlock( &adpf_lock );
++	return hz;
++}
++
++void Sys_ADPF_SetTargetFps( int maxfps, float displayRefreshHz ) {
++	int64_t nextTarget;
++
++	if ( displayRefreshHz >= 30.0f && displayRefreshHz <= 360.0f ) {
++		pthread_mutex_lock( &adpf_lock );
++		adpf_displayHz = displayRefreshHz;
++		pthread_mutex_unlock( &adpf_lock );
++	}
++	nextTarget = Sys_ADPF_ComputeTargetNanos( maxfps, Sys_ADPF_GetDisplayRefreshHz() );
++	if ( nextTarget < 2000000LL ) {
++		nextTarget = 2000000LL;
++	}
++
++	pthread_mutex_lock( &adpf_lock );
++	if ( nextTarget != adpf_targetNanos ) {
++		adpf_targetNanos = nextTarget;
++		if ( adpf_session && pfnUpdateTarget ) {
++			pfnUpdateTarget( adpf_session, adpf_targetNanos );
++		}
++	}
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++void Sys_ADPF_ReportWorkDuration( int64_t activeWorkNanos ) {
++	int32_t tid;
++
++	if ( activeWorkNanos <= 0 ) {
++		return;
++	}
++
++	pthread_mutex_lock( &adpf_lock );
++	if ( adpf_paused ) {
++		pthread_mutex_unlock( &adpf_lock );
++		return;
++	}
++	if ( !adpf_probed ) {
++		Sys_ADPF_ProbeLocked();
++	}
++	if ( !adpf_supported || !adpf_manager ) {
++		pthread_mutex_unlock( &adpf_lock );
++		return;
++	}
++
++	tid = Sys_ADPF_CurrentTid();
++	if ( tid <= 0 ) {
++		pthread_mutex_unlock( &adpf_lock );
++		return;
++	}
++
++	if ( !adpf_session || adpf_tid != tid ) {
++		Sys_ADPF_CloseSessionLocked();
++		adpf_session = pfnCreateSession( adpf_manager, &tid, 1, adpf_targetNanos );
++		if ( !adpf_session ) {
++			/* Device reported manager but refused session creation; disable cleanly. */
++			adpf_supported = 0;
++			pthread_mutex_unlock( &adpf_lock );
++			return;
++		}
++		adpf_tid = tid;
++	}
++
++	pfnReportActual( adpf_session, activeWorkNanos );
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++void Sys_ADPF_Pause( void ) {
++	pthread_mutex_lock( &adpf_lock );
++	adpf_paused = 1;
++	Sys_ADPF_CloseSessionLocked();
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++void Sys_ADPF_Resume( void ) {
++	pthread_mutex_lock( &adpf_lock );
++	adpf_paused = 0;
++	/* Session will lazily bind to the active render/game thread TID on the next frame. */
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++void Sys_ADPF_Shutdown( void ) {
++	pthread_mutex_lock( &adpf_lock );
++	Sys_ADPF_CloseSessionLocked();
++	adpf_paused = 0;
++	adpf_manager = NULL;
++	adpf_supported = 0;
++	adpf_probed = 0;
++#if !defined(ADPF_TEST_MOCK) && defined(__ANDROID__)
++	if ( adpf_lib ) {
++		dlclose( adpf_lib );
++		adpf_lib = NULL;
++	}
++#endif
++	pfnGetManager = NULL;
++	pfnCreateSession = NULL;
++	pfnUpdateTarget = NULL;
++	pfnReportActual = NULL;
++	pfnCloseSession = NULL;
++	pthread_mutex_unlock( &adpf_lock );
++}
++
++int Sys_ADPF_IsActive( void ) {
++	int active;
++	pthread_mutex_lock( &adpf_lock );
++	active = ( adpf_session != NULL && !adpf_paused ) ? 1 : 0;
++	pthread_mutex_unlock( &adpf_lock );
++	return active;
++}
++
++int32_t Sys_ADPF_SessionTid( void ) {
++	int32_t tid;
++	pthread_mutex_lock( &adpf_lock );
++	tid = adpf_tid;
++	pthread_mutex_unlock( &adpf_lock );
++	return tid;
++}
+diff --git a/code/sys/sys_adpf.h b/code/sys/sys_adpf.h
+new file mode 100644
+index 0000000..3b00098
+--- /dev/null
++++ b/code/sys/sys_adpf.h
+@@ -0,0 +1,31 @@
++/*
++===========================================================================
++Copyright (C) 2026 MeydanArbedesi contributors
++
++This file is part of Quake III Arena / OpenArena source code.
++
++Quake III Arena source code is free software; you can redistribute it
++and/or modify it under the terms of the GNU General Public License as
++published by the Free Software Foundation; either version 2 of the License,
++or (at your option) any later version.
++===========================================================================
++*/
++
++#ifndef __SYS_ADPF_H__
++#define __SYS_ADPF_H__
++
++#include <stdint.h>
++
++void    Sys_ADPF_Init( void );
++void    Sys_ADPF_SetDisplayRefreshHz( float hz );
++float   Sys_ADPF_GetDisplayRefreshHz( void );
++int64_t Sys_ADPF_ComputeTargetNanos( int maxfps, float displayRefreshHz );
++void    Sys_ADPF_SetTargetFps( int maxfps, float displayRefreshHz );
++void    Sys_ADPF_ReportWorkDuration( int64_t activeWorkNanos );
++void    Sys_ADPF_Pause( void );
++void    Sys_ADPF_Resume( void );
++void    Sys_ADPF_Shutdown( void );
++int     Sys_ADPF_IsActive( void );
++int32_t Sys_ADPF_SessionTid( void );
++
++#endif /* __SYS_ADPF_H__ */
 diff --git a/code/sys/sys_main.c b/code/sys/sys_main.c
-index dac7301..3e789fb 100644
+index dac7301..1ab2b86 100644
 --- a/code/sys/sys_main.c
 +++ b/code/sys/sys_main.c
-@@ -637,10 +637,6 @@ int main( int argc, char **argv )
+@@ -208,6 +208,7 @@ static __attribute__ ((noreturn)) void Sys_Exit( int exitCode )
+ 	CON_Shutdown( );
+ 
+ #ifndef DEDICATED
++	Sys_ADPF_Shutdown( );
+ 	SDL_Quit( );
+ #endif
+ 
+@@ -268,6 +269,9 @@ void Sys_Init(void)
+ 	Cmd_AddCommand( "in_restart", Sys_In_Restart_f );
+ 	Cvar_Set( "arch", OS_STRING " " ARCH_STRING );
+ 	Cvar_Set( "username", Sys_GetCurrentUser( ) );
++#ifndef DEDICATED
++	Sys_ADPF_Init( );
++#endif
+ }
+ 
+ /*
+@@ -637,10 +641,6 @@ int main( int argc, char **argv )
  	Sys_ParseArgs( argc, argv );
  	Sys_SetBinaryPath( Sys_Dirname( argv[ 0 ] ) );
  	Sys_SetDefaultInstallPath( DEFAULT_BASEDIR );
@@ -4464,7 +5224,7 @@ index dac7301..3e789fb 100644
  	// Concatenate the command line for passing to Com_Init
  	for( i = 1; i < argc; i++ )
 diff --git a/code/sys/sys_unix.c b/code/sys/sys_unix.c
-index f372413..b8b8902 100644
+index f372413..77bb668 100644
 --- a/code/sys/sys_unix.c
 +++ b/code/sys/sys_unix.c
 @@ -33,6 +33,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -4476,7 +5236,7 @@ index f372413..b8b8902 100644
  #include <pwd.h>
  #include <libgen.h>
  #include <fcntl.h>
-@@ -80,33 +82,106 @@ char *Sys_DefaultHomePath(void)
+@@ -80,33 +82,127 @@ char *Sys_DefaultHomePath(void)
  
  /*
  ================
@@ -4495,6 +5255,7 @@ index f372413..b8b8902 100644
 +static int sys_monoInitialized = 0;
 +static int sys_clockPaused = 0;
 +static int sys_clockResumed = 0;
++static int64_t sys_swapWaitUsec = 0;
 +
  unsigned long sys_timeBase = 0;
 -/* current time in ms, using sys_timeBase as origin
@@ -4506,8 +5267,7 @@ index f372413..b8b8902 100644
 -int Sys_Milliseconds (void)
 +
 +static int64_t Sys_RawMonotonicUsec( void )
- {
--	struct timeval tp;
++{
 +#ifdef CLOCK_MONOTONIC
 +	struct timespec ts;
 +	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) == 0 ) {
@@ -4520,10 +5280,10 @@ index f372413..b8b8902 100644
 +		return (int64_t)tp.tv_sec * 1000000LL + (int64_t)tp.tv_usec;
 +	}
 +}
- 
--	gettimeofday(&tp, NULL);
++
 +void Sys_PauseClock( void )
-+{
+ {
+-	struct timeval tp;
 +	int64_t raw = Sys_RawMonotonicUsec();
 +	pthread_mutex_lock( &sys_clockLock );
 +	if ( !sys_monoInitialized ) {
@@ -4537,10 +5297,7 @@ index f372413..b8b8902 100644
 +	pthread_mutex_unlock( &sys_clockLock );
 +}
  
--	if (!sys_timeBase)
--	{
--		sys_timeBase = tp.tv_sec;
--		return tp.tv_usec/1000;
+-	gettimeofday(&tp, NULL);
 +void Sys_ResumeClock( void )
 +{
 +	int64_t raw = Sys_RawMonotonicUsec();
@@ -4559,7 +5316,11 @@ index f372413..b8b8902 100644
 +	}
 +	pthread_mutex_unlock( &sys_clockLock );
 +}
-+
+ 
+-	if (!sys_timeBase)
+-	{
+-		sys_timeBase = tp.tv_sec;
+-		return tp.tv_usec/1000;
 +qboolean Sys_ConsumeClockResumed( void )
 +{
 +	int resumed;
@@ -4568,6 +5329,26 @@ index f372413..b8b8902 100644
 +	sys_clockResumed = 0;
 +	pthread_mutex_unlock( &sys_clockLock );
 +	return resumed ? qtrue : qfalse;
++}
++
++void Sys_RecordSwapWaitUsec( int64_t usec )
++{
++	if ( usec <= 0 ) {
++		return;
++	}
++	pthread_mutex_lock( &sys_clockLock );
++	sys_swapWaitUsec += usec;
++	pthread_mutex_unlock( &sys_clockLock );
++}
++
++int64_t Sys_ConsumeSwapWaitUsec( void )
++{
++	int64_t wait;
++	pthread_mutex_lock( &sys_clockLock );
++	wait = sys_swapWaitUsec;
++	sys_swapWaitUsec = 0;
++	pthread_mutex_unlock( &sys_clockLock );
++	return wait;
 +}
 +
 +int64_t Sys_Microseconds( void )
@@ -4600,7 +5381,7 @@ index f372413..b8b8902 100644
  	return curtime;
  }
  
-@@ -449,6 +524,20 @@ Sys_Sleep
+@@ -449,6 +545,20 @@ Sys_Sleep
  Block execution for msec or until input is recieved.
  ==================
  */
@@ -4621,7 +5402,7 @@ index f372413..b8b8902 100644
  void Sys_Sleep( int msec )
  {
  	if( msec == 0 )
-@@ -479,7 +568,7 @@ void Sys_Sleep( int msec )
+@@ -479,7 +589,7 @@ void Sys_Sleep( int msec )
  		if( msec < 0 )
  			msec = 10;
  

@@ -124,6 +124,15 @@ final class ControlPanel extends TacticalPanel {
         updateApply();
         switch (tab) {
             case 0:
+                int savedFps = DisplayFps.load(getContext().getSharedPreferences(DisplayFps.PREFS, 0));
+                pillGroup(content, text(R.string.arb_fps_limit), labels(R.array.arb_fps_limits),
+                        DisplayFps.indexOf(savedFps), idx -> {
+                            int chosen = DisplayFps.save(
+                                    getContext().getSharedPreferences(DisplayFps.PREFS, 0),
+                                    DisplayFps.fromIndex(idx));
+                            touch.applyDisplayFps(chosen);
+                        });
+                divider(content);
                 select(LIGHT, R.string.arb_lighting, labels(R.array.arb_lighting), "0", "1");
                 select(DETAIL, R.string.arb_geometry, labels(R.array.arb_detail), "0", "1", "2");
                 select(TEXTURES, R.string.arb_texture, labels(R.array.arb_detail), "0", "1", "2");

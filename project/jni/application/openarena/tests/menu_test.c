@@ -9,14 +9,24 @@ static struct { int numlocalservers; serverInfo_t localServers[2]; } cls;
 static struct { int state; } clc;
 static struct { struct { int valid; struct { int pm_type; int persistant[16]; } ps; } snap; } cl;
 static struct { int integer; } server, *com_sv_running = &server;
-static int uivm = 1, catcher = KEYCATCH_UI, resumed, top;
+static int uivm = 1, catcher = KEYCATCH_UI, resumed, top, maxfps = -1, adpfFps = -1;
+static float adpfHz = 0.0f;
 static char queued[4096];
 static int Key_GetCatcher(void) { return catcher; }
 static void Cbuf_AddText(const char *cmd) { strcpy(queued, cmd); }
 static const char *NET_AdrToStringwPort(int adr) { return "192.168.1.9:27960"; }
 static void Cvar_SetValue(const char *key, float value) {
-    assert(!strcmp(key, "arbede_hudTop"));
-    top = value;
+    if (!strcmp(key, "arbede_hudTop")) {
+        top = (int)value;
+    } else if (!strcmp(key, "com_maxfps")) {
+        maxfps = (int)value;
+    } else {
+        assert(0 && "Unexpected Cvar_SetValue key");
+    }
+}
+static void Sys_ADPF_SetTargetFps(int fps, float hz) {
+    adpfFps = fps;
+    adpfHz = hz;
 }
 static const char *Cvar_VariableString(const char *key) { return !strcmp(key, "name") ? "Özgür" : "95"; }
 static void VM_Call(int vm, int op, int arg) {
@@ -34,8 +44,17 @@ static void request(int page, int action) {
 int main(void) {
     Java_com_mukocode_arbede_TouchOverlay_safeTop(NULL, NULL, 88);
     assert(Java_com_mukocode_arbede_TouchOverlay_hasStats(NULL, NULL) == JNI_FALSE);
-    request(MENU_HOME, MENU_READ);
+    Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 120, 120.0f);
+    Arbede_MenuFrame(MENU_HOME);
     assert(top == 88);
+    assert(maxfps == 120 && adpfFps == 120 && adpfHz == 120.0f);
+    Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 0, 144.0f);
+    Arbede_MenuFrame(MENU_HOME);
+    assert(maxfps == 0 && adpfFps == 0 && adpfHz == 144.0f);
+    Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 77, 10.0f);
+    Arbede_MenuFrame(MENU_HOME);
+    assert(maxfps == 60 && adpfFps == 60 && adpfHz == 60.0f);
+    request(MENU_HOME, MENU_READ);
     assert(ARBEDE_STEP > ARBEDE_TEXT + 2);
     assert(top + ARBEDE_LINES * ARBEDE_STEP + 18 < ARBEDE_STATUS(top));
     assert(ARBEDE_CENTER(top) > ARBEDE_STATUS(top));

@@ -35,8 +35,10 @@ import javax.microedition.khronos.opengles.GL10;
 import android.opengl.EGL14; // Android 4.2 or newer
 
 import android.content.Context;
+import android.os.Build;
 import android.util.AttributeSet;
 import android.util.Log;
+import android.view.Surface;
 import android.view.SurfaceHolder;
 import android.view.SurfaceView;
 import android.app.KeyguardManager;
@@ -388,11 +390,45 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 		mGLThread.requestRender();
 	}
 
+	public void setSwapInterval(int interval) {
+		mTargetSwapInterval = interval <= 0 ? 0 : 1;
+	}
+
+	public void setPreferredFrameRate(float hz, boolean fixedSource) {
+		if (hz >= 30f && hz <= 360f) {
+			mTargetFrameRate = hz;
+		}
+		mFrameRateFixed = fixedSource;
+		SurfaceHolder holder = getHolder();
+		if (holder != null) {
+			applySurfaceFrameRate(holder.getSurface());
+		}
+	}
+
+	private void applySurfaceFrameRate(Surface surface) {
+		if (surface == null || !surface.isValid() || Build.VERSION.SDK_INT < 30) {
+			return;
+		}
+		int compat = mFrameRateFixed
+				? Surface.FRAME_RATE_COMPATIBILITY_FIXED_SOURCE
+				: Surface.FRAME_RATE_COMPATIBILITY_DEFAULT;
+		try {
+			if (Build.VERSION.SDK_INT >= 31) {
+				surface.setFrameRate(mTargetFrameRate, compat, Surface.CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS);
+			} else {
+				surface.setFrameRate(mTargetFrameRate, compat);
+			}
+		} catch (Throwable ignored) {
+			// Some vendor ROMs reject non-native refresh hints; keep rendering uninterrupted.
+		}
+	}
+
 	/**
 	 * This method is part of the SurfaceHolder.Callback interface, and is
 	 * not normally called or subclassed by clients of GLSurfaceView.
 	 */
 	public void surfaceCreated(SurfaceHolder holder) {
+		applySurfaceFrameRate(holder.getSurface());
 		mGLThread.surfaceCreated();
 	}
 
@@ -410,6 +446,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 	 * not normally called or subclassed by clients of GLSurfaceView.
 	 */
 	public void surfaceChanged(SurfaceHolder holder, int format, int w, int h) {
+		applySurfaceFrameRate(holder.getSurface());
 		mGLThread.onWindowResize(w, h);
 	}
 
@@ -971,6 +1008,8 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 				destroySurface();
 				return null;
 			}
+			mAppliedSwapInterval = -1;
+			applySwapIntervalIfNeeded();
 
 			GL gl = mEglContext.getGL();
 			if (mGLWrapper != null) {
@@ -978,6 +1017,19 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 			}
 
 			return gl;
+		}
+
+		private void applySwapIntervalIfNeeded() {
+			int desired = mTargetSwapInterval;
+			if (desired == mAppliedSwapInterval) {
+				return;
+			}
+			android.opengl.EGLDisplay curDisplay = EGL14.eglGetCurrentDisplay();
+			if (curDisplay != null && curDisplay != EGL14.EGL_NO_DISPLAY) {
+				if (EGL14.eglSwapInterval(curDisplay, desired)) {
+					mAppliedSwapInterval = desired;
+				}
+			}
 		}
 
 		/**
@@ -988,6 +1040,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 			if (!hasContext() || mEglSurface == null || mEglSurface == EGL10.EGL_NO_SURFACE) {
 				return false;
 			}
+			applySwapIntervalIfNeeded();
 			if (!mEgl.eglSwapBuffers(mEglDisplay, mEglSurface)) {
 				int err = mEgl.eglGetError();
 				Log.w("SDL", "GLSurfaceView_SDL::EglHelper::swap(): eglSwapBuffers failed, error: 0x" + Integer.toHexString(err));
@@ -1362,4 +1415,8 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 	private GLWrapper mGLWrapper;
 	private int mDebugFlags;
 	private KeyguardManager mKeyguardManager;
+	private volatile int mTargetSwapInterval = 1;
+	private int mAppliedSwapInterval = -1;
+	private volatile float mTargetFrameRate = 60f;
+	private volatile boolean mFrameRateFixed = true;
 }

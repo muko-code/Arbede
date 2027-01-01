@@ -302,6 +302,39 @@ public final class StartupTest {
         assert sdlAudio.contains("DeleteLocalRef") && sdlAudio.contains("JavaStartRecording");
         String openalAndroid = Files.readString(Path.of("../../openal/src/Alc/android.c"));
         assert openalAndroid.contains("USAGE_GAME") && openalAndroid.contains("DeleteLocalRef");
+
+        // Phase 6C: DisplayFps persistence, LTPO Display.Mode & Surface.setFrameRate policy, VSync sync.
+        android.content.SharedPreferences fpsPrefs = new android.content.SharedPreferences();
+        assert DisplayFps.load(fpsPrefs) == DisplayFps.FPS_60;
+        assert DisplayFps.save(fpsPrefs, DisplayFps.FPS_120) == DisplayFps.FPS_120;
+        assert DisplayFps.load(fpsPrefs) == DisplayFps.FPS_120;
+        assert DisplayFps.save(fpsPrefs, DisplayFps.FPS_UNLIMITED) == DisplayFps.FPS_UNLIMITED;
+        assert DisplayFps.load(fpsPrefs) == DisplayFps.FPS_UNLIMITED;
+        assert DisplayFps.normalize(77) == DisplayFps.FPS_60;
+        assert DisplayFps.indexOf(DisplayFps.FPS_90) == 1 && DisplayFps.fromIndex(3) == DisplayFps.FPS_UNLIMITED;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_60) == 1;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_90) == 1;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_120) == 1;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_UNLIMITED) == 0;
+        assert DisplayFps.isFixedSourceFrameRate(DisplayFps.FPS_90);
+        assert !DisplayFps.isFixedSourceFrameRate(DisplayFps.FPS_UNLIMITED);
+        assert DisplayFps.targetFrameRateHz(DisplayFps.FPS_90, 120f) == 90f;
+        assert DisplayFps.targetFrameRateHz(DisplayFps.FPS_120, 60f) == 60f;
+        assert DisplayFps.targetFrameRateHz(DisplayFps.FPS_UNLIMITED, 144f) == 144f;
+
+        float[] modeHz = { 60f, 90f, 120f, 144f };
+        int[] modeW = { 1080, 1080, 1080, 720 };
+        int[] modeH = { 2400, 2400, 2400, 1600 };
+        assert DisplayFps.pickDisplayModeIndex(DisplayFps.FPS_60, modeHz, modeW, modeH, 1080, 2400) == 0;
+        assert DisplayFps.pickDisplayModeIndex(DisplayFps.FPS_90, modeHz, modeW, modeH, 1080, 2400) == 1;
+        assert DisplayFps.pickDisplayModeIndex(DisplayFps.FPS_120, modeHz, modeW, modeH, 1080, 2400) == 2;
+        assert DisplayFps.pickDisplayModeIndex(DisplayFps.FPS_UNLIMITED, modeHz, modeW, modeH, 1080, 2400) == 2;
+        assert glView.contains("setFrameRate") && glView.contains("CHANGE_FRAME_RATE_ONLY_IF_SEAMLESS");
+        assert glView.contains("EGL14.eglSwapInterval");
+        String controlSrc = Files.readString(Path.of("ControlPanel.java"));
+        assert controlSrc.contains("arb_fps_limit") && controlSrc.contains("arb_fps_limits")
+                && controlSrc.contains("applyDisplayFps");
+        assert overlaySrc.contains("setDisplayFps") && overlaySrc.contains("preferredDisplayModeId");
     }
 
     public static void main(String[] args) throws Exception {
@@ -310,6 +343,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C and catalog checks passed");
     }
 }
