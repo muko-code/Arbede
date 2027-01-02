@@ -1968,10 +1968,10 @@ index 7be307a..550d156 100644
  
  	backEnd.projection2D = qfalse;
 diff --git a/code/renderer/tr_bsp.c b/code/renderer/tr_bsp.c
-index cefe06b..2200873 100644
+index cefe06b..6aaa28e 100644
 --- a/code/renderer/tr_bsp.c
 +++ b/code/renderer/tr_bsp.c
-@@ -1865,6 +1865,104 @@ void RE_LoadWorldMap( const char *name ) {
+@@ -1865,6 +1865,187 @@ void RE_LoadWorldMap( const char *name ) {
  	// only set tr.world now that we know the entire level has loaded properly
  	tr.world = &s_worldData;
  
@@ -1992,6 +1992,88 @@ index cefe06b..2200873 100644
 +
 +void R_DestroyWorldVBOs( void ) {
 +	GLES2_WorldVBO_Destroy();
++}
++
++static float R_ClampEnvChannel( float v, float lo, float hi ) {
++	if ( v < lo ) return lo;
++	if ( v > hi ) return hi;
++	return v;
++}
++
++static void R_BuildMapEnvCubemap( void ) {
++	GLfloat skyRGB[3] = { 0.44f, 0.50f, 0.58f };
++	GLfloat horizonRGB[3] = { 0.52f, 0.49f, 0.46f };
++	GLfloat groundRGB[3] = { 0.22f, 0.21f, 0.20f };
++	GLfloat sunDir[3] = { 0.45f, 0.35f, 0.82f };
++	int i;
++
++	if ( tr.world && tr.world->lightGridData ) {
++		int totalPts = tr.world->lightGridBounds[0] *
++		               tr.world->lightGridBounds[1] *
++		               tr.world->lightGridBounds[2];
++		int stride = ( totalPts > 4096 ) ? ( totalPts / 4096 ) : 1;
++		double ambSum[3] = { 0.0, 0.0, 0.0 };
++		double dirSum[3] = { 0.0, 0.0, 0.0 };
++		int valid = 0;
++
++		for ( i = 0; i < totalPts; i += stride ) {
++			const byte *p = tr.world->lightGridData + i * 8;
++			int energy = p[0] + p[1] + p[2] + p[3] + p[4] + p[5];
++			if ( energy < 8 ) {
++				continue;
++			}
++			ambSum[0] += p[0] * ( 1.0 / 255.0 );
++			ambSum[1] += p[1] * ( 1.0 / 255.0 );
++			ambSum[2] += p[2] * ( 1.0 / 255.0 );
++			dirSum[0] += p[3] * ( 1.0 / 255.0 );
++			dirSum[1] += p[4] * ( 1.0 / 255.0 );
++			dirSum[2] += p[5] * ( 1.0 / 255.0 );
++			valid++;
++		}
++		if ( valid > 0 ) {
++			double inv = 1.0 / (double)valid;
++			for ( i = 0; i < 3; i++ ) {
++				float a = (float)( ambSum[i] * inv );
++				float d = (float)( dirSum[i] * inv );
++				skyRGB[i] = R_ClampEnvChannel( a * 0.72f + d * 0.68f, 0.18f, 0.94f );
++				horizonRGB[i] = R_ClampEnvChannel( a * 0.85f + d * 0.36f, 0.16f, 0.88f );
++				groundRGB[i] = R_ClampEnvChannel( a * 0.44f + d * 0.12f, 0.08f, 0.52f );
++			}
++		}
++	}
++
++	/* Tint reflections subtly toward sky shader sunLight when present */
++	{
++		float sunPeak = tr.sunLight[0];
++		if ( tr.sunLight[1] > sunPeak ) sunPeak = tr.sunLight[1];
++		if ( tr.sunLight[2] > sunPeak ) sunPeak = tr.sunLight[2];
++		if ( sunPeak > 0.05f ) {
++			float invPeak = 1.0f / sunPeak;
++			for ( i = 0; i < 3; i++ ) {
++				float tint = tr.sunLight[i] * invPeak;
++				skyRGB[i] = R_ClampEnvChannel( skyRGB[i] * 0.78f + tint * 0.22f, 0.18f, 0.96f );
++			}
++		}
++	}
++
++	/* Blend primary map fog hue (lava, mist, desert, space) into horizon and sky */
++	if ( tr.world && tr.world->numfogs > 1 ) {
++		byte colBytes[4];
++		*(unsigned int *)colBytes = tr.world->fogs[1].colorInt;
++		for ( i = 0; i < 3; i++ ) {
++			float fc = colBytes[i] * ( 1.0f / 255.0f );
++			horizonRGB[i] = R_ClampEnvChannel( horizonRGB[i] * 0.62f + fc * 0.38f, 0.12f, 0.92f );
++			skyRGB[i] = R_ClampEnvChannel( skyRGB[i] * 0.82f + fc * 0.18f, 0.14f, 0.95f );
++		}
++	}
++
++	if ( DotProduct( tr.sunDirection, tr.sunDirection ) > 0.01f ) {
++		sunDir[0] = tr.sunDirection[0];
++		sunDir[1] = tr.sunDirection[1];
++		sunDir[2] = tr.sunDirection[2];
++	}
++
++	GLES2_BuildEnvCubemap( skyRGB, horizonRGB, groundRGB, sunDir );
 +}
 +
 +void R_CreateWorldVBOs( void ) {
@@ -2073,6 +2155,7 @@ index cefe06b..2200873 100644
 +	}
 +
 +	GLES2_WorldVBO_EndBuild();
++	R_BuildMapEnvCubemap();
 +	GLES2_WarmupShaders();
 +}
 +#endif
@@ -2096,10 +2179,10 @@ index e107a1f..196e5c6 100644
  	// gamma stuff
 diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
 new file mode 100644
-index 0000000..53dc741
+index 0000000..0370e51
 --- /dev/null
 +++ b/code/renderer/tr_gles2.c
-@@ -0,0 +1,2979 @@
+@@ -0,0 +1,3506 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2131,6 +2214,7 @@ index 0000000..53dc741
 + *   multi-buffered GL_STREAM_DRAW VBO/IBO ring with zero client-side vertex pointers.
 + */
 +
++#include <math.h>
 +#include <stddef.h>
 +#include <stdint.h>
 +#include <stdio.h>
@@ -2179,10 +2263,11 @@ index 0000000..53dc741
 +#define GLES2_MD3_XYZ_SCALE     (1.0f / 64.0f)
 +
 +#define GLES2_BIN_CACHE_MAGIC   0x43534241u /* "ABSC" */
-+#define GLES2_BIN_CACHE_VERSION 3u
++#define GLES2_BIN_CACHE_VERSION 4u
 +#define GLES2_BIN_CACHE_MAX_LEN (4u * 1024u * 1024u)
 +#define GLES2_TEXMODE_MD3       100
 +#define GLES2_TEXMODE_WORLD     200
++#define GLES2_ENV_CUBE_SIZE     64
 +
 +typedef void ( *gles2GetProgramBinaryFn )( GLuint, GLsizei, GLsizei *, GLenum *, void * );
 +typedef void ( *gles2ProgramBinaryFn )( GLuint, GLenum, const void *, GLsizei );
@@ -2244,6 +2329,8 @@ index 0000000..53dc741
 +	GLint  uNumDlights;
 +	GLint  uDlightPosRad;
 +	GLint  uDlightColor;
++	GLint  uViewOrigin;
++	GLint  uSurfaceParams;
 +	unsigned int uploadedDlightSerial;
 +} gles2WorldProgram_t;
 +
@@ -2261,6 +2348,10 @@ index 0000000..53dc741
 +	GLint  uNumDlights;
 +	GLint  uDlightPosRad;
 +	GLint  uDlightColor;
++	GLint  uModelOrigin;
++	GLint  uModelAxis;
++	GLint  uViewOrigin;
++	GLint  uSurfaceParams;
 +	unsigned int uploadedDlightSerial;
 +} gles2Md3Program_t;
 +
@@ -2301,10 +2392,15 @@ index 0000000..53dc741
 +} gles2WorldChunk_t;
 +
 +static char s_cacheDir[256] = { 0 };
++static GLfloat s_envSkyRGB[3]     = { 0.42f, 0.48f, 0.56f };
++static GLfloat s_envHorizonRGB[3] = { 0.30f, 0.33f, 0.38f };
++static GLfloat s_envGroundRGB[3]  = { 0.14f, 0.15f, 0.17f };
++static GLfloat s_envSunDir[3]     = { 0.45f, 0.30f, 0.84f };
 +
 +static struct {
 +	int initialized;
 +	int isGLES3;
++	int hasDerivatives;
 +	int warmedUp;
 +	int hasProgramBinary;
 +	int cachedLoads;
@@ -2313,7 +2409,7 @@ index 0000000..53dc741
 +	gles2GetProgramBinaryFn pfnGetProgramBinary;
 +	gles2ProgramBinaryFn    pfnProgramBinary;
 +	gles2ProgramParameteriFn pfnProgramParameteri;
-+	char infoLine[192];
++	char infoLine[224];
 +
 +	/* Shader cache */
 +	gles2Program_t      programs[GLES2_PROGRAM_COUNT];
@@ -2326,6 +2422,20 @@ index 0000000..53dc741
 +	GLfloat dlightPosRad[GLES2_MAX_DLIGHTS * 4];
 +	GLfloat dlightColor[GLES2_MAX_DLIGHTS * 4];
 +	unsigned int dlightSerial;
++
++	/* Phase 7B surface depth, world-space cubemap & parallax state */
++	int     normalSpecEnabled;
++	int     envReflectEnabled;
++	int     parallaxMode;
++	GLfloat viewOrigin[3];
++	GLfloat modelOrigin[3];
++	GLfloat modelAxis[9];
++	GLuint  currentAuxTex;
++	int     allowParallax;
++	GLuint  neutralAuxTex;
++	GLuint  envCubemapTex;
++	GLuint  boundAuxTex;
++	GLuint  boundEnvTex;
 +
 +	/* Matrix stacks (column-major OpenGL order) */
 +	GLenum matrixMode;
@@ -2791,37 +2901,70 @@ index 0000000..53dc741
 +	return p;
 +}
 +
-+/* Shared Phase 7A modular GLSL ES 1.00 dynamic light & color-preserving roll-off helper */
++/* Shared Phase 7A/7B modular GLSL ES 1.00 surface, dynamic light, Fresnel & soft roll-off helpers */
 +static const char s_dlightGlsl[] =
 +	"uniform int u_NumDlights;\n"
 +	"uniform vec4 u_DlightPosRad[8];\n"
 +	"uniform vec4 u_DlightColor[8];\n"
-+	"vec3 Arbede_EvalDynamicLights(vec3 surfPos, vec3 surfNormal) {\n"
-+	"  if (u_NumDlights <= 0) return vec3(0.0);\n"
-+	"  vec3 accum = vec3(0.0);\n"
++	"uniform sampler2D u_AuxTex;\n"
++	"uniform samplerCube u_EnvMap;\n"
++	"uniform highp vec3 u_ViewOrigin;\n"
++	"uniform vec4 u_SurfaceParams;\n"
++	"void Arbede_EvalDynamicLightsSpec(highp vec3 surfPos, vec3 surfNormal, highp vec3 viewDir,\n"
++	"                                  float specMask, float shininess, float roughScale,\n"
++	"                                  out vec3 outDiff, out vec3 outSpec) {\n"
++	"  outDiff = vec3(0.0);\n"
++	"  outSpec = vec3(0.0);\n"
++	"  if (u_NumDlights <= 0) return;\n"
 +	"  for (int i = 0; i < 8; i++) {\n"
 +	"    if (i >= u_NumDlights) break;\n"
 +	"    vec4 pr = u_DlightPosRad[i];\n"
-+	"    vec3 toLight = pr.xyz - surfPos;\n"
-+	"    float distSq = dot(toLight, toLight);\n"
++	"    highp vec3 toLight = pr.xyz - surfPos;\n"
++	"    highp float distSq = dot(toLight, toLight);\n"
 +	"    float invRad = pr.w;\n"
 +	"    float normDistSq = distSq * invRad * invRad;\n"
 +	"    if (normDistSq < 1.0) {\n"
-+	"      float invDist = inversesqrt(max(distSq, 1.0));\n"
++	"      highp float invDist = inversesqrt(max(distSq, 1.0));\n"
 +	"      vec3 ldir = toLight * invDist;\n"
 +	"      float ndl = max(dot(surfNormal, ldir), 0.0);\n"
 +	"      float atten = 1.0 - normDistSq;\n"
 +	"      atten = atten * atten;\n"
 +	"      float diffuse = ndl * 0.85 + 0.15 * atten;\n"
-+	"      accum += u_DlightColor[i].rgb * (atten * diffuse);\n"
++	"      vec3 lcol = u_DlightColor[i].rgb;\n"
++	"      outDiff += lcol * (atten * diffuse);\n"
++	"      if (specMask > 0.03 && ndl > 0.001) {\n"
++	"        highp vec3 hSum = ldir + viewDir;\n"
++	"        highp float hLenSq = dot(hSum, hSum);\n"
++	"        if (hLenSq > 1e-8) {\n"
++	"          vec3 hdir = hSum * inversesqrt(hLenSq);\n"
++	"          float ndh = max(dot(surfNormal, hdir), 0.0001);\n"
++	"          float specPow = pow(ndh, shininess) * roughScale;\n"
++	"          outSpec += lcol * (atten * specMask * specPow * 0.55);\n"
++	"        }\n"
++	"      }\n"
 +	"    }\n"
 +	"  }\n"
-+	"  float peak = max(accum.r, max(accum.g, accum.b));\n"
++	"  float peak = max(outDiff.r, max(outDiff.g, outDiff.b));\n"
 +	"  if (peak > 0.75) {\n"
 +	"    float compressed = 0.75 + (peak - 0.75) / (1.0 + (peak - 0.75) * 1.15);\n"
-+	"    accum *= (compressed / peak);\n"
++	"    outDiff *= (compressed / peak);\n"
 +	"  }\n"
-+	"  return accum;\n"
++	"  float sPeak = max(outSpec.r, max(outSpec.g, outSpec.b));\n"
++	"  if (sPeak > 0.55) {\n"
++	"    float sComp = 0.55 + (sPeak - 0.55) / (1.0 + (sPeak - 0.55) * 1.6);\n"
++	"    outSpec *= (sComp / sPeak);\n"
++	"  }\n"
++	"}\n"
++	"vec3 Arbede_EvalEnvReflect(vec3 worldN, highp vec3 viewWorld, float specMask, float roughness, vec3 localLight) {\n"
++	"  if (u_SurfaceParams.y < 0.5 || specMask < 0.04) return vec3(0.0);\n"
++	"  float ndv = max(dot(worldN, viewWorld), 0.0);\n"
++	"  float f0 = mix(0.02, 0.28, specMask);\n"
++	"  float fresnel = f0 + (1.0 - f0) * pow(max(1.0 - ndv, 0.0001), 5.0);\n"
++	"  vec3 reflDir = reflect(-viewWorld, worldN);\n"
++	"  vec3 envCol = textureCube(u_EnvMap, reflDir, roughness * 3.5).rgb;\n"
++	"  float localLum = clamp(dot(localLight, vec3(0.30, 0.59, 0.11)), 0.0, 1.0);\n"
++	"  float strength = specMask * (1.0 - roughness * 0.55) * fresnel;\n"
++	"  return envCol * (localLight * 0.65 + vec3(localLum * 0.35)) * strength;\n"
 +	"}\n"
 +	"vec3 Arbede_SoftClampLit(vec3 lit) {\n"
 +	"  float peak = max(lit.r, max(lit.g, lit.b));\n"
@@ -2832,16 +2975,96 @@ index 0000000..53dc741
 +	"  return lit;\n"
 +	"}\n";
 +
++static const char s_tbnDerivGlsl[] =
++	"void Arbede_BuildTBN(highp vec3 surfPos, highp vec2 uv, vec3 baseN,\n"
++	"                     out highp vec3 outT, out highp vec3 outB, out highp float outInvMax) {\n"
++	"  highp vec3 dp1 = dFdx(surfPos);\n"
++	"  highp vec3 dp2 = dFdy(surfPos);\n"
++	"  highp vec2 duv1 = dFdx(uv);\n"
++	"  highp vec2 duv2 = dFdy(uv);\n"
++	"  highp vec3 dp2perp = cross(dp2, baseN);\n"
++	"  highp vec3 dp1perp = cross(baseN, dp1);\n"
++	"  outT = dp2perp * duv1.x + dp1perp * duv2.x;\n"
++	"  outB = dp2perp * duv1.y + dp1perp * duv2.y;\n"
++	"  highp float maxLenSq = max(dot(outT, outT), dot(outB, outB));\n"
++	"  outInvMax = (maxLenSq > 1e-8) ? inversesqrt(maxLenSq) : 0.0;\n"
++	"}\n"
++	"vec3 Arbede_PerturbFromTBN(vec3 baseN, highp vec3 T, highp vec3 B, highp float invMax, vec2 mapXY) {\n"
++	"  if (invMax <= 0.0) return baseN;\n"
++	"  highp float zSq = max(0.0, 1.0 - dot(mapXY, mapXY));\n"
++	"  highp vec3 p = T * (mapXY.x * invMax) + B * (mapXY.y * invMax) + baseN * sqrt(zSq);\n"
++	"  highp float pLenSq = dot(p, p);\n"
++	"  return (pLenSq > 1e-8) ? (p * inversesqrt(pLenSq)) : baseN;\n"
++	"}\n"
++	"float Arbede_GeomRoughness(vec3 nrm) {\n"
++	"  highp vec3 dnx = dFdx(nrm);\n"
++	"  highp vec3 dny = dFdy(nrm);\n"
++	"  return clamp(sqrt(max(dot(dnx, dnx) + dot(dny, dny), 0.0)) * 0.75, 0.0, 0.65);\n"
++	"}\n";
++
++static const char s_tbnFallbackGlsl[] =
++	"void Arbede_BuildTBN(highp vec3 surfPos, highp vec2 uv, vec3 baseN,\n"
++	"                     out highp vec3 outT, out highp vec3 outB, out highp float outInvMax) {\n"
++	"  outT = vec3(1.0, 0.0, 0.0); outB = vec3(0.0, 1.0, 0.0); outInvMax = 0.0;\n"
++	"}\n"
++	"vec3 Arbede_PerturbFromTBN(vec3 baseN, highp vec3 T, highp vec3 B, highp float invMax, vec2 mapXY) {\n"
++	"  return baseN;\n"
++	"}\n"
++	"float Arbede_GeomRoughness(vec3 nrm) { return 0.15; }\n";
++
++static const char s_parallaxGlsl[] =
++	"highp vec2 Arbede_EvalParallax(highp vec2 uv, highp vec3 toEye, highp float eyeDist,\n"
++	"                               vec3 baseN, highp vec3 T, highp vec3 B, highp float invMax) {\n"
++	"  if (u_SurfaceParams.z < 0.5 || invMax <= 0.0) return uv;\n"
++	"  float distFade = 1.0 - smoothstep(180.0, 360.0, eyeDist);\n"
++	"  if (distFade <= 0.001) return uv;\n"
++	"  highp vec3 V = toEye * inversesqrt(max(eyeDist * eyeDist, 1e-8));\n"
++	"  float ndv = dot(V, baseN);\n"
++	"  float angleFade = smoothstep(0.18, 0.55, ndv);\n"
++	"  if (angleFade <= 0.001) return uv;\n"
++	"  highp float tLenSq = dot(T, T);\n"
++	"  highp float bLenSq = dot(B, B);\n"
++	"  if (tLenSq < 1e-8 || bLenSq < 1e-8) return uv;\n"
++	"  highp vec3 tUnit = T * inversesqrt(tLenSq);\n"
++	"  highp vec3 bUnit = B * inversesqrt(bLenSq);\n"
++	"  highp vec2 viewTS = vec2(dot(V, tUnit), dot(V, bUnit));\n"
++	"  float scale = 0.022 * distFade * angleFade;\n"
++	"  if (u_SurfaceParams.z < 1.5) {\n"
++	"    float h = texture2D(u_AuxTex, uv).a - 0.5;\n"
++	"    return uv + viewTS * (h * scale);\n"
++	"  }\n"
++	"  highp vec2 stepUV = viewTS * (scale * 0.2);\n"
++	"  highp vec2 curUV = uv + viewTS * (scale * 0.5);\n"
++	"  float layerD = 1.0;\n"
++	"  float curH = texture2D(u_AuxTex, curUV).a;\n"
++	"  float prevH = curH;\n"
++	"  float prevD = layerD;\n"
++	"  for (int i = 0; i < 5; i++) {\n"
++	"    if (curH >= layerD) break;\n"
++	"    prevH = curH;\n"
++	"    prevD = layerD;\n"
++	"    curUV -= stepUV;\n"
++	"    layerD -= 0.2;\n"
++	"    curH = texture2D(u_AuxTex, curUV).a;\n"
++	"  }\n"
++	"  float after = curH - layerD;\n"
++	"  float before = prevD - prevH;\n"
++	"  float denom = max(after + before, 0.0001);\n"
++	"  float w = clamp(after / denom, 0.0, 1.0);\n"
++	"  return curUV + stepUV * w;\n"
++	"}\n";
++
 +static uint64_t GLES2_ComputeFingerprint( const char *vsrc, const char *fsrc ) {
 +	uint64_t fp = 14695981039346656037ULL;
-+	const char *parts[5];
++	const char *parts[6];
 +	int pIdx;
 +	parts[0] = (const char *)glGetString( GL_VENDOR );
 +	parts[1] = (const char *)glGetString( GL_RENDERER );
 +	parts[2] = (const char *)glGetString( GL_VERSION );
-+	parts[3] = vsrc;
-+	parts[4] = fsrc;
-+	for ( pIdx = 0; pIdx < 5; pIdx++ ) {
++	parts[3] = g2.hasDerivatives ? "deriv1" : "deriv0";
++	parts[4] = vsrc;
++	parts[5] = fsrc;
++	for ( pIdx = 0; pIdx < 6; pIdx++ ) {
 +		const unsigned char *s = (const unsigned char *)( parts[pIdx] ? parts[pIdx] : "" );
 +		while ( *s ) {
 +			fp ^= (uint64_t)( *s++ );
@@ -2985,6 +3208,229 @@ index 0000000..53dc741
 +	return g2.numDlights;
 +}
 +
++void GLES2_SetSurfaceParams( int normalSpecEnabled, int envReflectEnabled, int parallaxMode ) {
++	g2.normalSpecEnabled = normalSpecEnabled ? 1 : 0;
++	g2.envReflectEnabled = envReflectEnabled ? 1 : 0;
++	if ( parallaxMode < 0 ) parallaxMode = 0;
++	else if ( parallaxMode > 2 ) parallaxMode = 2;
++	g2.parallaxMode = parallaxMode;
++}
++
++void GLES2_SetViewOrigin( const GLfloat viewOrigin[3] ) {
++	if ( !viewOrigin ) return;
++	g2.viewOrigin[0] = viewOrigin[0];
++	g2.viewOrigin[1] = viewOrigin[1];
++	g2.viewOrigin[2] = viewOrigin[2];
++}
++
++void GLES2_SetModelTransform( const GLfloat origin[3], const GLfloat axis3x3[9] ) {
++	if ( origin ) {
++		g2.modelOrigin[0] = origin[0];
++		g2.modelOrigin[1] = origin[1];
++		g2.modelOrigin[2] = origin[2];
++	} else {
++		g2.modelOrigin[0] = g2.modelOrigin[1] = g2.modelOrigin[2] = 0.0f;
++	}
++	if ( axis3x3 ) {
++		memcpy( g2.modelAxis, axis3x3, 9u * sizeof( GLfloat ) );
++	} else {
++		memset( g2.modelAxis, 0, sizeof( g2.modelAxis ) );
++		g2.modelAxis[0] = g2.modelAxis[4] = g2.modelAxis[8] = 1.0f;
++	}
++}
++
++void GLES2_SetAuxTexture( GLuint auxTex, int allowParallax ) {
++	g2.currentAuxTex = auxTex;
++	g2.allowParallax = allowParallax ? 1 : 0;
++}
++
++void GLES2_InvalidateAuxBinding( void ) {
++	g2.boundAuxTex = 0;
++}
++
++GLuint GLES2_GetNeutralAuxTexture( void ) {
++	return g2.neutralAuxTex;
++}
++
++GLuint GLES2_GetEnvCubemapTexture( void ) {
++	return g2.envCubemapTex;
++}
++
++int GLES2_HasDerivatives( void ) {
++	return g2.hasDerivatives;
++}
++
++static void GLES2_CreateNeutralAuxTexture( void ) {
++	static const GLubyte neutralPx[4] = { 128, 128, 0, 128 };
++	if ( g2.neutralAuxTex ) {
++		return;
++	}
++	glGenTextures( 1, &g2.neutralAuxTex );
++	if ( !g2.neutralAuxTex ) {
++		return;
++	}
++	glActiveTexture( GL_TEXTURE3 );
++	glBindTexture( GL_TEXTURE_2D, g2.neutralAuxTex );
++	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, neutralPx );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++	g2.boundAuxTex = g2.neutralAuxTex;
++	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++}
++
++static void GLES2_Normalize3( GLfloat v[3] ) {
++	float lenSq = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
++	if ( lenSq > 1e-8f ) {
++		float inv = 1.0f / sqrtf( lenSq );
++		v[0] *= inv;
++		v[1] *= inv;
++		v[2] *= inv;
++	} else {
++		v[0] = 0.0f;
++		v[1] = 0.0f;
++		v[2] = 1.0f;
++	}
++}
++
++void GLES2_BuildEnvCubemap( const GLfloat skyRGB[3], const GLfloat horizonRGB[3],
++                            const GLfloat groundRGB[3], const GLfloat sunDir[3] ) {
++	static const GLfloat fix1[3] = { -0.55f, 0.45f, 0.70f };
++	static const GLfloat fix2[3] = {  0.45f, -0.55f, 0.70f };
++	GLfloat sDir[3], f1[3], f2[3];
++	GLubyte *faceBuf;
++	int face, x, y;
++
++	if ( skyRGB ) memcpy( s_envSkyRGB, skyRGB, 3u * sizeof( GLfloat ) );
++	if ( horizonRGB ) memcpy( s_envHorizonRGB, horizonRGB, 3u * sizeof( GLfloat ) );
++	if ( groundRGB ) memcpy( s_envGroundRGB, groundRGB, 3u * sizeof( GLfloat ) );
++	if ( sunDir ) memcpy( s_envSunDir, sunDir, 3u * sizeof( GLfloat ) );
++
++	if ( !g2.initialized ) {
++		return;
++	}
++
++	memcpy( sDir, s_envSunDir, sizeof( sDir ) );
++	memcpy( f1, fix1, sizeof( f1 ) );
++	memcpy( f2, fix2, sizeof( f2 ) );
++	GLES2_Normalize3( sDir );
++	GLES2_Normalize3( f1 );
++	GLES2_Normalize3( f2 );
++
++	faceBuf = (GLubyte *)malloc( (size_t)GLES2_ENV_CUBE_SIZE * (size_t)GLES2_ENV_CUBE_SIZE * 4u );
++	if ( !faceBuf ) {
++		return;
++	}
++
++	if ( !g2.envCubemapTex ) {
++		glGenTextures( 1, &g2.envCubemapTex );
++	}
++	if ( !g2.envCubemapTex ) {
++		free( faceBuf );
++		return;
++	}
++
++	glActiveTexture( GL_TEXTURE4 );
++	glBindTexture( GL_TEXTURE_CUBE_MAP, g2.envCubemapTex );
++
++	for ( face = 0; face < 6; face++ ) {
++		for ( y = 0; y < GLES2_ENV_CUBE_SIZE; y++ ) {
++			float v = ( ( (float)y + 0.5f ) / (float)GLES2_ENV_CUBE_SIZE ) * 2.0f - 1.0f;
++			for ( x = 0; x < GLES2_ENV_CUBE_SIZE; x++ ) {
++				float u = ( ( (float)x + 0.5f ) / (float)GLES2_ENV_CUBE_SIZE ) * 2.0f - 1.0f;
++				GLfloat d[3];
++				float up, t, r, g, b;
++				float d0, d1, d2, h0, h1, h2;
++				int ri, gi, bi;
++				GLubyte *px = faceBuf + ( (size_t)y * (size_t)GLES2_ENV_CUBE_SIZE + (size_t)x ) * 4u;
++
++				switch ( face ) {
++				case 0: d[0] =  1.0f; d[1] = -v;    d[2] = -u;    break;
++				case 1: d[0] = -1.0f; d[1] = -v;    d[2] =  u;    break;
++				case 2: d[0] =  u;    d[1] =  1.0f; d[2] =  v;    break;
++				case 3: d[0] =  u;    d[1] = -1.0f; d[2] = -v;    break;
++				case 4: d[0] =  u;    d[1] = -v;    d[2] =  1.0f; break;
++				default:d[0] = -u;    d[1] = -v;    d[2] = -1.0f; break;
++				}
++				GLES2_Normalize3( d );
++
++				/* Quake 3 world up is +Z */
++				up = d[2];
++				if ( up >= 0.0f ) {
++					t = powf( up, 0.65f );
++					r = s_envHorizonRGB[0] + ( s_envSkyRGB[0] - s_envHorizonRGB[0] ) * t;
++					g = s_envHorizonRGB[1] + ( s_envSkyRGB[1] - s_envHorizonRGB[1] ) * t;
++					b = s_envHorizonRGB[2] + ( s_envSkyRGB[2] - s_envHorizonRGB[2] ) * t;
++				} else {
++					t = powf( -up, 0.70f );
++					r = s_envHorizonRGB[0] + ( s_envGroundRGB[0] - s_envHorizonRGB[0] ) * t;
++					g = s_envHorizonRGB[1] + ( s_envGroundRGB[1] - s_envHorizonRGB[1] ) * t;
++					b = s_envHorizonRGB[2] + ( s_envGroundRGB[2] - s_envHorizonRGB[2] ) * t;
++				}
++
++				/* 3 tasteful arena/key overhead specular hotspots so weapons/armor glint while turning */
++				d0 = d[0] * sDir[0] + d[1] * sDir[1] + d[2] * sDir[2];
++				d1 = d[0] * f1[0]   + d[1] * f1[1]   + d[2] * f1[2];
++				d2 = d[0] * f2[0]   + d[1] * f2[1]   + d[2] * f2[2];
++				h0 = ( d0 > 0.0f ) ? powf( d0, 26.0f ) * 0.65f : 0.0f;
++				h1 = ( d1 > 0.0f ) ? powf( d1, 32.0f ) * 0.40f : 0.0f;
++				h2 = ( d2 > 0.0f ) ? powf( d2, 32.0f ) * 0.35f : 0.0f;
++
++				r += h0 * ( 0.5f + 0.5f * s_envSkyRGB[0] ) + h1 * 1.00f + h2 * 0.82f;
++				g += h0 * ( 0.5f + 0.5f * s_envSkyRGB[1] ) + h1 * 0.92f + h2 * 0.90f;
++				b += h0 * ( 0.5f + 0.5f * s_envSkyRGB[2] ) + h1 * 0.80f + h2 * 1.00f;
++
++				if ( r < 0.0f ) r = 0.0f; else if ( r > 1.0f ) r = 1.0f;
++				if ( g < 0.0f ) g = 0.0f; else if ( g > 1.0f ) g = 1.0f;
++				if ( b < 0.0f ) b = 0.0f; else if ( b > 1.0f ) b = 1.0f;
++
++				ri = (int)( r * 255.0f + 0.5f );
++				gi = (int)( g * 255.0f + 0.5f );
++				bi = (int)( b * 255.0f + 0.5f );
++				px[0] = (GLubyte)( ri > 255 ? 255 : ri );
++				px[1] = (GLubyte)( gi > 255 ? 255 : gi );
++				px[2] = (GLubyte)( bi > 255 ? 255 : bi );
++				px[3] = 255;
++			}
++		}
++		glTexImage2D( (GLenum)( GL_TEXTURE_CUBE_MAP_POSITIVE_X + face ), 0, GL_RGBA,
++		              GLES2_ENV_CUBE_SIZE, GLES2_ENV_CUBE_SIZE, 0,
++		              GL_RGBA, GL_UNSIGNED_BYTE, faceBuf );
++	}
++
++	glGenerateMipmap( GL_TEXTURE_CUBE_MAP );
++	glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR );
++	glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++	glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++	glTexParameteri( GL_TEXTURE_CUBE_MAP, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++	g2.boundEnvTex = g2.envCubemapTex;
++	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++
++	free( faceBuf );
++}
++
++static void GLES2_BindAuxAndEnv( void ) {
++	GLuint wantAux = ( g2.normalSpecEnabled && g2.currentAuxTex ) ? g2.currentAuxTex : g2.neutralAuxTex;
++	int touched = 0;
++
++	if ( wantAux && wantAux != g2.boundAuxTex ) {
++		glActiveTexture( GL_TEXTURE3 );
++		glBindTexture( GL_TEXTURE_2D, wantAux );
++		g2.boundAuxTex = wantAux;
++		touched = 1;
++	}
++	if ( g2.envCubemapTex && g2.envCubemapTex != g2.boundEnvTex ) {
++		glActiveTexture( GL_TEXTURE4 );
++		glBindTexture( GL_TEXTURE_CUBE_MAP, g2.envCubemapTex );
++		g2.boundEnvTex = g2.envCubemapTex;
++		touched = 1;
++	}
++	if ( touched ) {
++		glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++	}
++}
++
 +static void GLES2_UploadDlightUniforms( GLint uNum, GLint uPosRad, GLint uColor, unsigned int *uploadedSerial ) {
 +	if ( uNum < 0 ) {
 +		return;
@@ -3004,12 +3450,14 @@ index 0000000..53dc741
 +	*uploadedSerial = g2.dlightSerial;
 +}
 +
-+/* Modular Single-Pass World Surface Shader: diffuse + lightmap/vertexColor + per-pixel dlight + volumetric fog */
++/* Modular Single-Pass World Surface Shader (Phase 7A + 7B):
++ * diffuse + lightmap/vertexColor + highp TBN normal/spec + world cubemap Fresnel + distance-faded parallax + dlights + fog */
 +static int GLES2_BuildWorldProgram( int lmMode, int fogMode, int alphaMode, int clipMode,
 +                                    gles2WorldProgram_t *out ) {
-+	char vsrc[2048];
-+	char fsrc[3072];
++	char vsrc[2560];
++	char fsrc[12288];
 +	const char *alphaExpr;
++	int enableParallaxCode = ( alphaMode == ATEST_NONE && g2.hasDerivatives ) ? 1 : 0;
 +	int cacheTexMode = GLES2_TEXMODE_WORLD + ( lmMode ? 2 : 0 ) + ( fogMode ? 1 : 0 );
 +	uint64_t fp;
 +	GLuint vs, fs, prog;
@@ -3076,48 +3524,74 @@ index 0000000..53dc741
 +		clipMode ? "  v_ClipDist = dot(u_MV * a_Pos, u_ClipPlane);\n" : "" );
 +
 +	snprintf( fsrc, sizeof( fsrc ),
++		"%s"
 +		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"precision highp float;\n"
 +		"#else\n"
 +		"precision mediump float;\n"
++		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
 +		"%s"
 +		"%s"
 +		"uniform float u_LightmapScale;\n"
 +		"uniform float u_IdentityLight;\n"
-+		"%s"
 +		"varying lowp vec4 v_Color;\n"
-+		"varying vec2 v_Tex0;\n"
++		"varying highp vec2 v_Tex0;\n"
 +		"%s"
-+		"varying vec3 v_ObjPos;\n"
++		"varying highp vec3 v_ObjPos;\n"
 +		"varying mediump vec3 v_Normal;\n"
 +		"%s"
 +		"%s"
 +		"%s"
-+		"vec3 Arbede_EvalSurface(vec3 albedo, vec3 baseLight, vec3 surfPos, vec3 surfNormal) {\n"
-+		"  vec3 dlight = Arbede_EvalDynamicLights(surfPos, surfNormal);\n"
-+		"  return Arbede_SoftClampLit(albedo * (baseLight + dlight));\n"
-+		"}\n"
++		"%s"
++		"%s"
 +		"void main() {\n"
 +		"%s"
-+		"  vec4 albedo = texture2D(u_Tex0, v_Tex0);\n"
++		"  float nLenSq = dot(v_Normal, v_Normal);\n"
++		"  vec3 baseN = (nLenSq > 1e-6) ? (v_Normal * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  highp vec3 toEye = u_ViewOrigin - v_ObjPos;\n"
++		"  highp float eyeDistSq = max(dot(toEye, toEye), 1e-8);\n"
++		"  highp float eyeDist = sqrt(eyeDistSq);\n"
++		"  highp vec3 viewDir = toEye * inversesqrt(eyeDistSq);\n"
++		"  highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++		"  Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
 +		"%s"
-+		"  float nLen = length(v_Normal);\n"
-+		"  vec3 nrm = (nLen > 0.001) ? (v_Normal / nLen) : vec3(0.0, 0.0, 1.0);\n"
++		"  vec4 albedo = texture2D(u_Tex0, pUV);\n"
 +		"%s"
-+		"  vec3 lit = Arbede_EvalSurface(albedo.rgb, baseLight, v_ObjPos, nrm);\n"
++		"  vec4 aux = texture2D(u_AuxTex, pUV);\n"
++		"  float useAux = u_SurfaceParams.x * u_SurfaceParams.w;\n"
++		"  vec2 mapXY = (aux.rg * 2.0 - 1.0) * useAux;\n"
++		"  vec3 nrm = (useAux > 0.5) ? Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY) : baseN;\n"
++		"  float specMask = aux.b * useAux;\n"
++		"  float geomRough = Arbede_GeomRoughness(nrm);\n"
++		"  float roughness = clamp(1.0 - specMask * 0.72 + geomRough, 0.16, 0.96);\n"
++		"  float shininess = mix(44.0, 7.0, roughness);\n"
++		"  float roughScale = 1.0 - roughness * 0.55;\n"
++		"%s"
++		"  vec3 reliefDir = normalize(baseN + vec3(0.18, 0.12, 0.48));\n"
++		"  float reliefMod = mix(1.0, clamp(0.84 + 0.24 * dot(nrm, reliefDir), 0.78, 1.14), useAux);\n"
++		"  vec3 dlightDiff; vec3 dlightSpec;\n"
++		"  Arbede_EvalDynamicLightsSpec(v_ObjPos, nrm, viewDir, specMask, shininess, roughScale, dlightDiff, dlightSpec);\n"
++		"  vec3 localLight = baseLight + dlightDiff;\n"
++		"  vec3 envRefl = Arbede_EvalEnvReflect(nrm, viewDir, specMask, roughness, localLight);\n"
++		"  vec3 lit = Arbede_SoftClampLit(albedo.rgb * (baseLight * reliefMod + dlightDiff) + dlightSpec + envRefl);\n"
 +		"%s"
 +		"  gl_FragColor = vec4(lit, albedo.a * v_Color.a);\n"
 +		"}\n",
++		g2.hasDerivatives ? "#extension GL_OES_standard_derivatives : enable\n" : "",
 +		lmMode ? "uniform sampler2D u_Tex1;\n" : "",
 +		fogMode ? "uniform sampler2D u_FogTex;\nuniform vec4 u_FogColor;\n" : "",
-+		"",
-+		lmMode ? "varying vec2 v_Tex1;\n" : "",
-+		fogMode ? "varying vec2 v_FogTC;\n" : "",
-+		clipMode ? "varying float v_ClipDist;\n" : "",
++		lmMode ? "varying highp vec2 v_Tex1;\n" : "",
++		fogMode ? "varying highp vec2 v_FogTC;\n" : "",
++		clipMode ? "varying highp float v_ClipDist;\n" : "",
 +		s_dlightGlsl,
++		g2.hasDerivatives ? s_tbnDerivGlsl : s_tbnFallbackGlsl,
++		enableParallaxCode ? s_parallaxGlsl : "",
 +		clipMode ? "  if (v_ClipDist < 0.0) discard;\n" : "",
++		enableParallaxCode
++			? "  highp vec2 pUV = Arbede_EvalParallax(v_Tex0, toEye, eyeDist, baseN, tVec, bVec, invMax);\n"
++			: "  highp vec2 pUV = v_Tex0;\n",
 +		alphaExpr,
 +		lmMode
 +			? "  vec3 baseLight = texture2D(u_Tex1, v_Tex1).rgb * u_LightmapScale * v_Color.rgb * u_IdentityLight;\n"
@@ -3181,12 +3655,16 @@ index 0000000..53dc741
 +	out->uNumDlights = glGetUniformLocation( prog, "u_NumDlights" );
 +	out->uDlightPosRad = glGetUniformLocation( prog, "u_DlightPosRad" );
 +	out->uDlightColor = glGetUniformLocation( prog, "u_DlightColor" );
++	out->uViewOrigin = glGetUniformLocation( prog, "u_ViewOrigin" );
++	out->uSurfaceParams = glGetUniformLocation( prog, "u_SurfaceParams" );
 +	out->uploadedDlightSerial = 0;
 +
 +	glUseProgram( prog );
 +	g2.currentProgram = prog;
 +	{
 +		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		GLint locAux = glGetUniformLocation( prog, "u_AuxTex" );
++		GLint locEnv = glGetUniformLocation( prog, "u_EnvMap" );
 +		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
 +		if ( lmMode ) {
 +			GLint loc1 = glGetUniformLocation( prog, "u_Tex1" );
@@ -3196,6 +3674,8 @@ index 0000000..53dc741
 +			GLint locFog = glGetUniformLocation( prog, "u_FogTex" );
 +			if ( locFog >= 0 ) glUniform1i( locFog, 2 );
 +		}
++		if ( locAux >= 0 ) glUniform1i( locAux, 3 );
++		if ( locEnv >= 0 ) glUniform1i( locEnv, 4 );
 +	}
 +	return 1;
 +}
@@ -3211,9 +3691,10 @@ index 0000000..53dc741
 +	return p;
 +}
 +
++/* Phase 7B GPU MD3 Shader: 6D vertex morphing + highp TBN normal/spec + lightgrid + 7A local dlights + world cubemap Fresnel (NO parallax) */
 +static int GLES2_BuildMd3Program( int alphaMode, int clipMode, gles2Md3Program_t *out ) {
-+	char vsrc[1536];
-+	char fsrc[2816];
++	char vsrc[2048];
++	char fsrc[12288];
 +	const char *alphaExpr;
 +	GLuint vs, fs, prog;
 +	GLint ok = 0;
@@ -3245,16 +3726,20 @@ index 0000000..53dc741
 +		"%s"
 +		"uniform float u_Backlerp;\n"
 +		"uniform float u_XyzScale;\n"
++		"uniform vec3 u_ModelOrigin;\n"
++		"uniform mat3 u_ModelAxis;\n"
 +		"varying highp vec3 v_LocalPos;\n"
++		"varying highp vec3 v_WorldPos;\n"
 +		"varying mediump vec3 v_LocalNorm;\n"
 +		"varying highp vec2 v_Tex0;\n"
 +		"%s"
 +		"void main() {\n"
 +		"  vec3 pos = mix(a_PosNew, a_PosOld, u_Backlerp) * u_XyzScale;\n"
 +		"  vec3 rawNrm = mix(a_NormNew, a_NormOld, u_Backlerp);\n"
-+		"  float nLen = length(rawNrm);\n"
-+		"  v_LocalNorm = (nLen > 0.0001) ? (rawNrm / nLen) : vec3(0.0, 0.0, 1.0);\n"
++		"  float nLenSq = dot(rawNrm, rawNrm);\n"
++		"  v_LocalNorm = (nLenSq > 1e-8) ? (rawNrm * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
 +		"  v_LocalPos = pos;\n"
++		"  v_WorldPos = u_ModelOrigin + u_ModelAxis * pos;\n"
 +		"  v_Tex0 = a_Tex0;\n"
 +		"%s"
 +		"  gl_Position = u_MVP * vec4(pos, 1.0);\n"
@@ -3264,36 +3749,77 @@ index 0000000..53dc741
 +		clipMode ? "  vec4 eyePos = u_MV * vec4(pos, 1.0);\n  v_ClipDist = dot(eyePos, u_ClipPlane);\n" : "" );
 +
 +	snprintf( fsrc, sizeof( fsrc ),
++		"%s"
 +		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"precision highp float;\n"
 +		"#else\n"
 +		"precision mediump float;\n"
++		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
 +		"uniform vec3 u_AmbientLight;\n"
 +		"uniform vec3 u_DirectedLight;\n"
 +		"uniform vec3 u_LightDir;\n"
 +		"uniform float u_Alpha;\n"
-+		"varying vec3 v_LocalPos;\n"
++		"uniform highp mat3 u_ModelAxis;\n"
++		"varying highp vec3 v_LocalPos;\n"
++		"varying highp vec3 v_WorldPos;\n"
 +		"varying mediump vec3 v_LocalNorm;\n"
-+		"varying vec2 v_Tex0;\n"
++		"varying highp vec2 v_Tex0;\n"
++		"%s"
 +		"%s"
 +		"%s"
 +		"void main() {\n"
 +		"%s"
 +		"  vec4 tex = texture2D(u_Tex0, v_Tex0);\n"
-+		"  float nLen = length(v_LocalNorm);\n"
-+		"  vec3 nrm = (nLen > 0.001) ? (v_LocalNorm / nLen) : vec3(0.0, 0.0, 1.0);\n"
-+		"  float ndl = max(dot(nrm, u_LightDir), 0.0);\n"
++		"  float nLenSq = dot(v_LocalNorm, v_LocalNorm);\n"
++		"  vec3 baseLocalN = (nLenSq > 1e-6) ? (v_LocalNorm * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++		"  float useAux = u_SurfaceParams.x * u_SurfaceParams.w;\n"
++		"  vec2 mapXY = (aux.rg * 2.0 - 1.0) * useAux;\n"
++		"  highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++		"  Arbede_BuildTBN(v_LocalPos, v_Tex0, baseLocalN, tVec, bVec, invMax);\n"
++		"  vec3 localN = (useAux > 0.5) ? Arbede_PerturbFromTBN(baseLocalN, tVec, bVec, invMax, mapXY) : baseLocalN;\n"
++		"  highp vec3 toEyeW = u_ViewOrigin - v_WorldPos;\n"
++		"  highp float eyeWSq = max(dot(toEyeW, toEyeW), 1e-8);\n"
++		"  highp vec3 viewWorld = toEyeW * inversesqrt(eyeWSq);\n"
++		"  highp vec3 rawViewL = viewWorld * u_ModelAxis;\n"
++		"  highp vec3 viewLocal = (dot(rawViewL, rawViewL) > 1e-8) ? normalize(rawViewL) : vec3(0.0, 0.0, 1.0);\n"
++		"  highp vec3 rawWN = u_ModelAxis * localN;\n"
++		"  vec3 worldN = (dot(rawWN, rawWN) > 1e-8) ? normalize(rawWN) : vec3(0.0, 0.0, 1.0);\n"
++		"  float specMask = aux.b * useAux;\n"
++		"  float geomRough = Arbede_GeomRoughness(worldN);\n"
++		"  float roughness = clamp(1.0 - specMask * 0.75 + geomRough, 0.14, 0.94);\n"
++		"  float shininess = mix(52.0, 8.0, roughness);\n"
++		"  float roughScale = 1.0 - roughness * 0.52;\n"
++		"  float ndl = max(dot(localN, u_LightDir), 0.0);\n"
 +		"  vec3 baseLight = clamp(u_AmbientLight + u_DirectedLight * ndl, 0.0, 1.0);\n"
-+		"  vec3 dlight = Arbede_EvalDynamicLights(v_LocalPos, nrm);\n"
-+		"  vec3 lit = Arbede_SoftClampLit(tex.rgb * (baseLight + dlight));\n"
++		"  vec3 gridSpec = vec3(0.0);\n"
++		"  if (specMask > 0.03 && ndl > 0.001) {\n"
++		"    highp vec3 hSum = u_LightDir + viewLocal;\n"
++		"    highp float hLenSq = dot(hSum, hSum);\n"
++		"    if (hLenSq > 1e-8) {\n"
++		"      vec3 hdir = hSum * inversesqrt(hLenSq);\n"
++		"      float ndh = max(dot(localN, hdir), 0.0001);\n"
++		"      gridSpec = u_DirectedLight * (specMask * pow(ndh, shininess) * roughScale * 0.55);\n"
++		"    }\n"
++		"  }\n"
++		"  vec3 dlightDiff; vec3 dlightSpec;\n"
++		"  Arbede_EvalDynamicLightsSpec(v_LocalPos, localN, viewLocal, specMask, shininess, roughScale, dlightDiff, dlightSpec);\n"
++		"  vec3 localLight = baseLight + dlightDiff;\n"
++		"  vec3 envRefl = Arbede_EvalEnvReflect(worldN, viewWorld, specMask, roughness, localLight);\n"
++		"  vec3 totalSpec = gridSpec + dlightSpec;\n"
++		"  float spPeak = max(totalSpec.r, max(totalSpec.g, totalSpec.b));\n"
++		"  if (spPeak > 0.65) totalSpec *= ((0.65 + (spPeak - 0.65) / (1.0 + (spPeak - 0.65) * 1.5)) / spPeak);\n"
++		"  vec3 lit = Arbede_SoftClampLit(tex.rgb * localLight + totalSpec + envRefl);\n"
 +		"  vec4 color = vec4(lit, tex.a * u_Alpha);\n"
 +		"%s"
 +		"  gl_FragColor = color;\n"
 +		"}\n",
-+		clipMode ? "varying float v_ClipDist;\n" : "",
++		g2.hasDerivatives ? "#extension GL_OES_standard_derivatives : enable\n" : "",
++		clipMode ? "varying highp float v_ClipDist;\n" : "",
 +		s_dlightGlsl,
++		g2.hasDerivatives ? s_tbnDerivGlsl : s_tbnFallbackGlsl,
 +		clipMode ? "  if (v_ClipDist < 0.0) discard;\n" : "",
 +		alphaExpr );
 +
@@ -3354,15 +3880,21 @@ index 0000000..53dc741
 +	out->uNumDlights = glGetUniformLocation( prog, "u_NumDlights" );
 +	out->uDlightPosRad = glGetUniformLocation( prog, "u_DlightPosRad" );
 +	out->uDlightColor = glGetUniformLocation( prog, "u_DlightColor" );
++	out->uModelOrigin = glGetUniformLocation( prog, "u_ModelOrigin" );
++	out->uModelAxis = glGetUniformLocation( prog, "u_ModelAxis" );
++	out->uViewOrigin = glGetUniformLocation( prog, "u_ViewOrigin" );
++	out->uSurfaceParams = glGetUniformLocation( prog, "u_SurfaceParams" );
 +	out->uploadedDlightSerial = 0;
 +
 +	glUseProgram( prog );
 +	g2.currentProgram = prog;
 +	{
 +		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
-+		if ( loc0 >= 0 ) {
-+			glUniform1i( loc0, 0 );
-+		}
++		GLint locAux = glGetUniformLocation( prog, "u_AuxTex" );
++		GLint locEnv = glGetUniformLocation( prog, "u_EnvMap" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++		if ( locAux >= 0 ) glUniform1i( locAux, 3 );
++		if ( locEnv >= 0 ) glUniform1i( locEnv, 4 );
 +	}
 +	return 1;
 +}
@@ -3555,6 +4087,15 @@ index 0000000..53dc741
 +	static const GLfloat dummyFogCol[4] = { 0.5f, 0.3f, 0.1f, 1.0f };
 +	static const GLfloat dummyDlightPos[4] = { 0.0f, 0.0f, 16.0f, 1.0f / 200.0f };
 +	static const GLfloat dummyDlightCol[4] = { 1.0f, 0.6f, 0.2f, 1.0f };
++	static const GLfloat dummyViewOrigin[3] = { 0.0f, 0.0f, 64.0f };
++	static const GLfloat dummyModelOrigin[3] = { 0.0f, 0.0f, 0.0f };
++	static const GLfloat identityMat3[9] = {
++		1.0f, 0.0f, 0.0f,
++		0.0f, 1.0f, 0.0f,
++		0.0f, 0.0f, 1.0f
++	};
++	static const GLfloat dummyWorldSurf[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
++	static const GLfloat dummyMd3Surf[4] = { 1.0f, 1.0f, 0.0f, 1.0f };
 +	GLboolean prevScissor, prevBlend, prevDepth, prevCull, prevDepthMask;
 +	GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
 +	GLint prevScissorBox[4] = { 0, 0, 1, 1 };
@@ -3643,7 +4184,11 @@ index 0000000..53dc741
 +		}
 +	}
 +
-+	/* Warm up Phase 7A single-pass world shaders (both u_NumDlights=0 and u_NumDlights=1) */
++	/* Bind 7B neutral aux texture (TMU 3) and procedural env cubemap (TMU 4) for 7B shader warmup */
++	g2.currentAuxTex = g2.neutralAuxTex;
++	GLES2_BindAuxAndEnv();
++
++	/* Warm up Phase 7A+7B single-pass world shaders (both u_NumDlights=0 and u_NumDlights=1) */
 +	glDisable( GL_BLEND );
 +	glEnable( GL_DEPTH_TEST );
 +	for ( i = 0; i < sizeof( coreWorldShaders ) / sizeof( coreWorldShaders[0] ); i++ ) {
@@ -3661,6 +4206,11 @@ index 0000000..53dc741
 +		if ( wp->uMVP >= 0 ) glUniformMatrix4fv( wp->uMVP, 1, GL_FALSE, identityMat );
 +		if ( wp->uLightmapScale >= 0 ) glUniform1f( wp->uLightmapScale, 1.0f );
 +		if ( wp->uIdentityLight >= 0 ) glUniform1f( wp->uIdentityLight, 1.0f );
++		if ( wp->uViewOrigin >= 0 ) glUniform3fv( wp->uViewOrigin, 1, dummyViewOrigin );
++		if ( wp->uSurfaceParams >= 0 ) {
++			glUniform4fv( wp->uSurfaceParams, 1,
++				( coreWorldShaders[i].alphaMode == ATEST_NONE ) ? dummyWorldSurf : dummyMd3Surf );
++		}
 +		if ( coreWorldShaders[i].clipMode ) {
 +			if ( wp->uMV >= 0 ) glUniformMatrix4fv( wp->uMV, 1, GL_FALSE, identityMat );
 +			if ( wp->uClipPlane >= 0 ) glUniform4fv( wp->uClipPlane, 1, dummyClip );
@@ -3686,7 +4236,7 @@ index 0000000..53dc741
 +		wp->uploadedDlightSerial = 0;
 +	}
 +
-+	/* Warm up GPU MD3 morphing + per-pixel dlight shaders using unused slot of dynVbo[0] */
++	/* Warm up GPU MD3 morphing + 7A/7B per-pixel dlight + TBN/cubemap shaders using dynVbo[0] */
 +	{
 +		size_t md3ByteOff = sizeof( dummyVerts );
 +		glBufferSubData( GL_ARRAY_BUFFER, (GLintptr)md3ByteOff,
@@ -3728,6 +4278,10 @@ index 0000000..53dc741
 +			if ( mp->uDirectedLight >= 0 ) glUniform3fv( mp->uDirectedLight, 1, dummyLight );
 +			if ( mp->uLightDir >= 0 ) glUniform3fv( mp->uLightDir, 1, dummyDir );
 +			if ( mp->uAlpha >= 0 ) glUniform1f( mp->uAlpha, 1.0f );
++			if ( mp->uModelOrigin >= 0 ) glUniform3fv( mp->uModelOrigin, 1, dummyModelOrigin );
++			if ( mp->uModelAxis >= 0 ) glUniformMatrix3fv( mp->uModelAxis, 1, GL_FALSE, identityMat3 );
++			if ( mp->uViewOrigin >= 0 ) glUniform3fv( mp->uViewOrigin, 1, dummyViewOrigin );
++			if ( mp->uSurfaceParams >= 0 ) glUniform4fv( mp->uSurfaceParams, 1, dummyMd3Surf );
 +			if ( coreMd3Shaders[i].clipMode ) {
 +				if ( mp->uMV >= 0 ) glUniformMatrix4fv( mp->uMV, 1, GL_FALSE, identityMat );
 +				if ( mp->uClipPlane >= 0 ) glUniform4fv( mp->uClipPlane, 1, dummyClip );
@@ -3769,9 +4323,9 @@ index 0000000..53dc741
 +	GLES2_ResetFrameState();
 +
 +	snprintf( msg, sizeof( msg ),
-+		"Arbede shader warmup: %d cached, %d compiled, %d warmup draws (binaryCache=%s)\n",
++		"Arbede shader warmup: %d cached, %d compiled, %d warmup draws (binaryCache=%s, deriv=%d)\n",
 +		g2.cachedLoads, g2.compiledBuilds, g2.warmupDraws,
-+		g2.hasProgramBinary ? "on" : "off" );
++		g2.hasProgramBinary ? "on" : "off", g2.hasDerivatives );
 +	GLES2_Log( msg );
 +}
 +
@@ -3783,6 +4337,7 @@ index 0000000..53dc741
 +
 +void GLES2_Init( void ) {
 +	const char *verStr;
++	const char *extStr;
 +	int i;
 +
 +	if ( g2.initialized ) {
@@ -3791,7 +4346,9 @@ index 0000000..53dc741
 +	memset( &g2, 0, sizeof( g2 ) );
 +
 +	verStr = (const char *)glGetString( GL_VERSION );
++	extStr = (const char *)glGetString( GL_EXTENSIONS );
 +	g2.isGLES3 = ( verStr && strstr( verStr, "OpenGL ES 3." ) != NULL ) ? 1 : 0;
++	g2.hasDerivatives = ( extStr && strstr( extStr, "GL_OES_standard_derivatives" ) != NULL ) ? 1 : 0;
 +	GLES2_InitProgramBinarySupport();
 +
 +	g2.matrixMode = GL_MODELVIEW;
@@ -3808,6 +4365,12 @@ index 0000000..53dc741
 +	g2.currentColor[1] = 1.0f;
 +	g2.currentColor[2] = 1.0f;
 +	g2.currentColor[3] = 1.0f;
++	g2.normalSpecEnabled = 1;
++	g2.envReflectEnabled = 1;
++	g2.parallaxMode = 1;
++	g2.modelAxis[0] = 1.0f;
++	g2.modelAxis[4] = 1.0f;
++	g2.modelAxis[8] = 1.0f;
 +
 +	glGenBuffers( GLES2_RING_SIZE, g2.dynVbo );
 +	glGenBuffers( GLES2_RING_SIZE, g2.dynIbo );
@@ -3826,12 +4389,16 @@ index 0000000..53dc741
 +
 +	g2.initialized = 1;
 +
-+	/* Precompile core + 7A single-pass world + MD3 permutations + driver JIT warmup */
++	/* Create Phase 7B 1x1 neutral aux fallback and restore/build map-adaptive procedural cubemap */
++	GLES2_CreateNeutralAuxTexture();
++	GLES2_BuildEnvCubemap( NULL, NULL, NULL, NULL );
++
++	/* Precompile core + 7A/7B single-pass world + MD3 permutations + driver JIT warmup */
 +	GLES2_WarmupShaders();
 +
 +	snprintf( g2.infoLine, sizeof( g2.infoLine ),
-+		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring, single-pass world+MD3 per-pixel dlights, cache=%s)",
-+		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE, g2.hasProgramBinary ? "bin" : "jit" );
++		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring, 7B normal/spec/cubemap/parallax, deriv=%d, cache=%s)",
++		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE, g2.hasDerivatives, g2.hasProgramBinary ? "bin" : "jit" );
 +	GLES2_Log( "Arbede renderer: " );
 +	GLES2_Log( g2.infoLine );
 +	GLES2_Log( "\n" );
@@ -3863,6 +4430,18 @@ index 0000000..53dc741
 +			g2.md3Programs[i].program = 0;
 +		}
 +	}
++	if ( g2.neutralAuxTex ) {
++		glDeleteTextures( 1, &g2.neutralAuxTex );
++		g2.neutralAuxTex = 0;
++	}
++	if ( g2.envCubemapTex ) {
++		glDeleteTextures( 1, &g2.envCubemapTex );
++		g2.envCubemapTex = 0;
++	}
++	g2.boundAuxTex = 0;
++	g2.boundEnvTex = 0;
++	g2.currentAuxTex = 0;
++	g2.allowParallax = 0;
 +	glBindBuffer( GL_ARRAY_BUFFER, 0 );
 +	glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
 +	glDeleteBuffers( GLES2_RING_SIZE, g2.dynVbo );
@@ -3883,6 +4462,10 @@ index 0000000..53dc741
 +	g2.currentProgram = 0;
 +	g2.boundArrayBuffer = 0;
 +	g2.boundElementBuffer = 0;
++	g2.boundAuxTex = 0;
++	g2.boundEnvTex = 0;
++	g2.currentAuxTex = 0;
++	g2.allowParallax = 0;
 +	g2.activeTexUnit = 0;
 +	g2.clientTexUnit = 0;
 +	g2.mvpDirty = 1;
@@ -4400,6 +4983,21 @@ index 0000000..53dc741
 +		glActiveTexture( GL_TEXTURE2 );
 +		glBindTexture( GL_TEXTURE_2D, fog->fogTex );
 +		glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++	}
++	GLES2_BindAuxAndEnv();
++	if ( prog->uViewOrigin >= 0 ) {
++		glUniform3fv( prog->uViewOrigin, 1, g2.viewOrigin );
++	}
++	if ( prog->uSurfaceParams >= 0 ) {
++		GLfloat surfParams[4];
++		int hasAux = ( g2.currentAuxTex != 0 ) ? 1 : 0;
++		int pMode = ( g2.normalSpecEnabled && g2.allowParallax && hasAux && alphaMode == ATEST_NONE )
++			? g2.parallaxMode : 0;
++		surfParams[0] = g2.normalSpecEnabled ? 1.0f : 0.0f;
++		surfParams[1] = g2.envReflectEnabled ? 1.0f : 0.0f;
++		surfParams[2] = (GLfloat)pMode;
++		surfParams[3] = hasAux ? 1.0f : 0.0f;
++		glUniform4fv( prog->uSurfaceParams, 1, surfParams );
 +	}
 +	GLES2_UploadDlightUniforms( prog->uNumDlights, prog->uDlightPosRad,
 +	                            prog->uDlightColor, &prog->uploadedDlightSerial );
@@ -5046,6 +5644,18 @@ index 0000000..53dc741
 +	if ( prog->uDirectedLight >= 0 ) glUniform3fv( prog->uDirectedLight, 1, directedLight );
 +	if ( prog->uLightDir >= 0 ) glUniform3fv( prog->uLightDir, 1, lightDir );
 +	if ( prog->uAlpha >= 0 ) glUniform1f( prog->uAlpha, alpha );
++	GLES2_BindAuxAndEnv();
++	if ( prog->uModelOrigin >= 0 ) glUniform3fv( prog->uModelOrigin, 1, g2.modelOrigin );
++	if ( prog->uModelAxis >= 0 ) glUniformMatrix3fv( prog->uModelAxis, 1, GL_FALSE, g2.modelAxis );
++	if ( prog->uViewOrigin >= 0 ) glUniform3fv( prog->uViewOrigin, 1, g2.viewOrigin );
++	if ( prog->uSurfaceParams >= 0 ) {
++		GLfloat surfParams[4];
++		surfParams[0] = g2.normalSpecEnabled ? 1.0f : 0.0f;
++		surfParams[1] = g2.envReflectEnabled ? 1.0f : 0.0f;
++		surfParams[2] = 0.0f; /* Parallax is strictly disabled on MD3 models */
++		surfParams[3] = ( g2.currentAuxTex != 0 ) ? 1.0f : 0.0f;
++		glUniform4fv( prog->uSurfaceParams, 1, surfParams );
++	}
 +	GLES2_UploadDlightUniforms( prog->uNumDlights, prog->uDlightPosRad,
 +	                            prog->uDlightColor, &prog->uploadedDlightSerial );
 +
@@ -5081,10 +5691,10 @@ index 0000000..53dc741
 +#endif /* USE_GLES2 */
 diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
 new file mode 100644
-index 0000000..1a7272c
+index 0000000..1b926f7
 --- /dev/null
 +++ b/code/renderer/tr_gles2.h
-@@ -0,0 +1,201 @@
+@@ -0,0 +1,228 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -5183,6 +5793,21 @@ index 0000000..1a7272c
 +#ifndef GL_TEXTURE2
 +#define GL_TEXTURE2                         0x84C2
 +#endif
++#ifndef GL_TEXTURE3
++#define GL_TEXTURE3                         0x84C3
++#endif
++#ifndef GL_TEXTURE4
++#define GL_TEXTURE4                         0x84C4
++#endif
++#ifndef GL_TEXTURE_CUBE_MAP
++#define GL_TEXTURE_CUBE_MAP                 0x8513
++#endif
++#ifndef GL_TEXTURE_CUBE_MAP_POSITIVE_X
++#define GL_TEXTURE_CUBE_MAP_POSITIVE_X      0x8515
++#endif
++#ifndef GL_EXTENSIONS
++#define GL_EXTENSIONS                       0x1F03
++#endif
 +
 +/* Phase 7A per-pixel dynamic light cap (closest/strongest active lights) */
 +#define GLES2_MAX_DLIGHTS 8
@@ -5213,11 +5838,23 @@ index 0000000..1a7272c
 +void GLES2_Shutdown( void );
 +void GLES2_ResetFrameState( void );
 +int  GLES2_IsGLES3( void );
++int  GLES2_HasDerivatives( void );
 +const char *GLES2_PipelineInfo( void );
 +
 +/* Per-pixel dynamic lights in current object/model space */
 +void GLES2_SetDynamicLights( int count, const GLfloat *posInvRad4, const GLfloat *color4 );
 +int  GLES2_GetDynamicLightCount( void );
++
++/* Phase 7B surface depth, world-space cubemap reflections & parallax controls */
++void   GLES2_SetSurfaceParams( int normalSpecEnabled, int envReflectEnabled, int parallaxMode );
++void   GLES2_SetViewOrigin( const GLfloat viewOrigin[3] );
++void   GLES2_SetModelTransform( const GLfloat origin[3], const GLfloat axis3x3[9] );
++void   GLES2_SetAuxTexture( GLuint auxTex, int allowParallax );
++void   GLES2_InvalidateAuxBinding( void );
++void   GLES2_BuildEnvCubemap( const GLfloat skyRGB[3], const GLfloat horizonRGB[3],
++                              const GLfloat groundRGB[3], const GLfloat sunDir[3] );
++GLuint GLES2_GetNeutralAuxTexture( void );
++GLuint GLES2_GetEnvCubemapTexture( void );
 +
 +/* Matrix stack and fixed-function state interception */
 +void GLES2_MatrixMode( GLenum mode );
@@ -5274,7 +5911,7 @@ index 0000000..1a7272c
 +                                    const gles2FogParams_t *fog );
 +const GLushort *GLES2_WorldVBO_GetStaticIndices( int chunkIndex, int firstIndex );
 +
-+/* GPU-cached MD3 vertex-shader morphing + per-pixel local-space dynamic lights */
++/* GPU-cached MD3 vertex-shader morphing + per-pixel local-space dynamic lights + 7B surface depth/reflections */
 +void GLES2_MD3_ClearCache( void );
 +int  GLES2_MD3_CacheCount( void );
 +int  GLES2_MD3_DrawSurface( const void *surfaceKey,
@@ -5535,10 +6172,22 @@ index 8c0891f..e50298e 100644
  #	include <GLES/glext.h>
  typedef GLchar GLcharARB;
 diff --git a/code/renderer_oa/tr_backend.c b/code/renderer_oa/tr_backend.c
-index a3867f9..65694ff 100644
+index a3867f9..010a13b 100644
 --- a/code/renderer_oa/tr_backend.c
 +++ b/code/renderer_oa/tr_backend.c
-@@ -560,6 +560,566 @@ void RB_BeginDrawingView (void) {
+@@ -555,11 +555,606 @@ void RB_BeginDrawingView (void) {
+ 	} else {
+ 		qglDisable (GL_CLIP_PLANE0);
+ 	}
++#ifdef USE_GLES2
++	GLES2_SetSurfaceParams(
++		( r_arbedeNormalSpec && r_arbedeNormalSpec->integer ) ? 1 : 0,
++		( r_arbedeEnvReflect && r_arbedeEnvReflect->integer ) ? 1 : 0,
++		r_arbedeParallax ? r_arbedeParallax->integer : 0 );
++	GLES2_SetViewOrigin( backEnd.viewParms.or.origin );
++#endif
+ }
+ 
  
  #define	MAC_EVENT_PUMP_MSEC		5
  
@@ -5707,6 +6356,7 @@ index a3867f9..65694ff 100644
 +
 +static void RB_FlushWorldVBOBatch( void ) {
 +	shaderStage_t *pStage;
++	image_t *img0;
 +	if ( !s_wbNumIndices || !s_wbShader || s_wbChunk < 0 ) {
 +		s_wbNumIndices = 0;
 +		s_wbSurfCount = 0;
@@ -5721,7 +6371,7 @@ index a3867f9..65694ff 100644
 +
 +	GL_SelectTexture( 0 );
 +	if ( pStage->bundle[0].numImageAnimations <= 1 ) {
-+		GL_Bind( pStage->bundle[0].image[0] );
++		img0 = pStage->bundle[0].image[0];
 +	} else {
 +		int index = ri.ftol( ( backEnd.refdef.floatTime - s_wbShader->timeOffset ) *
 +		                     pStage->bundle[0].imageAnimationSpeed * FUNCTABLE_SIZE );
@@ -5730,8 +6380,9 @@ index a3867f9..65694ff 100644
 +			index = 0;
 +		}
 +		index %= pStage->bundle[0].numImageAnimations;
-+		GL_Bind( pStage->bundle[0].image[index] );
++		img0 = pStage->bundle[0].image[index];
 +	}
++	GL_Bind( img0 );
 +
 +	if ( s_wbUseLightmap && pStage->bundle[1].image[0] ) {
 +		GL_SelectTexture( 1 );
@@ -5743,6 +6394,9 @@ index a3867f9..65694ff 100644
 +
 +	if ( s_wbSinglePass ) {
 +		gles2FogParams_t fog;
++		GLuint auxTex = ( !( s_wbStateBits & GLS_ATEST_BITS ) && img0 ) ? img0->auxTexnum : 0;
++		GLES2_SetViewOrigin( backEnd.viewParms.or.origin );
++		GLES2_SetAuxTexture( auxTex, auxTex != 0 ? 1 : 0 );
 +		RB_FillFogParams( s_wbFogNum, &fog );
 +		GLES2_WorldVBO_DrawSinglePass( s_wbChunk, s_wbIndices, s_wbNumIndices,
 +		                               s_wbSurfCount == 1, s_wbSingleFirstIndex,
@@ -6032,15 +6686,38 @@ index a3867f9..65694ff 100644
 +	GL_Cull( shader->cullType );
 +	GL_State( pStage->stateBits );
 +	GL_SelectTexture( 0 );
-+	if ( pStage->bundle[0].numImageAnimations <= 1 ) {
-+		GL_Bind( pStage->bundle[0].image[0] );
-+	} else {
-+		int index = ri.ftol( ( backEnd.refdef.floatTime - shader->timeOffset ) *
-+		                     pStage->bundle[0].imageAnimationSpeed * FUNCTABLE_SIZE );
-+		index >>= FUNCTABLE_SIZE2;
-+		if ( index < 0 ) index = 0;
-+		index %= pStage->bundle[0].numImageAnimations;
-+		GL_Bind( pStage->bundle[0].image[index] );
++	{
++		image_t *img0;
++		GLfloat axis3[9];
++		GLuint auxTex;
++		if ( pStage->bundle[0].numImageAnimations <= 1 ) {
++			img0 = pStage->bundle[0].image[0];
++		} else {
++			int index = ri.ftol( ( backEnd.refdef.floatTime - shader->timeOffset ) *
++			                     pStage->bundle[0].imageAnimationSpeed * FUNCTABLE_SIZE );
++			index >>= FUNCTABLE_SIZE2;
++			if ( index < 0 ) index = 0;
++			index %= pStage->bundle[0].numImageAnimations;
++			img0 = pStage->bundle[0].image[index];
++		}
++		GL_Bind( img0 );
++
++		/* OpenGL column-major mat3 matching R_RotateForEntity (columns = or.axis[0..2]) */
++		axis3[0] = backEnd.or.axis[0][0];
++		axis3[1] = backEnd.or.axis[0][1];
++		axis3[2] = backEnd.or.axis[0][2];
++		axis3[3] = backEnd.or.axis[1][0];
++		axis3[4] = backEnd.or.axis[1][1];
++		axis3[5] = backEnd.or.axis[1][2];
++		axis3[6] = backEnd.or.axis[2][0];
++		axis3[7] = backEnd.or.axis[2][1];
++		axis3[8] = backEnd.or.axis[2][2];
++
++		GLES2_SetViewOrigin( backEnd.viewParms.or.origin );
++		GLES2_SetModelTransform( backEnd.or.origin, axis3 );
++		auxTex = ( !( pStage->stateBits & ( GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS | GLS_ATEST_BITS ) ) && img0 )
++			? img0->auxTexnum : 0;
++		GLES2_SetAuxTexture( auxTex, 0 );
 +	}
 +
 +	backlerp = ( ent->e.oldframe == ent->e.frame ) ? 0.0f : ent->e.backlerp;
@@ -6105,7 +6782,7 @@ index a3867f9..65694ff 100644
  /*
  ==================
  RB_RenderDrawSurfList
-@@ -598,6 +1158,15 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -598,6 +1193,15 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
  		if ( drawSurf->sort == oldSort ) {
  			// fast path, same as previous sort
@@ -6121,7 +6798,7 @@ index a3867f9..65694ff 100644
  			rb_surfaceTable[ *drawSurf->surface ]( drawSurf->surface );
  			continue;
  		}
-@@ -609,7 +1178,14 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -609,7 +1213,14 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		// a "entityMergable" shader is a shader that can have surfaces from seperate
  		// entities merged into a single batch, like smoke and blood puff sprites
  		if (shader != oldShader || fogNum != oldFogNum || dlighted != oldDlighted 
@@ -6136,7 +6813,7 @@ index a3867f9..65694ff 100644
  			if (oldShader != NULL) {
  				RB_EndSurface();
  			}
-@@ -623,6 +1199,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -623,6 +1234,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		// change the modelview matrix if needed
  		//
  		if ( entityNum != oldEntityNum ) {
@@ -6146,7 +6823,7 @@ index a3867f9..65694ff 100644
  			depthRange = isCrosshair = qfalse;
  
  			if ( entityNum != REFENTITYNUM_WORLD ) {
-@@ -658,6 +1237,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -658,6 +1272,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
  			}
  
@@ -6157,7 +6834,7 @@ index a3867f9..65694ff 100644
  			qglLoadMatrixf( backEnd.or.modelMatrix );
  
  			Matrix4Copy(backEnd.or.modelMatrix, glState.currentModelViewMatrix);
-@@ -724,12 +1307,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -724,12 +1342,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		}
  
  		// add the triangles for this surface
@@ -6182,17 +6859,18 @@ index a3867f9..65694ff 100644
  	if (oldShader != NULL) {
  		RB_EndSurface();
  	}
-@@ -770,6 +1365,9 @@ RB_SetGL2D
+@@ -770,6 +1400,10 @@ RB_SetGL2D
  
  void	RB_SetGL2D (void) {
  	backEnd.projection2D = qtrue;
 +#ifdef USE_GLES2
 +	GLES2_SetDynamicLights( 0, NULL, NULL );
++	GLES2_SetAuxTexture( 0, 0 );
 +#endif
  
  	// set 2D virtual screen size
  	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-@@ -876,6 +1474,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+@@ -876,6 +1510,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
  							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
  							0.5f / cols, ( rows - 0.5f ) / rows };
  	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
@@ -6200,7 +6878,7 @@ index a3867f9..65694ff 100644
  	qglEnableClientState (GL_VERTEX_ARRAY);
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
-@@ -1106,12 +1705,13 @@ void RB_ShowImages( void ) {
+@@ -1106,12 +1741,13 @@ void RB_ShowImages( void ) {
  		qglVertex2f( x, y + h );
  		qglEnd();
  		*/
@@ -6216,7 +6894,7 @@ index a3867f9..65694ff 100644
  		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
  	}
  
-@@ -1226,6 +1826,9 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1226,6 +1862,9 @@ const void	*RB_SwapBuffers( const void *data ) {
  	glState.texEnv[glState.currenttmu] = GL_MODULATE;
  	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
  	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
@@ -6247,10 +6925,10 @@ index 6b2be8e..dbbc321 100644
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
 diff --git a/code/renderer_oa/tr_image.c b/code/renderer_oa/tr_image.c
-index a0830ac..ef71b0f 100644
+index a0830ac..2ed881a 100644
 --- a/code/renderer_oa/tr_image.c
 +++ b/code/renderer_oa/tr_image.c
-@@ -27,12 +27,97 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
+@@ -27,12 +27,377 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
  static byte			 s_intensitytable[256];
  static unsigned char s_gammatable[256];
  
@@ -6326,11 +7004,25 @@ index a0830ac..ef71b0f 100644
 +	}
 +}
 +
++void R_DiscardImageAux( image_t *image ) {
++#ifdef USE_GLES2
++	if ( !image || !image->auxTexnum ) {
++		return;
++	}
++	glDeleteTextures( 1, &image->auxTexnum );
++	image->auxTexnum = 0;
++	GLES2_InvalidateAuxBinding();
++#else
++	(void)image;
++#endif
++}
++
 +void R_DisableImageAnisotropy( image_t *image ) {
 +	if ( !image || image == tr.defaultImage ) {
 +		return;
 +	}
 +	image->noAniso = qtrue;
++	R_DiscardImageAux( image );
 +	GL_Bind( image );
 +	R_ApplyBoundTextureFilter( image->mipmap, qtrue );
 +}
@@ -6343,13 +7035,279 @@ index a0830ac..ef71b0f 100644
 +			GL_Bind( glt );
 +			R_ApplyBoundTextureFilter( glt->mipmap, glt->noAniso );
 +		}
++#ifdef USE_GLES2
++		if ( glt && glt->auxTexnum ) {
++			glActiveTexture( GL_TEXTURE3 );
++			glBindTexture( GL_TEXTURE_2D, glt->auxTexnum );
++			R_ApplyBoundTextureFilter( qtrue, qfalse );
++			glBindTexture( GL_TEXTURE_2D, 0 );
++			glActiveTexture( (GLenum)( GL_TEXTURE0 + glState.currenttmu ) );
++			GLES2_InvalidateAuxBinding();
++		}
++#endif
 +	}
 +}
++
++#ifdef USE_GLES2
++static qboolean R_NameContainsCI( const char *haystack, const char *needle ) {
++	const char *h, *n;
++	if ( !haystack || !needle || !needle[0] ) {
++		return qfalse;
++	}
++	for ( ; *haystack; haystack++ ) {
++		h = haystack;
++		n = needle;
++		while ( *h && *n && tolower( (unsigned char)*h ) == tolower( (unsigned char)*n ) ) {
++			h++;
++			n++;
++		}
++		if ( !*n ) {
++			return qtrue;
++		}
++	}
++	return qfalse;
++}
++
++static qboolean R_ShouldGenerateAux( const char *name, int width, int height,
++                                     qboolean mipmap, qboolean isLightmap ) {
++	static const char *const excludedTokens[] = {
++		"flare", "beam", "spark", "smoke", "blood", "flame", "fire",
++		"flash", "corona", "teleport", "portal", "water", "lava",
++		"slime", "glass", "grate", "fence", "alphashadow", "decal",
++		"mark", "crosshair", "hud", "font"
++	};
++	size_t i;
++
++	if ( !mipmap || isLightmap || !name || !name[0] || name[0] == '*' ) {
++		return qfalse;
++	}
++	if ( width < 16 || height < 16 ) {
++		return qfalse;
++	}
++	if ( !Q_stricmpn( name, "env/", 4 ) ||
++	     !Q_stricmpn( name, "textures/skies/", 15 ) ||
++	     !Q_stricmpn( name, "textures/sfx/", 13 ) ||
++	     !Q_stricmpn( name, "textures/liquids/", 17 ) ||
++	     !Q_stricmpn( name, "textures/effects/", 17 ) ||
++	     !Q_stricmpn( name, "textures/common/", 16 ) ||
++	     !Q_stricmpn( name, "textures/fog/", 13 ) ||
++	     !Q_stricmpn( name, "models/weaphits/", 16 ) ||
++	     !Q_stricmpn( name, "menu/", 5 ) ||
++	     !Q_stricmpn( name, "fonts/", 6 ) ||
++	     !Q_stricmpn( name, "gfx/", 4 ) ||
++	     !Q_stricmpn( name, "icons/", 6 ) ||
++	     !Q_stricmpn( name, "sprites/", 8 ) ||
++	     !Q_stricmpn( name, "levelshots/", 11 ) ||
++	     !Q_stricmpn( name, "ui/", 3 ) ||
++	     !Q_stricmpn( name, "video/", 6 ) ) {
++		return qfalse;
++	}
++	for ( i = 0; i < sizeof( excludedTokens ) / sizeof( excludedTokens[0] ); i++ ) {
++		if ( R_NameContainsCI( name, excludedTokens[i] ) ) {
++			return qfalse;
++		}
++	}
++	return qtrue;
++}
++
++static int R_AuxCoord( int c, int dim, int wrap ) {
++	if ( wrap ) {
++		c %= dim;
++		if ( c < 0 ) c += dim;
++		return c;
++	}
++	if ( c < 0 ) return 0;
++	if ( c >= dim ) return dim - 1;
++	return c;
++}
++
++static float R_AuxSmoothstep( float e0, float e1, float x ) {
++	float t = ( x - e0 ) / ( e1 - e0 );
++	if ( t < 0.0f ) t = 0.0f;
++	else if ( t > 1.0f ) t = 1.0f;
++	return t * t * ( 3.0f - 2.0f * t );
++}
++
++static void R_CreateAuxTexture( image_t *image, const byte *pic, int srcW, int srcH, int glWrapClampMode ) {
++	int dstW = 1, dstH = 1;
++	int x, y, wrap;
++	int totalPx;
++	qboolean isModel;
++	float *lumBuf;
++	float *satBuf;
++	float *alphaBuf;
++	byte *rgbaBuf;
++	float minLum = 1.0f, maxLum = 0.0f, sumLum = 0.0f, meanLum, span;
++	GLuint auxTex = 0;
++
++	if ( !image || !pic || srcW < 16 || srcH < 16 ) {
++		return;
++	}
++	while ( dstW * 2 <= srcW && dstW < 512 ) dstW *= 2;
++	while ( dstH * 2 <= srcH && dstH < 512 ) dstH *= 2;
++	if ( dstW < 16 ) dstW = 16;
++	if ( dstH < 16 ) dstH = 16;
++
++	totalPx = dstW * dstH;
++	lumBuf = (float *)malloc( (size_t)totalPx * sizeof( float ) );
++	satBuf = (float *)malloc( (size_t)totalPx * sizeof( float ) );
++	alphaBuf = (float *)malloc( (size_t)totalPx * sizeof( float ) );
++	rgbaBuf = (byte *)malloc( (size_t)totalPx * 4u );
++	if ( !lumBuf || !satBuf || !alphaBuf || !rgbaBuf ) {
++		free( lumBuf );
++		free( satBuf );
++		free( alphaBuf );
++		free( rgbaBuf );
++		return;
++	}
++
++	isModel = ( !Q_stricmpn( image->imgName, "models/", 7 ) ) ? qtrue : qfalse;
++	wrap = ( glWrapClampMode == GL_REPEAT ) ? 1 : 0;
++
++	for ( y = 0; y < dstH; y++ ) {
++		int sy0 = ( y * srcH ) / dstH;
++		int sy1 = ( ( y + 1 ) * srcH ) / dstH;
++		if ( sy1 <= sy0 ) sy1 = sy0 + 1;
++		if ( sy1 > srcH ) sy1 = srcH;
++		for ( x = 0; x < dstW; x++ ) {
++			int sx0 = ( x * srcW ) / dstW;
++			int sx1 = ( ( x + 1 ) * srcW ) / dstW;
++			int sx, sy, cnt = 0;
++			float sr = 0.0f, sg = 0.0f, sb = 0.0f, sa = 0.0f;
++			float lum, maxC, minC, sat;
++			if ( sx1 <= sx0 ) sx1 = sx0 + 1;
++			if ( sx1 > srcW ) sx1 = srcW;
++			for ( sy = sy0; sy < sy1; sy++ ) {
++				const byte *row = pic + ( (size_t)sy * (size_t)srcW + (size_t)sx0 ) * 4u;
++				for ( sx = sx0; sx < sx1; sx++, row += 4 ) {
++					sr += row[0];
++					sg += row[1];
++					sb += row[2];
++					sa += row[3];
++					cnt++;
++				}
++			}
++			if ( cnt > 0 ) {
++				float inv = 1.0f / ( (float)cnt * 255.0f );
++				sr *= inv;
++				sg *= inv;
++				sb *= inv;
++				sa *= inv;
++			}
++			lum = 0.299f * sr + 0.587f * sg + 0.114f * sb;
++			maxC = sr > sg ? ( sr > sb ? sr : sb ) : ( sg > sb ? sg : sb );
++			minC = sr < sg ? ( sr < sb ? sr : sb ) : ( sg < sb ? sg : sb );
++			sat = ( maxC > 0.001f ) ? ( ( maxC - minC ) / maxC ) : 0.0f;
++
++			lumBuf[y * dstW + x] = lum;
++			satBuf[y * dstW + x] = sat;
++			alphaBuf[y * dstW + x] = sa;
++			if ( lum < minLum ) minLum = lum;
++			if ( lum > maxLum ) maxLum = lum;
++			sumLum += lum;
++		}
++	}
++
++	meanLum = sumLum / (float)totalPx;
++	span = maxLum - minLum;
++	if ( span < 0.35f ) {
++		span = 0.35f;
++	}
++
++	for ( y = 0; y < dstH; y++ ) {
++		int ym1 = R_AuxCoord( y - 1, dstH, wrap );
++		int yp1 = R_AuxCoord( y + 1, dstH, wrap );
++		for ( x = 0; x < dstW; x++ ) {
++			int xm1 = R_AuxCoord( x - 1, dstW, wrap );
++			int xp1 = R_AuxCoord( x + 1, dstW, wrap );
++			float l00 = lumBuf[ym1 * dstW + xm1];
++			float l10 = lumBuf[ym1 * dstW + x];
++			float l20 = lumBuf[ym1 * dstW + xp1];
++			float l01 = lumBuf[y * dstW + xm1];
++			float l11 = lumBuf[y * dstW + x];
++			float l21 = lumBuf[y * dstW + xp1];
++			float l02 = lumBuf[yp1 * dstW + xm1];
++			float l12 = lumBuf[yp1 * dstW + x];
++			float l22 = lumBuf[yp1 * dstW + xp1];
++
++			/* Smooth 3x3 Scharr gradient (rotationally balanced, low aliasing on retro textures) */
++			float gx = ( 3.0f * l00 + 10.0f * l01 + 3.0f * l02
++			           - 3.0f * l20 - 10.0f * l21 - 3.0f * l22 ) * ( 1.0f / 32.0f );
++			float gy = ( 3.0f * l00 + 10.0f * l10 + 3.0f * l20
++			           - 3.0f * l02 - 10.0f * l12 - 3.0f * l22 ) * ( 1.0f / 32.0f );
++
++			float bump = isModel ? 1.45f : 1.75f;
++			float nx = gx * bump;
++			float ny = gy * bump;
++			float invLen = 1.0f / sqrtf( nx * nx + ny * ny + 1.0f );
++			nx *= invLen;
++			ny *= invLen;
++
++			/* Material-aware specular mask: keeps matte stone/dirt/wood subdued while highlighting metal/armor */
++			float sat = satBuf[y * dstW + x];
++			float alpha = alphaBuf[y * dstW + x];
++			float neutrality = 1.0f - sat * 1.45f;
++			float brightTerm = R_AuxSmoothstep( 0.22f, 0.85f, l11 );
++			float gradMag = sqrtf( gx * gx + gy * gy );
++			float smoothness = 1.0f - gradMag * 1.8f;
++			float spec;
++			float heightVal;
++			int rByte, gByte, bByte, aByte;
++			byte *dst = rgbaBuf + ( (size_t)y * (size_t)dstW + (size_t)x ) * 4u;
++
++			if ( neutrality < 0.0f ) neutrality = 0.0f;
++			if ( smoothness < 0.25f ) smoothness = 0.25f;
++			spec = brightTerm * ( 0.10f + 0.80f * neutrality ) * smoothness * ( isModel ? 1.0f : 0.82f );
++			if ( alpha < 0.5f ) spec *= alpha;
++			if ( spec < 0.0f ) spec = 0.0f;
++			else if ( spec > 0.92f ) spec = 0.92f;
++
++			heightVal = 0.5f + ( ( l11 - meanLum ) / span ) * 0.85f;
++			if ( heightVal < 0.0f ) heightVal = 0.0f;
++			else if ( heightVal > 1.0f ) heightVal = 1.0f;
++
++			rByte = (int)( nx * 127.5f + 127.5f );
++			gByte = (int)( ny * 127.5f + 127.5f );
++			bByte = (int)( spec * 255.0f + 0.5f );
++			aByte = (int)( heightVal * 255.0f + 0.5f );
++			if ( rByte < 0 ) rByte = 0; else if ( rByte > 255 ) rByte = 255;
++			if ( gByte < 0 ) gByte = 0; else if ( gByte > 255 ) gByte = 255;
++			if ( bByte < 0 ) bByte = 0; else if ( bByte > 255 ) bByte = 255;
++			if ( aByte < 0 ) aByte = 0; else if ( aByte > 255 ) aByte = 255;
++
++			dst[0] = (byte)rByte;
++			dst[1] = (byte)gByte;
++			dst[2] = (byte)bByte;
++			dst[3] = (byte)aByte;
++		}
++	}
++
++	glGenTextures( 1, &auxTex );
++	if ( auxTex ) {
++		glActiveTexture( GL_TEXTURE3 );
++		glBindTexture( GL_TEXTURE_2D, auxTex );
++		glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA, dstW, dstH, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgbaBuf );
++		glGenerateMipmap( GL_TEXTURE_2D );
++		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, glWrapClampMode );
++		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, glWrapClampMode );
++		R_ApplyBoundTextureFilter( qtrue, qfalse );
++		glBindTexture( GL_TEXTURE_2D, 0 );
++		glActiveTexture( (GLenum)( GL_TEXTURE0 + glState.currenttmu ) );
++		GLES2_InvalidateAuxBinding();
++		image->auxTexnum = auxTex;
++	}
++
++	free( lumBuf );
++	free( satBuf );
++	free( alphaBuf );
++	free( rgbaBuf );
++}
++#endif
 +
  /*
  ** R_GammaCorrect
  */
-@@ -88,7 +173,6 @@ GL_TextureMode
+@@ -88,7 +453,6 @@ GL_TextureMode
  */
  void GL_TextureMode( const char *string ) {
  	int		i;
@@ -6357,7 +7315,7 @@ index a0830ac..ef71b0f 100644
  
  	for ( i=0 ; i< 6 ; i++ ) {
  		if ( !Q_stricmp( modes[i].name, string ) ) {
-@@ -113,14 +197,7 @@ void GL_TextureMode( const char *string ) {
+@@ -113,14 +477,7 @@ void GL_TextureMode( const char *string ) {
  	gl_filter_max = modes[i].maximize;
  
  	// change all the existing mipmap texture objects
@@ -6373,7 +7331,7 @@ index a0830ac..ef71b0f 100644
  }
  
  /*
-@@ -502,11 +579,11 @@ static void R_qglTexImage2D( GLint miplevel, GLint internalFormat,
+@@ -502,11 +859,11 @@ static void R_qglTexImage2D( GLint miplevel, GLint internalFormat,
  	qglTexImage2D (GL_TEXTURE_2D, miplevel, internalFormat, width, height, 0, depthimage ? GL_DEPTH_COMPONENT : GL_RGBA, depthimage ? GL_FLOAT : GL_UNSIGNED_BYTE, pixels);
  #else
  	qglPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -6389,7 +7347,7 @@ index a0830ac..ef71b0f 100644
  		free(converted);
  	} else
  		Com_Printf("R_qglTexImage2D: texture format %d (0x%x) not supported in GLES\n", internalFormat, internalFormat);
-@@ -828,23 +905,7 @@ static void Upload32( unsigned *data,
+@@ -828,23 +1185,7 @@ static void Upload32( unsigned *data,
  	}
  done:
  
@@ -6414,7 +7372,7 @@ index a0830ac..ef71b0f 100644
  
  #ifndef GL_VERSION_ES_CM_1_0
  	if (depthimage) {
-@@ -895,6 +956,7 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
+@@ -895,6 +1236,7 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
  
  	image->mipmap = mipmap;
  	image->allowPicmip = allowPicmip;
@@ -6422,7 +7380,7 @@ index a0830ac..ef71b0f 100644
  
  	strcpy (image->imgName, name);
  
-@@ -922,11 +984,15 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
+@@ -922,16 +1264,27 @@ image_t *R_CreateImage( const char *name, const byte *pic, int width, int height
  								&image->internalFormat,
  								&image->uploadWidth,
  								&image->uploadHeight );
@@ -6438,21 +7396,49 @@ index a0830ac..ef71b0f 100644
  
  	if ( image->TMU == 1 ) {
  		GL_SelectTexture( 0 );
+ 	}
+ 
++#ifdef USE_GLES2
++	image->auxTexnum = 0;
++	if ( R_ShouldGenerateAux( name, width, height, mipmap, isLightmap ) ) {
++		R_CreateAuxTexture( image, pic, width, height, glWrapClampMode );
++	}
++#endif
++
+ 	hash = generateHashValue(name);
+ 	image->next = hashTable[hash];
+ 	hashTable[hash] = image;
+@@ -1413,6 +1766,12 @@ void R_DeleteTextures( void ) {
+ 
+ 	for ( i=0; i<tr.numImages ; i++ ) {
+ 		qglDeleteTextures( 1, &tr.images[i]->texnum );
++#ifdef USE_GLES2
++		if ( tr.images[i]->auxTexnum ) {
++			glDeleteTextures( 1, &tr.images[i]->auxTexnum );
++			tr.images[i]->auxTexnum = 0;
++		}
++#endif
+ 	}
+ 	Com_Memset( tr.images, 0, sizeof( tr.images ) );
+ 
 diff --git a/code/renderer_oa/tr_init.c b/code/renderer_oa/tr_init.c
-index 7b008dd..b1790eb 100644
+index 7b008dd..1d59dd6 100644
 --- a/code/renderer_oa/tr_init.c
 +++ b/code/renderer_oa/tr_init.c
-@@ -165,6 +165,9 @@ cvar_t	*r_debugSort;
+@@ -165,6 +165,12 @@ cvar_t	*r_debugSort;
  cvar_t	*r_printShaders;
  cvar_t	*r_saveFontData;
  
 +cvar_t	*r_arbedeAniso;
 +cvar_t	*r_arbedePerPixelDlight;
++cvar_t	*r_arbedeNormalSpec;
++cvar_t	*r_arbedeEnvReflect;
++cvar_t	*r_arbedeParallax;
 +
  cvar_t	*r_marksOnTriangleMeshes;
  
  cvar_t	*r_aviMotionJpegQuality;
-@@ -218,6 +221,18 @@ static void InitOpenGL( void )
+@@ -218,6 +224,18 @@ static void InitOpenGL( void )
  		GLimp_Init();
  		GLimp_InitExtraExtensions();
  
@@ -6471,7 +7457,7 @@ index 7b008dd..b1790eb 100644
  		strcpy( renderer_buffer, glConfig.renderer_string );
  		Q_strlwr( renderer_buffer );
  
-@@ -268,12 +283,14 @@ void GL_CheckErrors( void ) {
+@@ -268,12 +286,14 @@ void GL_CheckErrors( void ) {
  		case GL_INVALID_OPERATION:
  			strcpy( s, "GL_INVALID_OPERATION" );
  			break;
@@ -6486,7 +7472,7 @@ index 7b008dd..b1790eb 100644
  		case GL_OUT_OF_MEMORY:
  			strcpy( s, "GL_OUT_OF_MEMORY" );
  			break;
-@@ -1003,6 +1020,9 @@ void GfxInfo_f( void )
+@@ -1003,6 +1023,9 @@ void GfxInfo_f( void )
  	if ( r_finish->integer ) {
  		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
  	}
@@ -6496,7 +7482,7 @@ index 7b008dd..b1790eb 100644
  }
  
  /*
-@@ -1087,7 +1107,11 @@ void R_Register( void )
+@@ -1087,7 +1110,17 @@ void R_Register( void )
  	r_dynamiclight = ri.Cvar_Get( "r_dynamiclight", "1", CVAR_ARCHIVE );
  	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
  	r_finish = ri.Cvar_Get ("r_finish", "0", CVAR_ARCHIVE);
@@ -6506,10 +7492,16 @@ index 7b008dd..b1790eb 100644
 +	ri.Cvar_CheckRange( r_arbedeAniso, 0, 16, qtrue );
 +	r_arbedePerPixelDlight = ri.Cvar_Get( "r_arbedePerPixelDlight", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedePerPixelDlight, 0, 1, qtrue );
++	r_arbedeNormalSpec = ri.Cvar_Get( "r_arbedeNormalSpec", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeNormalSpec, 0, 1, qtrue );
++	r_arbedeEnvReflect = ri.Cvar_Get( "r_arbedeEnvReflect", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeEnvReflect, 0, 1, qtrue );
++	r_arbedeParallax = ri.Cvar_Get( "r_arbedeParallax", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeParallax, 0, 2, qtrue );
  	r_swapInterval = ri.Cvar_Get( "r_swapInterval", "0",
  					CVAR_ARCHIVE | CVAR_LATCH );
  	r_gamma = ri.Cvar_Get( "r_gamma", "1.5", CVAR_ARCHIVE );
-@@ -1427,6 +1451,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+@@ -1427,6 +1460,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
  		R_SyncRenderThread();
  		R_ShutdownCommandBuffers();
  		R_DeleteTextures();
@@ -6551,7 +7543,7 @@ index 6e120a0..9dbee5c 100644
  	// modify the light by dynamic lights
  	//
 diff --git a/code/renderer_oa/tr_local.h b/code/renderer_oa/tr_local.h
-index 30cc078..df4e0bd 100644
+index 30cc078..345e35b 100644
 --- a/code/renderer_oa/tr_local.h
 +++ b/code/renderer_oa/tr_local.h
 @@ -76,6 +76,8 @@ typedef struct {
@@ -6563,15 +7555,17 @@ index 30cc078..df4e0bd 100644
  	vec3_t		dynamicLight;
  	float		lightDistance;
  } trRefEntity_t;
-@@ -101,6 +103,7 @@ typedef struct image_s {
+@@ -101,7 +103,9 @@ typedef struct image_s {
  
  	qboolean	mipmap;
  	qboolean	allowPicmip;
 +	qboolean	noAniso;			// exclude 2D UI, HUD, fonts, lightmaps, and skyboxes from aniso
  	int			wrapClampMode;		// GL_CLAMP_TO_EDGE or GL_REPEAT
++	GLuint		auxTexnum;			// packed RGBA8 Normal.xy / Spec / Height auxiliary texture
  
  	struct image_s*	next;
-@@ -620,6 +623,11 @@ typedef struct {
+ } image_t;
+@@ -620,6 +624,11 @@ typedef struct {
  	int			numPoints;
  	int			numIndices;
  	int			ofsIndices;
@@ -6583,7 +7577,7 @@ index 30cc078..df4e0bd 100644
  	float		points[1][VERTEXSIZE];	// variable sized
  										// there is a variable length list of indices here also
  } srfSurfaceFace_t;
-@@ -643,6 +651,11 @@ typedef struct {
+@@ -643,6 +652,11 @@ typedef struct {
  
  	int				numVerts;
  	drawVert_t		*verts;
@@ -6595,20 +7589,24 @@ index 30cc078..df4e0bd 100644
  } srfTriangles_t;
  
  // inter-quake-model
-@@ -1290,6 +1303,12 @@ extern	cvar_t	*r_flaresDlight;
+@@ -1290,6 +1304,16 @@ extern	cvar_t	*r_flaresDlight;
  extern cvar_t	*r_runningOnOuya;
  extern cvar_t	*r_cardboardStereo;
  
 +extern cvar_t	*r_arbedeAniso;
 +extern cvar_t	*r_arbedePerPixelDlight;
++extern cvar_t	*r_arbedeNormalSpec;
++extern cvar_t	*r_arbedeEnvReflect;
++extern cvar_t	*r_arbedeParallax;
 +
 +void R_DisableImageAnisotropy( image_t *image );
++void R_DiscardImageAux( image_t *image );
 +void R_UpdateTextureFiltering( void );
 +
  //====================================================================
  
  float R_NoiseGet4f( float x, float y, float z, float t );
-@@ -1390,6 +1409,11 @@ model_t		*R_AllocModel( void );
+@@ -1390,6 +1414,11 @@ model_t		*R_AllocModel( void );
  void    	R_Init( void );
  image_t		*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode );
  
@@ -6620,7 +7618,7 @@ index 30cc078..df4e0bd 100644
  image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
  					, qboolean allowPicmip, int wrapClampMode );
  qboolean	R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
-@@ -1516,6 +1540,9 @@ void RB_StageIteratorGeneric( void );
+@@ -1516,6 +1545,9 @@ void RB_StageIteratorGeneric( void );
  void RB_StageIteratorSky( void );
  void RB_StageIteratorVertexLitTexture( void );
  void RB_StageIteratorLightmappedMultitexture( void );
@@ -6631,7 +7629,7 @@ index 30cc078..df4e0bd 100644
  void RB_AddQuadStamp( vec3_t origin, vec3_t left, vec3_t up, byte *color );
  void RB_AddQuadStampExt( vec3_t origin, vec3_t left, vec3_t up, byte *color, float s1, float t1, float s2, float t2 );
 diff --git a/code/renderer_oa/tr_shade.c b/code/renderer_oa/tr_shade.c
-index 359e32d..729b89a 100644
+index 359e32d..d10f503 100644
 --- a/code/renderer_oa/tr_shade.c
 +++ b/code/renderer_oa/tr_shade.c
 @@ -211,9 +211,13 @@ instead of using the single glDrawElements call that may be inefficient
@@ -6649,7 +7647,33 @@ index 359e32d..729b89a 100644
  	int i;
  	//Com_Printf("R_DrawElements(): r_primitives %d numIndexes %d\n", r_primitives->integer, numIndexes);
  	if ( r_primitives->integer != 2 && r_primitives->integer != 0 ) {
-@@ -1428,7 +1432,7 @@ void GLSL_Clean(void)
+@@ -305,6 +309,25 @@ static void R_BindAnimatedImage( textureBundle_t *bundle ) {
+ 	GL_Bind( bundle->image[ index ] );
+ }
+ 
++#ifdef USE_GLES2
++static image_t *RB_GetAnimatedImage( const textureBundle_t *bundle ) {
++	int index;
++	if ( !bundle || bundle->isVideoMap ) {
++		return NULL;
++	}
++	if ( bundle->numImageAnimations <= 1 ) {
++		return bundle->image[0];
++	}
++	index = ri.ftol( tess.shaderTime * bundle->imageAnimationSpeed * FUNCTABLE_SIZE );
++	index >>= FUNCTABLE_SIZE2;
++	if ( index < 0 ) {
++		index = 0;
++	}
++	index %= bundle->numImageAnimations;
++	return bundle->image[index];
++}
++#endif
++
+ /*
+ ================
+ DrawTris
+@@ -1428,7 +1451,7 @@ void GLSL_Clean(void)
  /*
  ** RB_IterateStagesGeneric
  */
@@ -6658,7 +7682,7 @@ index 359e32d..729b89a 100644
  {
  	int stage;
  
-@@ -1441,6 +1445,72 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
+@@ -1441,6 +1464,82 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
  			break;
  		}
  
@@ -6704,6 +7728,16 @@ index 359e32d..729b89a 100644
 +			}
 +
 +			GL_State( pStage->stateBits );
++			{
++				image_t *img0 = RB_GetAnimatedImage( &pStage->bundle[0] );
++				int isWorld = ( backEnd.currentEntity == &tr.worldEntity ) ? 1 : 0;
++				GLuint auxTex = ( !( pStage->stateBits & GLS_ATEST_BITS ) && img0 ) ? img0->auxTexnum : 0;
++				int allowParallax = ( isWorld && auxTex != 0 &&
++				                      pStage->bundle[0].tcGen == TCGEN_TEXTURE &&
++				                      pStage->bundle[0].numTexMods == 0 ) ? 1 : 0;
++				GLES2_SetViewOrigin( backEnd.or.viewOrigin );
++				GLES2_SetAuxTexture( auxTex, allowParallax );
++			}
 +			RB_FillFogParams( foldFog ? tess.fogNum : 0, &fog );
 +			GLES2_DrawWorldLitElements( input->numIndexes, input->indexes, input->numVertexes,
 +			                            (const float *)input->xyz, (const float *)input->normal,
@@ -6731,7 +7765,7 @@ index 359e32d..729b89a 100644
  		ComputeColors( pStage );
  		ComputeTexCoords( pStage );
  
-@@ -1520,6 +1590,8 @@ void RB_StageIteratorGeneric( void )
+@@ -1520,6 +1619,8 @@ void RB_StageIteratorGeneric( void )
  {
  	shaderCommands_t *input;
  	shader_t		*shader;
@@ -6740,7 +7774,7 @@ index 359e32d..729b89a 100644
  
  	input = &tess;
  	shader = input->shader;
-@@ -1593,7 +1665,7 @@ void RB_StageIteratorGeneric( void )
+@@ -1593,7 +1694,7 @@ void RB_StageIteratorGeneric( void )
  	//
  	// call shader function
  	//
@@ -6749,7 +7783,7 @@ index 359e32d..729b89a 100644
  
  	// 
  	// now do any dynamic lighting needed
-@@ -1601,7 +1673,7 @@ void RB_StageIteratorGeneric( void )
+@@ -1601,7 +1702,7 @@ void RB_StageIteratorGeneric( void )
  #ifndef GL_VERSION_ES_CM_1_0
  	if (vertexShaders) qglPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
  #endif
@@ -6758,7 +7792,7 @@ index 359e32d..729b89a 100644
  		&& !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY) ) ) {
  		ProjectDlightTexture();
  	}
-@@ -1612,7 +1684,7 @@ void RB_StageIteratorGeneric( void )
+@@ -1612,7 +1713,7 @@ void RB_StageIteratorGeneric( void )
  	//
  	// now do fog
  	//
@@ -6767,7 +7801,7 @@ index 359e32d..729b89a 100644
  		RB_FogPass();
  	}
  
-@@ -1646,6 +1718,47 @@ void RB_StageIteratorVertexLitTexture( void )
+@@ -1646,6 +1747,53 @@ void RB_StageIteratorVertexLitTexture( void )
  	input = &tess;
  	shader = input->shader;
  
@@ -6799,6 +7833,12 @@ index 359e32d..729b89a 100644
 +		GL_SelectTexture( 0 );
 +		R_BindAnimatedImage( &tess.xstages[0]->bundle[0] );
 +		GL_State( tess.xstages[0]->stateBits );
++		{
++			image_t *img0 = RB_GetAnimatedImage( &tess.xstages[0]->bundle[0] );
++			GLuint auxTex = ( !( tess.xstages[0]->stateBits & GLS_ATEST_BITS ) && img0 ) ? img0->auxTexnum : 0;
++			GLES2_SetViewOrigin( backEnd.or.viewOrigin );
++			GLES2_SetAuxTexture( auxTex, 0 );
++		}
 +
 +		RB_FillFogParams( ( tess.fogNum && shader->fogPass ) ? tess.fogNum : 0, &fog );
 +		GLES2_DrawWorldLitElements( input->numIndexes, input->indexes, input->numVertexes,
@@ -6815,7 +7855,7 @@ index 359e32d..729b89a 100644
  	//
  	// compute colors
  	//
-@@ -1722,6 +1835,36 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
+@@ -1722,6 +1870,43 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
  	input = &tess;
  	shader = input->shader;
  
@@ -6834,6 +7874,13 @@ index 359e32d..729b89a 100644
 +		GL_SelectTexture( 1 );
 +		qglEnable( GL_TEXTURE_2D );
 +		R_BindAnimatedImage( &tess.xstages[0]->bundle[1] );
++		{
++			image_t *img0 = RB_GetAnimatedImage( &tess.xstages[0]->bundle[0] );
++			int isWorld = ( backEnd.currentEntity == &tr.worldEntity ) ? 1 : 0;
++			GLuint auxTex = img0 ? img0->auxTexnum : 0;
++			GLES2_SetViewOrigin( backEnd.or.viewOrigin );
++			GLES2_SetAuxTexture( auxTex, ( isWorld && auxTex != 0 ) ? 1 : 0 );
++		}
 +
 +		RB_FillFogParams( ( tess.fogNum && shader->fogPass ) ? tess.fogNum : 0, &fog );
 +		GLES2_DrawWorldLitElements( input->numIndexes, input->indexes, input->numVertexes,
@@ -6853,7 +7900,7 @@ index 359e32d..729b89a 100644
  	// log this call
  	//
 diff --git a/code/renderer_oa/tr_shader.c b/code/renderer_oa/tr_shader.c
-index 5a883bd..65e447d 100644
+index 5a883bd..fdafa98 100644
 --- a/code/renderer_oa/tr_shader.c
 +++ b/code/renderer_oa/tr_shader.c
 @@ -2623,6 +2623,8 @@ static void ParseSkyParms( char **text ) {
@@ -6874,7 +7921,7 @@ index 5a883bd..65e447d 100644
  			}
  		}
  	}
-@@ -3537,7 +3541,19 @@ static shader_t *FinishShader( void ) {
+@@ -3537,7 +3541,34 @@ static shader_t *FinishShader( void ) {
  	// set sky stuff appropriate
  	//
  	if ( shader.isSky ) {
@@ -6887,6 +7934,21 @@ index 5a883bd..65e447d 100644
 +				for ( aIdx = 0; aIdx < count; aIdx++ ) {
 +					if ( stages[sIdx].bundle[bIdx].image[aIdx] ) {
 +						R_DisableImageAnisotropy( stages[sIdx].bundle[bIdx].image[aIdx] );
++					}
++				}
++			}
++		}
++	} else if ( shader.sort == SS_PORTAL ||
++	            ( shader.contentFlags & ( CONTENTS_WATER | CONTENTS_LAVA | CONTENTS_SLIME ) ) ) {
++		int sIdx, bIdx, aIdx;
++		for ( sIdx = 0; sIdx < MAX_SHADER_STAGES; sIdx++ ) {
++			if ( !stages[sIdx].active ) continue;
++			for ( bIdx = 0; bIdx < NUM_TEXTURE_BUNDLES; bIdx++ ) {
++				int count = stages[sIdx].bundle[bIdx].numImageAnimations;
++				if ( count <= 0 && stages[sIdx].bundle[bIdx].image[0] ) count = 1;
++				for ( aIdx = 0; aIdx < count; aIdx++ ) {
++					if ( stages[sIdx].bundle[bIdx].image[aIdx] ) {
++						R_DiscardImageAux( stages[sIdx].bundle[bIdx].image[aIdx] );
 +					}
 +				}
 +			}

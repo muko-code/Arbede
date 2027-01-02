@@ -341,7 +341,7 @@ public final class StartupTest {
         String enginePatch = Files.readString(Path.of("arbede-engine.patch"));
         assert enginePatch.contains("GLES2_MD3_DrawSurface") && enginePatch.contains("GLES2_MD3_ClearCache");
         assert enginePatch.contains("RB_TryDrawMD3GPU") && enginePatch.contains("RB_CanMergeSpriteEntities");
-        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 3u");
+        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 4u");
         assert enginePatch.contains("(2 * srcCount) / 3") && enginePatch.contains("burstCount >= 4");
         String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
         assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
@@ -372,7 +372,7 @@ public final class StartupTest {
                 && enginePatch.contains("R_DisableImageAnisotropy")
                 && enginePatch.contains("R_UpdateTextureFiltering")
                 && enginePatch.contains("GL_LINEAR_MIPMAP_LINEAR");
-        assert enginePatch.contains("Arbede_EvalDynamicLights")
+        assert enginePatch.contains("Arbede_EvalDynamicLightsSpec")
                 && enginePatch.contains("Arbede_SoftClampLit")
                 && enginePatch.contains("GLES2_WorldVBO_DrawSinglePass")
                 && enginePatch.contains("GLES2_DrawWorldLitElements")
@@ -380,6 +380,22 @@ public final class StartupTest {
                 && enginePatch.contains("RB_FillFogParams")
                 && enginePatch.contains("staticDirectedLight")
                 && enginePatch.contains("staticLightDir");
+
+        // Phase 7B: Packed procedural normal/spec/height aux texture, highp TBN, world cubemap + Fresnel, smart parallax.
+        assert enginePatch.contains("r_arbedeNormalSpec")
+                && enginePatch.contains("r_arbedeEnvReflect")
+                && enginePatch.contains("r_arbedeParallax")
+                && enginePatch.contains("auxTexnum")
+                && enginePatch.contains("R_CreateAuxTexture")
+                && enginePatch.contains("R_DiscardImageAux")
+                && enginePatch.contains("R_BuildMapEnvCubemap")
+                && enginePatch.contains("GLES2_BuildEnvCubemap")
+                && enginePatch.contains("GLES2_CreateNeutralAuxTexture")
+                && enginePatch.contains("GL_OES_standard_derivatives")
+                && enginePatch.contains("Arbede_BuildTBN")
+                && enginePatch.contains("Arbede_GeomRoughness")
+                && enginePatch.contains("Arbede_EvalEnvReflect")
+                && enginePatch.contains("Arbede_EvalParallax");
     }
 
     public static void main(String[] args) throws Exception {
@@ -388,6 +404,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B and catalog checks passed");
     }
 }
