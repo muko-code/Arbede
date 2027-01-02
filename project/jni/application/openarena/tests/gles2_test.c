@@ -54,13 +54,27 @@ enum {
 	GL_UNSIGNED_SHORT = 0x1403,
 	GL_FLOAT = 0x1406,
 	GL_TEXTURE_2D = 0x0DE1,
+	GL_RGBA = 0x1908,
 	GL_REPLACE = 0x1E01,
 	GL_VENDOR = 0x1F00,
 	GL_RENDERER = 0x1F01,
 	GL_VERSION = 0x1F02,
+	GL_EXTENSIONS = 0x1F03,
+	GL_NEAREST = 0x2600,
+	GL_LINEAR = 0x2601,
+	GL_LINEAR_MIPMAP_LINEAR = 0x2703,
+	GL_TEXTURE_MAG_FILTER = 0x2800,
+	GL_TEXTURE_MIN_FILTER = 0x2801,
+	GL_TEXTURE_WRAP_S = 0x2802,
+	GL_TEXTURE_WRAP_T = 0x2803,
+	GL_CLAMP_TO_EDGE = 0x812F,
 	GL_TEXTURE0 = 0x84C0,
 	GL_TEXTURE1 = 0x84C1,
 	GL_TEXTURE2 = 0x84C2,
+	GL_TEXTURE3 = 0x84C3,
+	GL_TEXTURE4 = 0x84C4,
+	GL_TEXTURE_CUBE_MAP = 0x8513,
+	GL_TEXTURE_CUBE_MAP_POSITIVE_X = 0x8515,
 	GL_ARRAY_BUFFER = 0x8892,
 	GL_ELEMENT_ARRAY_BUFFER = 0x8893,
 	GL_STREAM_DRAW = 0x88E0,
@@ -75,10 +89,16 @@ typedef struct {
 	const char *vendorStr;
 	const char *rendererStr;
 	const char *versionStr;
+	const char *extensionsStr;
 	int numBinaryFormats;
 	int rejectNextProgramBinary;
 	int genBuffersCalls;
 	int deleteBuffersCalls;
+	int genTexturesCalls;
+	int deleteTexturesCalls;
+	int texImage2DCalls;
+	int cubeFacesUploaded;
+	int generateMipmapCalls;
 	int bufferDataStaticCalls;
 	int bufferDataStreamCalls;
 	int bufferOrphanCalls;
@@ -96,7 +116,7 @@ typedef struct {
 	GLuint boundElementBuffer;
 	GLuint activeProgram;
 	GLenum activeTexUnit;
-	GLuint boundTex[4];
+	GLuint boundTex[5];
 	int attribEnabled[8];
 	GLboolean colorMask[4];
 	GLboolean depthMask;
@@ -124,8 +144,14 @@ typedef struct {
 	GLint lastNumDlights;
 	GLfloat lastDlightPosRad[32];
 	GLfloat lastDlightColor[32];
-	char lastVertexSrc[2048];
-	char lastFragmentSrc[3072];
+	GLfloat lastViewOrigin[3];
+	GLfloat lastModelOrigin[3];
+	GLfloat lastModelAxis[9];
+	GLfloat lastSurfaceParams[4];
+	char lastVertexSrc[2560];
+	char lastFragmentSrc[12288];
+	char lastWorldFragmentSrc[12288];
+	char lastMd3FragmentSrc[12288];
 	GLuint nextId;
 } MockGL;
 
@@ -136,6 +162,7 @@ static const GLubyte *glGetString(GLenum name) {
 	if (name == GL_VENDOR) return (const GLubyte *)(mgl.vendorStr ? mgl.vendorStr : "MockGPU");
 	if (name == GL_RENDERER) return (const GLubyte *)(mgl.rendererStr ? mgl.rendererStr : "Adreno 740");
 	if (name == GL_VERSION) return (const GLubyte *)mgl.versionStr;
+	if (name == GL_EXTENSIONS) return (const GLubyte *)(mgl.extensionsStr ? mgl.extensionsStr : "");
 	return (const GLubyte *)"";
 }
 static void glEnable(GLenum cap) {
@@ -184,9 +211,34 @@ static void glBlendFunc(GLenum s, GLenum d) { mgl.blendSrc = s; mgl.blendDst = d
 static void glActiveTexture(GLenum tex) { mgl.activeTexUnit = tex; }
 static void glBindTexture(GLenum target, GLuint tex) {
 	(void)target;
-	if (mgl.activeTexUnit >= GL_TEXTURE0 && mgl.activeTexUnit < GL_TEXTURE0 + 4) {
+	if (mgl.activeTexUnit >= GL_TEXTURE0 && mgl.activeTexUnit < GL_TEXTURE0 + 5) {
 		mgl.boundTex[mgl.activeTexUnit - GL_TEXTURE0] = tex;
 	}
+}
+static void glGenTextures(GLsizei n, GLuint *texs) {
+	mgl.genTexturesCalls += n;
+	for (GLsizei i = 0; i < n; i++) texs[i] = ++mgl.nextId;
+}
+static void glDeleteTextures(GLsizei n, const GLuint *texs) {
+	mgl.deleteTexturesCalls += n;
+	(void)texs;
+}
+static void glTexImage2D(GLenum target, GLint level, GLint internalformat,
+                         GLsizei width, GLsizei height, GLint border,
+                         GLenum format, GLenum type, const void *pixels) {
+	(void)level; (void)internalformat; (void)width; (void)height; (void)border; (void)format; (void)type;
+	assert(pixels != NULL);
+	mgl.texImage2DCalls++;
+	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target < GL_TEXTURE_CUBE_MAP_POSITIVE_X + 6) {
+		mgl.cubeFacesUploaded++;
+	}
+}
+static void glTexParameteri(GLenum target, GLenum pname, GLint param) {
+	(void)target; (void)pname; (void)param;
+}
+static void glGenerateMipmap(GLenum target) {
+	(void)target;
+	mgl.generateMipmapCalls++;
 }
 static void glGetFloatv(GLenum pname, GLfloat *params) { (void)pname; if (params) *params = 0.0f; }
 static void glGenBuffers(GLsizei n, GLuint *bufs) {
@@ -226,8 +278,17 @@ static void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *st
 	(void)shader; (void)count; (void)len;
 	if (strstr(str[0], "gl_Position")) {
 		strncpy(mgl.lastVertexSrc, str[0], sizeof(mgl.lastVertexSrc) - 1);
+		mgl.lastVertexSrc[sizeof(mgl.lastVertexSrc) - 1] = '\0';
 	} else {
 		strncpy(mgl.lastFragmentSrc, str[0], sizeof(mgl.lastFragmentSrc) - 1);
+		mgl.lastFragmentSrc[sizeof(mgl.lastFragmentSrc) - 1] = '\0';
+		if (strstr(str[0], "u_LightmapScale")) {
+			strncpy(mgl.lastWorldFragmentSrc, str[0], sizeof(mgl.lastWorldFragmentSrc) - 1);
+			mgl.lastWorldFragmentSrc[sizeof(mgl.lastWorldFragmentSrc) - 1] = '\0';
+		} else if (strstr(str[0], "u_DirectedLight")) {
+			strncpy(mgl.lastMd3FragmentSrc, str[0], sizeof(mgl.lastMd3FragmentSrc) - 1);
+			mgl.lastMd3FragmentSrc[sizeof(mgl.lastMd3FragmentSrc) - 1] = '\0';
+		}
 	}
 }
 static void glCompileShader(GLuint s) { (void)s; }
@@ -296,6 +357,12 @@ static GLint glGetUniformLocation(GLuint p, const GLchar *name) {
 	if (strcmp(name, "u_NumDlights") == 0) return 19;
 	if (strcmp(name, "u_DlightPosRad") == 0) return 20;
 	if (strcmp(name, "u_DlightColor") == 0) return 21;
+	if (strcmp(name, "u_AuxTex") == 0) return 22;
+	if (strcmp(name, "u_EnvMap") == 0) return 23;
+	if (strcmp(name, "u_ViewOrigin") == 0) return 24;
+	if (strcmp(name, "u_SurfaceParams") == 0) return 25;
+	if (strcmp(name, "u_ModelOrigin") == 0) return 26;
+	if (strcmp(name, "u_ModelAxis") == 0) return 27;
 	return -1;
 }
 static void glUniform1i(GLint loc, GLint v) {
@@ -310,6 +377,8 @@ static void glUniform1f(GLint loc, GLfloat v) {
 static void glUniform3fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
 	if (loc == 8) memcpy(mgl.lastAmbient, v, 3 * sizeof(GLfloat));
+	else if (loc == 24) memcpy(mgl.lastViewOrigin, v, 3 * sizeof(GLfloat));
+	else if (loc == 26) memcpy(mgl.lastModelOrigin, v, 3 * sizeof(GLfloat));
 }
 static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 	if (loc == 3) {
@@ -319,7 +388,13 @@ static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 		memcpy(mgl.lastDlightPosRad, v, (size_t)count * 4u * sizeof(GLfloat));
 	} else if (loc == 21 && count > 0 && count <= 8) {
 		memcpy(mgl.lastDlightColor, v, (size_t)count * 4u * sizeof(GLfloat));
+	} else if (loc == 25) {
+		memcpy(mgl.lastSurfaceParams, v, 4 * sizeof(GLfloat));
 	}
+}
+static void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
+	(void)count; (void)transpose;
+	if (loc == 27) memcpy(mgl.lastModelAxis, v, 9 * sizeof(GLfloat));
 }
 static void glUniformMatrix4fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
 	(void)count; (void)transpose;
@@ -361,11 +436,12 @@ static void glDrawArrays(GLenum mode, GLint first, GLsizei count) {
 
 #include "tr_gles2.c"
 
-static void reset_mock(const char *ver, const char *renderer, int numBinFormats) {
+static void reset_mock(const char *ver, const char *renderer, int numBinFormats, const char *exts) {
 	memset(&mgl, 0, sizeof(mgl));
 	mgl.vendorStr = "Qualcomm";
 	mgl.rendererStr = renderer;
 	mgl.versionStr = ver;
+	mgl.extensionsStr = exts;
 	mgl.numBinaryFormats = numBinFormats;
 	mgl.colorMask[0] = mgl.colorMask[1] = mgl.colorMask[2] = mgl.colorMask[3] = GL_TRUE;
 	mgl.depthMask = GL_TRUE;
@@ -378,11 +454,18 @@ int main(void) {
 	snprintf(cacheDir, sizeof(cacheDir), "/tmp/arbede_gles2_cache_%d", (int)getpid());
 	GLES2_SetCacheDir(cacheDir);
 
-	// 1. GLES 3.0 detection, shader precision qualifiers, warmup dummy draws (10 core + 7 world + 4 MD3) & binary cache v3 cold build.
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
+	// 1. GLES 3.0 + GL_OES_standard_derivatives detection, neutral aux + cubemap creation, warmup & binary cache v4 cold build.
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 1);
+	assert(GLES2_HasDerivatives() == 1);
+	assert(GLES2_GetNeutralAuxTexture() != 0);
+	assert(GLES2_GetEnvCubemapTexture() != 0);
+	assert(mgl.genTexturesCalls == 2); // 1x1 neutral aux + 64x64 env cubemap
+	assert(mgl.cubeFacesUploaded == 6);
+	assert(mgl.generateMipmapCalls == 1);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 3.0") != NULL);
+	assert(strstr(GLES2_PipelineInfo(), "7B") != NULL);
 	int cached = -1, compiled = -1, draws = -1;
 	GLES2_WarmupStats(&cached, &compiled, &draws);
 	assert(cached == 0 && compiled == 21 && draws == 40);
@@ -392,10 +475,18 @@ int main(void) {
 	assert(strstr(mgl.lastVertexSrc, "precision highp float;") != NULL);
 	assert(strstr(mgl.lastVertexSrc, "u_Backlerp") != NULL);
 	assert(strstr(mgl.lastVertexSrc, "v_LocalPos") != NULL);
-	assert(strstr(mgl.lastFragmentSrc, "GL_FRAGMENT_PRECISION_HIGH") != NULL);
-	assert(strstr(mgl.lastFragmentSrc, "precision mediump float;") != NULL);
-	assert(strstr(mgl.lastFragmentSrc, "Arbede_EvalDynamicLights") != NULL);
-	assert(strstr(mgl.lastFragmentSrc, "Arbede_SoftClampLit") != NULL);
+	assert(strstr(mgl.lastVertexSrc, "v_WorldPos") != NULL);
+	assert(strstr(mgl.lastVertexSrc, "u_ModelOrigin") != NULL);
+	assert(strstr(mgl.lastVertexSrc, "u_ModelAxis") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "#extension GL_OES_standard_derivatives : enable") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_BuildTBN") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_GeomRoughness") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalDynamicLightsSpec") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalEnvReflect") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalParallax") != NULL);
+	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_BuildTBN") != NULL);
+	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_EvalEnvReflect") != NULL);
+	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_EvalParallax") == NULL); // Parallax strictly off on MD3
 
 	// 2. Matrix stack (Ortho + Push/Pop + Translatef) and eye-space portal clip plane.
 	GLES2_MatrixMode(GL_PROJECTION);
@@ -461,7 +552,7 @@ int main(void) {
 	assert(mgl.lastDrawArraysMode == GL_TRIANGLE_FAN);
 	assert(mgl.lastDrawArraysCount == 4);
 
-	// 5. Static world BSP VBO/IBO upload (GL_STATIC_DRAW) & direct static IBO + Phase 7A single-pass draw.
+	// 5. Static world BSP VBO/IBO upload (GL_STATIC_DRAW) & direct static IBO + Phase 7A/7B single-pass draw.
 	gles2Vert_t bspVerts[4];
 	memset(bspVerts, 0, sizeof(bspVerts));
 	for (int i = 0; i < 4; i++) {
@@ -487,7 +578,7 @@ int main(void) {
 	GLES2_Disable(GL_TEXTURE_2D);
 	GLES2_ActiveTexture(GL_TEXTURE0);
 
-	// 5b. Phase 7A dynamic lights cap (<= 8), single-pass world VBO with fog & dlights, and dynamic world lit path.
+	// 5b. Phase 7A/7B dynamic lights cap (<= 8), map cubemap rebuild, aux/parallax gating, fog & dlights.
 	GLfloat dlPos[12 * 4], dlCol[12 * 4];
 	for (int i = 0; i < 12; i++) {
 		dlPos[i * 4 + 0] = (GLfloat)(i * 10);
@@ -506,6 +597,14 @@ int main(void) {
 	GLES2_SetDynamicLights(2, dlPos, dlCol);
 	assert(GLES2_GetDynamicLightCount() == 2);
 
+	const GLfloat mapSky[3] = { 0.8f, 0.35f, 0.2f };
+	const GLfloat mapHor[3] = { 0.6f, 0.25f, 0.15f };
+	const GLfloat mapGnd[3] = { 0.2f, 0.12f, 0.1f };
+	const GLfloat mapSun[3] = { 0.3f, 0.4f, 0.86f };
+	GLES2_BuildEnvCubemap(mapSky, mapHor, mapGnd, mapSun);
+	assert(mgl.cubeFacesUploaded == 12);
+	assert(mgl.generateMipmapCalls == 2);
+
 	gles2FogParams_t fog;
 	memset(&fog, 0, sizeof(fog));
 	fog.enabled = 1;
@@ -514,6 +613,10 @@ int main(void) {
 	fog.eyeT = -3.5f;
 	fog.color[0] = 0.8f; fog.color[1] = 0.3f; fog.color[2] = 0.1f; fog.color[3] = 1.0f;
 
+	const GLfloat camPos[3] = { 128.0f, -64.0f, 96.0f };
+	GLES2_SetViewOrigin(camPos);
+	GLES2_SetSurfaceParams(1, 1, 2); // Steep parallax ready for Ultra
+	GLES2_SetAuxTexture(901, 1);
 	GLES2_ActiveTexture(GL_TEXTURE0);
 	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
 	                              1, 0, 1.0f, 0.5f, &fog);
@@ -523,8 +626,23 @@ int main(void) {
 	assert(fabsf(mgl.lastLightmapScale - 1.0f) < 1e-4f);
 	assert(fabsf(mgl.lastIdentityLight - 0.5f) < 1e-4f);
 	assert(fabsf(mgl.lastFogEyeT - (-3.5f)) < 1e-4f);
+	assert(fabsf(mgl.lastViewOrigin[0] - 128.0f) < 1e-4f);
+	assert(fabsf(mgl.lastSurfaceParams[0] - 1.0f) < 1e-4f);
+	assert(fabsf(mgl.lastSurfaceParams[1] - 1.0f) < 1e-4f);
+	assert(fabsf(mgl.lastSurfaceParams[2] - 2.0f) < 1e-4f);
+	assert(fabsf(mgl.lastSurfaceParams[3] - 1.0f) < 1e-4f);
 	assert(mgl.boundTex[2] == 777);
+	assert(mgl.boundTex[3] == 901);
+	assert(mgl.boundTex[4] == GLES2_GetEnvCubemapTexture());
 	assert(mgl.activeTexUnit == GL_TEXTURE0);
+
+	// Surface without aux texture falls back to 1x1 neutral aux texture and disables parallax.
+	GLES2_SetAuxTexture(0, 1);
+	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
+	                              1, 0, 1.0f, 1.0f, NULL);
+	assert(mgl.boundTex[3] == GLES2_GetNeutralAuxTexture());
+	assert(fabsf(mgl.lastSurfaceParams[2] - 0.0f) < 1e-4f);
+	assert(fabsf(mgl.lastSurfaceParams[3] - 0.0f) < 1e-4f);
 
 	// Dynamic single-pass world draw (curved patches / bmodels / vertex-lit world stages).
 	const float dynXyz[16] = { 0,0,0,1, 10,0,0,1, 10,10,0,1, 0,10,0,1 };
@@ -532,13 +650,17 @@ int main(void) {
 	const float dynSt[16] = { 0,0, 0,0,  1,0, 1,0,  1,1, 1,1,  0,1, 0,1 };
 	const unsigned char dynRgba[16] = { 200,180,160,255, 200,180,160,255, 200,180,160,255, 200,180,160,255 };
 	int beforeWorldLit = mgl.drawElementsCalls;
+	GLES2_SetAuxTexture(902, 1);
+	GLES2_SetSurfaceParams(1, 1, 1);
 	GLES2_DrawWorldLitElements(6, idx, 4, dynXyz, dynNorm, dynSt, 4, dynSt + 2, 4, dynRgba,
 	                           1, 1, 1.0f, 1.0f, &fog);
 	assert(mgl.drawElementsCalls == beforeWorldLit + 1);
 	assert(mgl.attribEnabled[GLES2_ATTR_NORMAL] == 1);
 	assert(mgl.lastNumDlights == 2);
+	assert(mgl.boundTex[3] == 902);
+	assert(fabsf(mgl.lastSurfaceParams[2] - 1.0f) < 1e-4f);
 
-	// 6. MD3 GPU VBO cache + vertex-shader morphing + per-pixel local-space dynamic lights.
+	// 6. MD3 GPU VBO cache + vertex-shader morphing + 7A dlights + 7B world-space cubemap & TBN (parallax ALWAYS 0).
 	float sinTable[1024];
 	for (int i = 0; i < 1024; i++) sinTable[i] = sinf((float)i * 2.0f * 3.14159265f / 1024.0f);
 	const short md3Frames[2 * 3 * 4] = {
@@ -550,8 +672,12 @@ int main(void) {
 	const float amb[3] = { 0.4f, 0.5f, 0.6f };
 	const float dir[3] = { 0.6f, 0.5f, 0.4f };
 	const float ldir[3] = { 0.0f, 0.0f, 1.0f };
+	const GLfloat modelOrg[3] = { 40.0f, 50.0f, 60.0f };
+	const GLfloat modelAxis[9] = { 0.0f, 1.0f, 0.0f,  -1.0f, 0.0f, 0.0f,  0.0f, 0.0f, 1.0f };
 	int staticBeforeMd3 = mgl.bufferDataStaticCalls;
 	int genBeforeMd3 = mgl.genBuffersCalls;
+	GLES2_SetModelTransform(modelOrg, modelAxis);
+	GLES2_SetAuxTexture(903, 1); // even if caller passed 1, MD3 must force parallax = 0
 	GLES2_SetDynamicLights(1, dlPos, dlCol);
 	assert(GLES2_MD3_DrawSurface(md3Frames, 3, 2, 1, md3Frames, md3St, md3Tri, sinTable,
 	                             1, 0, 0.35f, amb, dir, ldir, 1.0f) == 1);
@@ -559,6 +685,10 @@ int main(void) {
 	assert(mgl.bufferDataStaticCalls == staticBeforeMd3 + 3); // posNormVbo + stVbo + ibo
 	assert(fabsf(mgl.lastBacklerp - 0.35f) < 1e-5f);
 	assert(fabsf(mgl.lastAmbient[0] - 0.4f) < 1e-5f);
+	assert(fabsf(mgl.lastModelOrigin[0] - 40.0f) < 1e-4f);
+	assert(fabsf(mgl.lastModelAxis[1] - 1.0f) < 1e-4f);
+	assert(fabsf(mgl.lastSurfaceParams[2] - 0.0f) < 1e-4f); // Parallax MUST be 0 on MD3
+	assert(mgl.boundTex[3] == 903);
 	assert(mgl.lastNumDlights == 1);
 
 	// Second draw of same MD3 surface hits GPU cache with ZERO new uploads.
@@ -575,14 +705,17 @@ int main(void) {
 	assert(GLES2_MD3_CacheCount() == 0);
 	assert(mgl.deleteBuffersCalls == delBeforeClear + 3);
 
-	// 7. Lifecycle shutdown & warm restart from shader binary cache v3 (100% cache hit for core + world + MD3).
+	// 7. Lifecycle shutdown cleans up programs, VBOs, neutral aux & env cubemap; warm restart hits cache v4 (21/21).
 	int createdBeforeShutdown = mgl.programsCreated;
 	GLES2_Shutdown();
 	assert(mgl.programsDeleted == createdBeforeShutdown);
+	assert(mgl.deleteTexturesCalls == 2); // neutral aux + env cubemap cleanly deleted
 	assert(GLES2_WorldVBO_ChunkCount() == 0);
 
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
 	GLES2_Init();
+	assert(GLES2_GetNeutralAuxTexture() != 0);
+	assert(GLES2_GetEnvCubemapTexture() != 0);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
 	assert(cached == 21 && compiled == 0 && draws == 40);
 	assert(mgl.programBinaryLoads == 21);
@@ -596,20 +729,24 @@ int main(void) {
 	fwrite("CORRUPT!", 1, 8, cf);
 	fclose(cf);
 
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1);
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
 	assert(cached == 20 && compiled == 1 && draws == 40);
 	GLES2_Shutdown();
 
-	// 9. GPU/driver version change invalidates cached binaries safely + GLES 2.0 fallback without binary support.
-	reset_mock("OpenGL ES 2.0 Mali-400 MP", "Mali-400 MP", 0);
+	// 9. GPU without GL_OES_standard_derivatives & GLES 2.0 fallback compiles cleanly without derivatives/parallax.
+	reset_mock("OpenGL ES 2.0 Mali-400 MP", "Mali-400 MP", 0, "");
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 0);
+	assert(GLES2_HasDerivatives() == 0);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 2.0") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "GL_OES_standard_derivatives") == NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalParallax") == NULL);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
 	assert(cached == 0 && compiled == 21 && draws == 40);
 	GLES2_Shutdown();
+	assert(mgl.deleteTexturesCalls == 2);
 
 	// Clean temporary cache directory.
 	char rmCmd[256];
