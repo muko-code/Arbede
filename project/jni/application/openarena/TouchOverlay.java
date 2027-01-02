@@ -33,6 +33,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private static native int choose(int page, int action, byte[] data);
     private static native void safeTop(int top);
     private static native void setDisplayFps(int maxFps, float maxDisplayHz);
+    private static native void setGraphicsQuality(int level);
     private static native boolean hasStats();
     private static native boolean drainStatsInto(int[] out);
     static native byte[] reply(int serial);
@@ -60,6 +61,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private volatile int displayRotation = Surface.ROTATION_90;
     private volatile boolean gyroZoomed;
     private volatile boolean displayFpsSynced;
+    private volatile boolean graphicsQualitySynced;
     private Dialog panel;
     private final ArenaHud hud = new ArenaHud();
     private volatile int mode;
@@ -109,6 +111,14 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         if (MainActivity.ApplicationLibraryLoaded) {
             setDisplayFps(normalized, maxDisplayHz);
             displayFpsSynced = true;
+        }
+    }
+
+    void applyGraphicsQuality(int level) {
+        int normalized = GameSettings.Quality.normalize(level);
+        if (MainActivity.ApplicationLibraryLoaded) {
+            setGraphicsQuality(normalized);
+            graphicsQualitySynced = true;
         }
     }
 
@@ -196,6 +206,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         }
         if (value) {
             applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
+            applyGraphicsQuality(GameSettings.Quality.load(activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
         }
     }
 
@@ -271,7 +282,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     // Render thread: notify the UI even when the user's fingers are stationary.
     void frame() {
-        if (!framePending && (!displayFpsSynced || generation() != mode || menuPage() != enginePage || hasStats())) {
+        if (!framePending && (!displayFpsSynced || !graphicsQualitySynced || generation() != mode || menuPage() != enginePage || hasStats())) {
             framePending = true;
             post(this);
         }
@@ -280,6 +291,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     void syncAfterResume() {
         reset();
         applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
+        applyGraphicsQuality(GameSettings.Quality.load(activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
         if (MainActivity.ApplicationLibraryLoaded && !framePending) {
             framePending = true;
             post(this);
@@ -291,6 +303,9 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         if (!MainActivity.ApplicationLibraryLoaded) return;
         if (!displayFpsSynced) {
             applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
+        }
+        if (!graphicsQualitySynced) {
+            applyGraphicsQuality(GameSettings.Quality.load(activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
         }
         if (hasStats() && drainStatsInto(statScratch)) {
             CareerStats.record(activity.getSharedPreferences(CareerStats.PREFS, 0),

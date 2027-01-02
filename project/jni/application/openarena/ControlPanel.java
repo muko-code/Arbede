@@ -132,6 +132,15 @@ final class ControlPanel extends TacticalPanel {
                                     DisplayFps.fromIndex(idx));
                             touch.applyDisplayFps(chosen);
                         });
+                int savedQuality = GameSettings.Quality.load(
+                        getContext().getSharedPreferences(GameSettings.Quality.PREFS, 0));
+                pillGroup(content, text(R.string.arb_graphics_quality), labels(R.array.arb_graphics_qualities),
+                        GameSettings.Quality.indexOf(savedQuality), idx -> {
+                            int chosen = GameSettings.Quality.save(
+                                    getContext().getSharedPreferences(GameSettings.Quality.PREFS, 0),
+                                    GameSettings.Quality.fromIndex(idx));
+                            touch.applyGraphicsQuality(chosen);
+                        });
                 divider(content);
                 select(LIGHT, R.string.arb_lighting, labels(R.array.arb_lighting), "0", "1");
                 select(DETAIL, R.string.arb_geometry, labels(R.array.arb_detail), "0", "1", "2");

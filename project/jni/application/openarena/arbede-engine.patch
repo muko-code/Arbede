@@ -2160,14 +2160,19 @@ index cefe06b..6aaa28e 100644
 +}
 +#endif
 diff --git a/code/renderer/tr_cmds.c b/code/renderer/tr_cmds.c
-index e107a1f..196e5c6 100644
+index e107a1f..b1c3655 100644
 --- a/code/renderer/tr_cmds.c
 +++ b/code/renderer/tr_cmds.c
-@@ -406,6 +406,13 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
+@@ -406,6 +406,18 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
  		GL_TextureMode( r_textureMode->string );
  		r_textureMode->modified = qfalse;
  	}
 +#ifdef USE_GLES2
++	if ( r_arbedeQuality && r_arbedeQuality->modified ) {
++		R_SyncRenderThread();
++		R_ApplyArbedeQualityProfile( r_arbedeQuality->integer );
++		r_arbedeQuality->modified = qfalse;
++	}
 +	if ( r_arbedeAniso && r_arbedeAniso->modified ) {
 +		R_SyncRenderThread();
 +		R_UpdateTextureFiltering();
@@ -2179,10 +2184,10 @@ index e107a1f..196e5c6 100644
  	// gamma stuff
 diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
 new file mode 100644
-index 0000000..a156537
+index 0000000..eeb281a
 --- /dev/null
 +++ b/code/renderer/tr_gles2.c
-@@ -0,0 +1,4815 @@
+@@ -0,0 +1,6227 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2262,16 +2267,25 @@ index 0000000..a156537
 +#define GLES2_MD3_MAX_SURFACES  256
 +#define GLES2_MD3_XYZ_SCALE     (1.0f / 64.0f)
 +
-+#define GLES2_BIN_CACHE_MAGIC   0x43534241u /* "ABSC" */
-+#define GLES2_BIN_CACHE_VERSION 5u
-+#define GLES2_BIN_CACHE_MAX_LEN (4u * 1024u * 1024u)
++#define GLES2_BIN_CACHE_MAGIC    0x43534241u /* "ABSC" */
++#define GLES2_BIN_CACHE_VERSION  6u
++#define GLES2_BIN_CACHE_MAX_LEN  (4u * 1024u * 1024u)
 +#define GLES2_TEXMODE_MD3        100
 +#define GLES2_TEXMODE_WORLD      200
 +#define GLES2_TEXMODE_MD3_SHADOW 300
 +#define GLES2_TEXMODE_CONTACT    310
 +#define GLES2_TEXMODE_SOFTPART   320
 +#define GLES2_TEXMODE_SCENEBLIT  330
++#define GLES2_TEXMODE_SSAO_RAW   340
++#define GLES2_TEXMODE_SSAO_BLUR  341
++#define GLES2_TEXMODE_SSAO_APPLY 342
++#define GLES2_TEXMODE_BLOOM_PRE  350
++#define GLES2_TEXMODE_BLOOM_DOWN 351
++#define GLES2_TEXMODE_BLOOM_UP   352
++#define GLES2_TEXMODE_COMPOSITE  360
++#define GLES2_TEXMODE_FXAA       361
 +#define GLES2_ENV_CUBE_SIZE      64
++#define GLES2_BLOOM_MAX_MIPS     5
 +
 +typedef void ( *gles2GetProgramBinaryFn )( GLuint, GLsizei, GLsizei *, GLenum *, void * );
 +typedef void ( *gles2ProgramBinaryFn )( GLuint, GLenum, const void *, GLsizei );
@@ -2394,6 +2408,41 @@ index 0000000..a156537
 +	GLuint program;
 +} gles2SceneBlitProgram_t;
 +
++typedef struct {
++	GLuint program;
++	GLint  uTexelSize;
++	GLint  uDepthParams;
++	GLint  uProjParams;
++} gles2SsaoRawProgram_t;
++
++typedef struct {
++	GLuint program;
++	GLint  uTexelSize;
++	GLint  uBlurDir;
++	GLint  uDepthParams;
++} gles2SsaoBlurProgram_t;
++
++typedef struct {
++	GLuint program;
++	GLint  uSsaoStrength;
++} gles2SsaoApplyProgram_t;
++
++typedef struct {
++	GLuint program;
++	GLint  uTexelSize;
++	GLint  uBloomParams;
++} gles2BloomPreProgram_t;
++
++typedef struct {
++	GLuint program;
++	GLint  uTexelSize;
++} gles2TexelProgram_t;
++
++typedef struct {
++	GLuint program;
++	GLint  uPostParams;
++} gles2CompositeProgram_t;
++
 +/* 12-byte 4-byte-aligned GPU vertex per MD3 animation frame */
 +typedef struct {
 +	GLshort xyz[3];
@@ -2441,6 +2490,8 @@ index 0000000..a156537
 +	int isGLES3;
 +	int hasDerivatives;
 +	int hasDepthTexture;
++	int hasColorBufferFloat;
++	int hasColorBufferHalfFloat;
 +	int warmedUp;
 +	int hasProgramBinary;
 +	int cachedLoads;
@@ -2462,6 +2513,14 @@ index 0000000..a156537
 +	gles2ContactProgram_t   contactProg;
 +	gles2SoftPartProgram_t  softPartProgs[2]; /* 0 = alpha, 1 = additive */
 +	gles2SceneBlitProgram_t sceneBlitProg;
++	gles2SsaoRawProgram_t   ssaoRawProgs[2];  /* 0 = 8-tap High, 1 = 12-tap Ultra */
++	gles2SsaoBlurProgram_t  ssaoBlurProg;
++	gles2SsaoApplyProgram_t ssaoApplyProg;
++	gles2BloomPreProgram_t  bloomPreProg;
++	gles2TexelProgram_t     bloomDownProg;
++	gles2TexelProgram_t     bloomUpProg;
++	gles2CompositeProgram_t compositeProg;
++	gles2TexelProgram_t     fxaaProg;
 +	GLuint currentProgram;
 +
 +	/* Phase 7A active per-pixel dynamic lights (in current object/model space) */
@@ -2505,14 +2564,19 @@ index 0000000..a156537
 +	GLboolean savedShadowDepth;
 +	GLboolean savedShadowCull;
 +
-+	/* Phase 7C 7D-ready SDR RGBA8 Scene FBO + matched-format depth copy for soft particles */
++	/* Phase 7C/7D HDR-capable Scene FBO + matched-format depth copy + post-processing FBOs */
 +	GLuint  sceneFbo;
 +	GLuint  sceneColorTex;
 +	GLuint  sceneDepthTex;
 +	GLuint  sceneDepthCopyFbo;
 +	GLuint  sceneDepthCopyTex;
++	GLenum  sceneColorFormat;
++	GLenum  sceneColorSrcFormat;
++	GLenum  sceneColorType;
 +	GLenum  sceneDepthFormat;
 +	GLenum  sceneDepthType;
++	int     isHdrFbo;
++	int     sceneWantHdr;
 +	int     sceneW;
 +	int     sceneH;
 +	int     sceneSupported;
@@ -2521,7 +2585,31 @@ index 0000000..a156537
 +	int     sceneDepthReady;
 +	GLfloat sceneZNear;
 +	GLfloat sceneZFar;
++	GLfloat sceneInvProjX;
++	GLfloat sceneInvProjY;
 +	GLuint  boundSceneDepthTex;
++
++	/* Phase 7D Zero-Malloc static fullscreen triangle VBO & post-process FBOs */
++	GLuint  fsQuadVbo;
++	GLuint  ssaoFbo[2];
++	GLuint  ssaoTex[2];
++	int     ssaoW;
++	int     ssaoH;
++	int     ssaoFailed;
++	GLuint  bloomFbo[GLES2_BLOOM_MAX_MIPS];
++	GLuint  bloomTex[GLES2_BLOOM_MAX_MIPS];
++	int     bloomW[GLES2_BLOOM_MAX_MIPS];
++	int     bloomH[GLES2_BLOOM_MAX_MIPS];
++	int     bloomMipCount;
++	int     bloomSrcW;
++	int     bloomSrcH;
++	GLenum  bloomColorFormat;
++	int     bloomFailed;
++	GLuint  ldrFbo;
++	GLuint  ldrTex;
++	int     ldrW;
++	int     ldrH;
++	int     ldrFailed;
 +
 +	/* Matrix stacks (column-major OpenGL order) */
 +	GLenum matrixMode;
@@ -4373,6 +4461,601 @@ index 0000000..a156537
 +	return out;
 +}
 +
++/* ================= Phase 7D: Post-Processing Shader Programs ================= */
++
++static const char s_postFullscreenVs[] =
++	"precision highp float;\n"
++	"attribute vec2 a_Pos;\n"
++	"attribute vec2 a_Tex0;\n"
++	"varying highp vec2 v_Tex0;\n"
++	"void main() {\n"
++	"  v_Tex0 = a_Tex0;\n"
++	"  gl_Position = vec4(a_Pos, 0.0, 1.0);\n"
++	"}\n";
++
++static GLuint GLES2_CompilePostProgram( int texMode, int variant, const char *fsrc ) {
++	GLuint vs, fs, prog;
++	GLint ok = 0;
++	uint64_t fp = GLES2_ComputeFingerprint( s_postFullscreenVs, fsrc );
++
++	prog = GLES2_TryLoadBinaryCache( texMode, variant, 0, fp );
++	if ( prog ) {
++		return prog;
++	}
++	vs = GLES2_CompileShader( GL_VERTEX_SHADER, s_postFullscreenVs );
++	if ( !vs ) {
++		return 0;
++	}
++	fs = GLES2_CompileShader( GL_FRAGMENT_SHADER, fsrc );
++	if ( !fs ) {
++		glDeleteShader( vs );
++		return 0;
++	}
++	prog = glCreateProgram();
++	if ( !prog ) {
++		glDeleteShader( vs );
++		glDeleteShader( fs );
++		return 0;
++	}
++	glAttachShader( prog, vs );
++	glAttachShader( prog, fs );
++	glBindAttribLocation( prog, GLES2_ATTR_POS, "a_Pos" );
++	glBindAttribLocation( prog, GLES2_ATTR_TEX0, "a_Tex0" );
++	if ( g2.hasProgramBinary && g2.pfnProgramParameteri ) {
++		g2.pfnProgramParameteri( prog, GL_PROGRAM_BINARY_RETRIEVABLE_HINT, GL_TRUE );
++	}
++	glLinkProgram( prog );
++	glDeleteShader( vs );
++	glDeleteShader( fs );
++	glGetProgramiv( prog, GL_LINK_STATUS, &ok );
++	if ( !ok ) {
++		glDeleteProgram( prog );
++		return 0;
++	}
++	g2.compiledBuilds++;
++	GLES2_SaveBinaryCache( prog, texMode, variant, 0, fp );
++	return prog;
++}
++
++static void GLES2_DrawFullscreenTriangle( void ) {
++	if ( !g2.fsQuadVbo ) {
++		return;
++	}
++	GLES2_BindArrayBuffer( g2.fsQuadVbo );
++	GLES2_BindElementBuffer( 0 );
++	GLES2_SetAttribArray( GLES2_ATTR_POS, 1 );
++	glVertexAttribPointer( GLES2_ATTR_POS, 2, GL_FLOAT, GL_FALSE,
++	                       4 * sizeof( GLfloat ), (const void *)0 );
++	GLES2_SetAttribArray( GLES2_ATTR_COLOR, 0 );
++	GLES2_SetAttribArray( GLES2_ATTR_TEX0, 1 );
++	glVertexAttribPointer( GLES2_ATTR_TEX0, 2, GL_FLOAT, GL_FALSE,
++	                       4 * sizeof( GLfloat ), (const void *)(uintptr_t)( 2 * sizeof( GLfloat ) ) );
++	GLES2_SetAttribArray( GLES2_ATTR_TEX1, 0 );
++	GLES2_SetAttribArray( GLES2_ATTR_NORMAL, 0 );
++	glDrawArrays( GL_TRIANGLES, 0, 3 );
++}
++
++/* Half-res SSAO: highp depth reconstruction, static 4x4 IGN rotation, RF_DEPTHHACK (<=0.305) & sky exclusion */
++static gles2SsaoRawProgram_t *GLES2_GetSsaoRawProgram( int ultraMode ) {
++	int idx = ultraMode ? 1 : 0;
++	gles2SsaoRawProgram_t *out = &g2.ssaoRawProgs[idx];
++	char fsrc[4096];
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	snprintf( fsrc, sizeof( fsrc ),
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#define highp mediump\n"
++		"#endif\n"
++		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp vec2 u_TexelSize;\n"
++		"uniform highp vec4 u_DepthParams;\n" /* x=zNear, y=zFar, z=radius(26), w=bias(1.4) */
++		"uniform highp vec2 u_ProjParams;\n"  /* x=invProjX, y=invProjY */
++		"varying highp vec2 v_Tex0;\n"
++		"highp float Arbede_LinearDepth(highp float d) {\n"
++		"  highp float ndc = d * 2.0 - 1.0;\n"
++		"  return (2.0 * u_DepthParams.x * u_DepthParams.y) /\n"
++		"         max(u_DepthParams.y + u_DepthParams.x - ndc * (u_DepthParams.y - u_DepthParams.x), 0.0001);\n"
++		"}\n"
++		"highp vec3 Arbede_ViewPos(highp vec2 uv, highp float linZ) {\n"
++		"  highp vec2 ndc = uv * 2.0 - 1.0;\n"
++		"  return vec3(ndc.x * u_ProjParams.x * linZ, ndc.y * u_ProjParams.y * linZ, -linZ);\n"
++		"}\n"
++		"void main() {\n"
++		"  highp float cD = texture2D(u_SceneDepth, v_Tex0).r;\n"
++		"  if (cD <= 0.305 || cD >= 0.9995) { gl_FragColor = vec4(1.0); return; }\n"
++		"  highp float cZ = Arbede_LinearDepth(cD);\n"
++		"  if (cZ > 1150.0) { gl_FragColor = vec4(1.0); return; }\n"
++		"  highp vec3 cPos = Arbede_ViewPos(v_Tex0, cZ);\n"
++		"  highp vec2 uvL = clamp(v_Tex0 - vec2(u_TexelSize.x, 0.0), vec2(0.001), vec2(0.999));\n"
++		"  highp vec2 uvR = clamp(v_Tex0 + vec2(u_TexelSize.x, 0.0), vec2(0.001), vec2(0.999));\n"
++		"  highp vec2 uvD = clamp(v_Tex0 - vec2(0.0, u_TexelSize.y), vec2(0.001), vec2(0.999));\n"
++		"  highp vec2 uvU = clamp(v_Tex0 + vec2(0.0, u_TexelSize.y), vec2(0.001), vec2(0.999));\n"
++		"  highp float dL = texture2D(u_SceneDepth, uvL).r;\n"
++		"  highp float dR = texture2D(u_SceneDepth, uvR).r;\n"
++		"  highp float dD = texture2D(u_SceneDepth, uvD).r;\n"
++		"  highp float dU = texture2D(u_SceneDepth, uvU).r;\n"
++		"  highp float zL = (dL > 0.305 && dL < 0.9995) ? Arbede_LinearDepth(dL) : cZ + 9999.0;\n"
++		"  highp float zR = (dR > 0.305 && dR < 0.9995) ? Arbede_LinearDepth(dR) : cZ + 9999.0;\n"
++		"  highp float zD = (dD > 0.305 && dD < 0.9995) ? Arbede_LinearDepth(dD) : cZ + 9999.0;\n"
++		"  highp float zU = (dU > 0.305 && dU < 0.9995) ? Arbede_LinearDepth(dU) : cZ + 9999.0;\n"
++		"  highp vec3 ddx = (abs(zR - cZ) < abs(zL - cZ)) ? (Arbede_ViewPos(uvR, zR) - cPos) : (cPos - Arbede_ViewPos(uvL, zL));\n"
++		"  highp vec3 ddy = (abs(zU - cZ) < abs(zD - cZ)) ? (Arbede_ViewPos(uvU, zU) - cPos) : (cPos - Arbede_ViewPos(uvD, zD));\n"
++		"  highp vec3 nRaw = cross(ddx, ddy);\n"
++		"  highp float nLenSq = dot(nRaw, nRaw);\n"
++		"  highp vec3 N = (nLenSq > 1e-8) ? (nRaw * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  highp float radius = u_DepthParams.z;\n"
++		"  highp float bias = u_DepthParams.w;\n"
++		"  highp vec2 pxRadius = clamp(vec2(radius / max(cZ * u_ProjParams.x, 0.1), radius / max(cZ * u_ProjParams.y, 0.1)) * 0.5, u_TexelSize * 2.0, u_TexelSize * 44.0);\n"
++		"  highp float ang = 6.2831853 * fract(52.9829189 * fract(dot(floor(gl_FragCoord.xy), vec2(0.06711056, 0.00583715))));\n"
++		"  float occ = 0.0;\n"
++		"  float valid = 0.0;\n"
++		"  const int TAPS = %d;\n"
++		"  for (int i = 0; i < %d; i++) {\n"
++		"    float fi = float(i);\n"
++		"    float frac = (fi + 0.5) / float(TAPS);\n"
++		"    float a = ang + fi * 2.3999632;\n"
++		"    highp vec2 off = vec2(cos(a), sin(a)) * (sqrt(frac) * pxRadius);\n"
++		"    highp vec2 sUV = v_Tex0 + off;\n"
++		"    if (sUV.x <= 0.001 || sUV.x >= 0.999 || sUV.y <= 0.001 || sUV.y >= 0.999) continue;\n"
++		"    highp float sD = texture2D(u_SceneDepth, sUV).r;\n"
++		"    if (sD <= 0.305 || sD >= 0.9995) continue;\n"
++		"    highp float sZ = Arbede_LinearDepth(sD);\n"
++		"    highp vec3 v = Arbede_ViewPos(sUV, sZ) - cPos;\n"
++		"    highp float distSq = dot(v, v);\n"
++		"    if (distSq < 0.01) continue;\n"
++		"    highp float invDist = inversesqrt(distSq);\n"
++		"    float ndv = dot(N, v * invDist);\n"
++		"    float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(cZ - sZ), 0.001));\n"
++		"    float depthDelta = (cZ - sZ) - bias;\n"
++		"    if (depthDelta > 0.0 && ndv > 0.08) {\n"
++		"      occ += clamp(ndv, 0.0, 1.0) * rangeCheck * clamp(depthDelta / max(radius * 0.65, 1.0), 0.0, 1.0);\n"
++		"    }\n"
++		"    valid += 1.0;\n"
++		"  }\n"
++		"  float ao = 1.0 - clamp((occ / max(valid, 1.0)) * 2.15, 0.0, 0.85);\n"
++		"  float distFade = 1.0 - smoothstep(750.0, 1150.0, cZ);\n"
++		"  ao = mix(1.0, ao, distFade);\n"
++		"  gl_FragColor = vec4(ao, ao, ao, 1.0);\n"
++		"}\n",
++		idx ? 12 : 8, idx ? 12 : 8 );
++
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_SSAO_RAW, idx, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uTexelSize = glGetUniformLocation( prog, "u_TexelSize" );
++	out->uDepthParams = glGetUniformLocation( prog, "u_DepthParams" );
++	out->uProjParams = glGetUniformLocation( prog, "u_ProjParams" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint locD = glGetUniformLocation( prog, "u_SceneDepth" );
++		if ( locD >= 0 ) glUniform1i( locD, 6 );
++	}
++	return out;
++}
++
++/* Edge-preserving separable H/V bilateral blur rejecting RF_DEPTHHACK (<=0.305) & sky neighbors */
++static gles2SsaoBlurProgram_t *GLES2_GetSsaoBlurProgram( void ) {
++	gles2SsaoBlurProgram_t *out = &g2.ssaoBlurProg;
++	static const char fsrc[] =
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#define highp mediump\n"
++		"#endif\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp vec2 u_TexelSize;\n"
++		"uniform highp vec2 u_BlurDir;\n"
++		"uniform highp vec2 u_DepthParams;\n" /* x=zNear, y=zFar */
++		"varying highp vec2 v_Tex0;\n"
++		"highp float Arbede_LinearDepth(highp float d) {\n"
++		"  highp float ndc = d * 2.0 - 1.0;\n"
++		"  return (2.0 * u_DepthParams.x * u_DepthParams.y) /\n"
++		"         max(u_DepthParams.y + u_DepthParams.x - ndc * (u_DepthParams.y - u_DepthParams.x), 0.0001);\n"
++		"}\n"
++		"void main() {\n"
++		"  highp float cD = texture2D(u_SceneDepth, v_Tex0).r;\n"
++		"  if (cD <= 0.305 || cD >= 0.9995) { gl_FragColor = vec4(1.0); return; }\n"
++		"  highp float cZ = Arbede_LinearDepth(cD);\n"
++		"  highp float invSigma = 1.0 / max(cZ * 0.06, 4.0);\n"
++		"  float sum = texture2D(u_Tex0, v_Tex0).r * 0.30;\n"
++		"  float wSum = 0.30;\n"
++		"  highp vec2 stepUV = u_TexelSize * u_BlurDir;\n"
++		"  for (int i = -2; i <= 2; i++) {\n"
++		"    if (i == 0) continue;\n"
++		"    highp vec2 sUV = clamp(v_Tex0 + stepUV * float(i), vec2(0.001), vec2(0.999));\n"
++		"    highp float sD = texture2D(u_SceneDepth, sUV).r;\n"
++		"    if (sD <= 0.305 || sD >= 0.9995) continue;\n"
++		"    highp float sZ = Arbede_LinearDepth(sD);\n"
++		"    float spatial = (i == -1 || i == 1) ? 0.23 : 0.12;\n"
++		"    float w = spatial * exp(-abs(sZ - cZ) * invSigma);\n"
++		"    sum += texture2D(u_Tex0, sUV).r * w;\n"
++		"    wSum += w;\n"
++		"  }\n"
++		"  float ao = clamp(sum / max(wSum, 0.0001), 0.0, 1.0);\n"
++		"  gl_FragColor = vec4(ao, ao, ao, 1.0);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_SSAO_BLUR, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uTexelSize = glGetUniformLocation( prog, "u_TexelSize" );
++	out->uBlurDir = glGetUniformLocation( prog, "u_BlurDir" );
++	out->uDepthParams = glGetUniformLocation( prog, "u_DepthParams" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		GLint locD = glGetUniformLocation( prog, "u_SceneDepth" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++		if ( locD >= 0 ) glUniform1i( locD, 6 );
++	}
++	return out;
++}
++
++/* SSAO multiply onto Scene FBO before transparents with full-res weapon/sky depth guard */
++static gles2SsaoApplyProgram_t *GLES2_GetSsaoApplyProgram( void ) {
++	gles2SsaoApplyProgram_t *out = &g2.ssaoApplyProg;
++	static const char fsrc[] =
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#define highp mediump\n"
++		"#endif\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform sampler2D u_SceneDepth;\n"
++		"uniform float u_SsaoStrength;\n"
++		"varying highp vec2 v_Tex0;\n"
++		"void main() {\n"
++		"  highp float d = texture2D(u_SceneDepth, v_Tex0).r;\n"
++		"  if (d <= 0.305 || d >= 0.9995) { gl_FragColor = vec4(1.0); return; }\n"
++		"  float ao = texture2D(u_Tex0, v_Tex0).r;\n"
++		"  float mult = clamp(mix(1.0, ao, u_SsaoStrength), 0.48, 1.0);\n"
++		"  gl_FragColor = vec4(mult, mult, mult, 1.0);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_SSAO_APPLY, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uSsaoStrength = glGetUniformLocation( prog, "u_SsaoStrength" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		GLint locD = glGetUniformLocation( prog, "u_SceneDepth" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++		if ( locD >= 0 ) glUniform1i( locD, 6 );
++	}
++	return out;
++}
++
++/* HDR Bloom Prefilter: Karis-average firefly killer, NaN/Inf sanitize, adaptive HDR/LDR soft-knee & sky guard */
++static gles2BloomPreProgram_t *GLES2_GetBloomPreProgram( void ) {
++	gles2BloomPreProgram_t *out = &g2.bloomPreProg;
++	static const char fsrc[] =
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#define highp mediump\n"
++		"#endif\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp vec2 u_TexelSize;\n"
++		"uniform vec4 u_BloomParams;\n" /* x=threshold, y=knee, z=skyAtten, w=hasDepth */
++		"varying highp vec2 v_Tex0;\n"
++		"vec3 Arbede_Sanitize(vec3 c) {\n"
++		"  vec3 cl = clamp(c, vec3(0.0), vec3(8.0));\n"
++		"  return vec3(c.r == c.r ? cl.r : 0.0, c.g == c.g ? cl.g : 0.0, c.b == c.b ? cl.b : 0.0);\n"
++		"}\n"
++		"float Arbede_KarisWeight(vec3 c) {\n"
++		"  return 1.0 / (1.0 + dot(c, vec3(0.299, 0.587, 0.114)));\n"
++		"}\n"
++		"vec3 Arbede_SoftThreshold(vec3 c, float thr, float knee) {\n"
++		"  float br = max(c.r, max(c.g, c.b));\n"
++		"  float soft = clamp(br - thr + knee, 0.0, 2.0 * knee);\n"
++		"  soft = (soft * soft) / max(4.0 * knee, 0.0001);\n"
++		"  float contrib = max(soft, br - thr) / max(br, 0.0001);\n"
++		"  return c * max(contrib, 0.0);\n"
++		"}\n"
++		"void main() {\n"
++		"  highp vec2 t = u_TexelSize;\n"
++		"  vec3 c0 = Arbede_Sanitize(texture2D(u_Tex0, v_Tex0 + vec2(-t.x, -t.y)).rgb);\n"
++		"  vec3 c1 = Arbede_Sanitize(texture2D(u_Tex0, v_Tex0 + vec2( t.x, -t.y)).rgb);\n"
++		"  vec3 c2 = Arbede_Sanitize(texture2D(u_Tex0, v_Tex0 + vec2(-t.x,  t.y)).rgb);\n"
++		"  vec3 c3 = Arbede_Sanitize(texture2D(u_Tex0, v_Tex0 + vec2( t.x,  t.y)).rgb);\n"
++		"  vec3 cc = Arbede_Sanitize(texture2D(u_Tex0, v_Tex0).rgb);\n"
++		"  vec3 q0 = (c0 + cc) * 0.5; float w0 = Arbede_KarisWeight(q0);\n"
++		"  vec3 q1 = (c1 + cc) * 0.5; float w1 = Arbede_KarisWeight(q1);\n"
++		"  vec3 q2 = (c2 + cc) * 0.5; float w2 = Arbede_KarisWeight(q2);\n"
++		"  vec3 q3 = (c3 + cc) * 0.5; float w3 = Arbede_KarisWeight(q3);\n"
++		"  vec3 avg = (q0 * w0 + q1 * w1 + q2 * w2 + q3 * w3) / max(w0 + w1 + w2 + w3, 0.0001);\n"
++		"  vec3 bloom = Arbede_SoftThreshold(avg, u_BloomParams.x, u_BloomParams.y);\n"
++		"  if (u_BloomParams.w > 0.5) {\n"
++		"    highp float d = texture2D(u_SceneDepth, v_Tex0).r;\n"
++		"    if (d >= 0.9995) bloom *= u_BloomParams.z;\n"
++		"  }\n"
++		"  gl_FragColor = vec4(bloom, 1.0);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_BLOOM_PRE, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uTexelSize = glGetUniformLocation( prog, "u_TexelSize" );
++	out->uBloomParams = glGetUniformLocation( prog, "u_BloomParams" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		GLint locD = glGetUniformLocation( prog, "u_SceneDepth" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++		if ( locD >= 0 ) glUniform1i( locD, 6 );
++	}
++	return out;
++}
++
++/* Dual-Kawase 5-tap mobile downsample */
++static gles2TexelProgram_t *GLES2_GetBloomDownProgram( void ) {
++	gles2TexelProgram_t *out = &g2.bloomDownProg;
++	static const char fsrc[] =
++		"precision mediump float;\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform highp vec2 u_TexelSize;\n"
++		"varying highp vec2 v_Tex0;\n"
++		"void main() {\n"
++		"  highp vec2 hp = u_TexelSize;\n"
++		"  vec3 sum = texture2D(u_Tex0, v_Tex0).rgb * 0.5;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(-hp.x, -hp.y)).rgb * 0.125;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2( hp.x, -hp.y)).rgb * 0.125;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(-hp.x,  hp.y)).rgb * 0.125;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2( hp.x,  hp.y)).rgb * 0.125;\n"
++		"  gl_FragColor = vec4(sum, 1.0);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_BLOOM_DOWN, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uTexelSize = glGetUniformLocation( prog, "u_TexelSize" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++	}
++	return out;
++}
++
++/* Dual-Kawase 9-tap tent upsample (additive into parent mip) */
++static gles2TexelProgram_t *GLES2_GetBloomUpProgram( void ) {
++	gles2TexelProgram_t *out = &g2.bloomUpProg;
++	static const char fsrc[] =
++		"precision mediump float;\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform highp vec2 u_TexelSize;\n"
++		"varying highp vec2 v_Tex0;\n"
++		"void main() {\n"
++		"  highp vec2 t = u_TexelSize;\n"
++		"  vec3 sum = texture2D(u_Tex0, v_Tex0).rgb * 4.0;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(-t.x, 0.0)).rgb * 2.0;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2( t.x, 0.0)).rgb * 2.0;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(0.0, -t.y)).rgb * 2.0;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(0.0,  t.y)).rgb * 2.0;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(-t.x, -t.y)).rgb;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2( t.x, -t.y)).rgb;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2(-t.x,  t.y)).rgb;\n"
++		"  sum += texture2D(u_Tex0, v_Tex0 + vec2( t.x,  t.y)).rgb;\n"
++		"  gl_FragColor = vec4(sum * (1.0 / 16.0), 1.0);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_BLOOM_UP, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uTexelSize = glGetUniformLocation( prog, "u_TexelSize" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++	}
++	return out;
++}
++
++/* Composite + dark-preserving Filmic Tone Mapping + micro-dithering + perceptual luma in .a for FXAA */
++static gles2CompositeProgram_t *GLES2_GetCompositeProgram( void ) {
++	gles2CompositeProgram_t *out = &g2.compositeProg;
++	static const char fsrc[] =
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#define highp mediump\n"
++		"#endif\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform sampler2D u_Tex1;\n"
++		"uniform vec4 u_PostParams;\n" /* x=bloomOn, y=bloomIntensity, z=exposure, w=toneMapOn */
++		"varying highp vec2 v_Tex0;\n"
++		"vec3 Arbede_FilmicToneMap(vec3 x) {\n"
++		"  return clamp((x * (1.72 * x + 0.14)) / (x * (1.65 * x + 1.12) + 0.14), vec3(0.0), vec3(1.0));\n"
++		"}\n"
++		"void main() {\n"
++		"  vec3 col = max(texture2D(u_Tex0, v_Tex0).rgb, vec3(0.0));\n"
++		"  if (u_PostParams.x > 0.5) {\n"
++		"    col += max(texture2D(u_Tex1, v_Tex0).rgb, vec3(0.0)) * u_PostParams.y;\n"
++		"  }\n"
++		"  vec3 rgb;\n"
++		"  if (u_PostParams.w > 0.5) {\n"
++		"    vec3 lin = pow(max(col, vec3(0.00001)), vec3(2.2)) * u_PostParams.z;\n"
++		"    vec3 mapped = Arbede_FilmicToneMap(lin);\n"
++		"    rgb = pow(max(mapped, vec3(0.00001)), vec3(1.0 / 2.2));\n"
++		"  } else {\n"
++		"    rgb = clamp(col, vec3(0.0), vec3(1.0));\n"
++		"  }\n"
++		"  float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;\n"
++		"  rgb = clamp(rgb + vec3(dither * (1.0 / 255.0)), vec3(0.0), vec3(1.0));\n"
++		"  float luma = dot(rgb, vec3(0.299, 0.587, 0.114));\n"
++		"  gl_FragColor = vec4(rgb, luma);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_COMPOSITE, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uPostParams = glGetUniformLocation( prog, "u_PostParams" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		GLint loc1 = glGetUniformLocation( prog, "u_Tex1" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++		if ( loc1 >= 0 ) glUniform1i( loc1, 1 );
++	}
++	return out;
++}
++
++/* Mobile-tuned FXAA 3.11 reading perceptual luma from ldrTex.a (preserves wall texture sharpness) */
++static gles2TexelProgram_t *GLES2_GetFxaaProgram( void ) {
++	gles2TexelProgram_t *out = &g2.fxaaProg;
++	static const char fsrc[] =
++		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++		"precision highp float;\n"
++		"#else\n"
++		"precision mediump float;\n"
++		"#define highp mediump\n"
++		"#endif\n"
++		"uniform sampler2D u_Tex0;\n"
++		"uniform highp vec2 u_TexelSize;\n"
++		"varying highp vec2 v_Tex0;\n"
++		"void main() {\n"
++		"  vec4 centerSample = texture2D(u_Tex0, v_Tex0);\n"
++		"  float lumaM = centerSample.a;\n"
++		"  highp vec2 t = u_TexelSize;\n"
++		"  float lumaN = texture2D(u_Tex0, v_Tex0 + vec2(0.0,  t.y)).a;\n"
++		"  float lumaS = texture2D(u_Tex0, v_Tex0 + vec2(0.0, -t.y)).a;\n"
++		"  float lumaE = texture2D(u_Tex0, v_Tex0 + vec2( t.x, 0.0)).a;\n"
++		"  float lumaW = texture2D(u_Tex0, v_Tex0 + vec2(-t.x, 0.0)).a;\n"
++		"  float lumaMin = min(lumaM, min(min(lumaN, lumaS), min(lumaE, lumaW)));\n"
++		"  float lumaMax = max(lumaM, max(max(lumaN, lumaS), max(lumaE, lumaW)));\n"
++		"  float lumaRange = lumaMax - lumaMin;\n"
++		"  if (lumaRange < max(0.05, lumaMax * 0.125)) {\n"
++		"    gl_FragColor = vec4(centerSample.rgb, 1.0);\n"
++		"    return;\n"
++		"  }\n"
++		"  float lumaNW = texture2D(u_Tex0, v_Tex0 + vec2(-t.x,  t.y)).a;\n"
++		"  float lumaNE = texture2D(u_Tex0, v_Tex0 + vec2( t.x,  t.y)).a;\n"
++		"  float lumaSW = texture2D(u_Tex0, v_Tex0 + vec2(-t.x, -t.y)).a;\n"
++		"  float lumaSE = texture2D(u_Tex0, v_Tex0 + vec2( t.x, -t.y)).a;\n"
++		"  float lumaNS = lumaN + lumaS;\n"
++		"  float lumaEW = lumaE + lumaW;\n"
++		"  float edgeH = abs(-2.0 * lumaW + (lumaNW + lumaSW)) + abs(-2.0 * lumaM + lumaNS) * 2.0 + abs(-2.0 * lumaE + (lumaNE + lumaSE));\n"
++		"  float edgeV = abs(-2.0 * lumaN + (lumaNW + lumaNE)) + abs(-2.0 * lumaM + lumaEW) * 2.0 + abs(-2.0 * lumaS + (lumaSW + lumaSE));\n"
++		"  bool isHoriz = (edgeH >= edgeV);\n"
++		"  float luma1 = isHoriz ? lumaS : lumaW;\n"
++		"  float luma2 = isHoriz ? lumaN : lumaE;\n"
++		"  float grad1 = abs(luma1 - lumaM);\n"
++		"  float grad2 = abs(luma2 - lumaM);\n"
++		"  float stepLen = isHoriz ? t.y : t.x;\n"
++		"  float lumaLocalAvg;\n"
++		"  if (grad1 >= grad2) {\n"
++		"    stepLen = -stepLen;\n"
++		"    lumaLocalAvg = 0.5 * (luma1 + lumaM);\n"
++		"  } else {\n"
++		"    lumaLocalAvg = 0.5 * (luma2 + lumaM);\n"
++		"  }\n"
++		"  float gradScaled = 0.25 * max(grad1, grad2);\n"
++		"  highp vec2 curUV = v_Tex0;\n"
++		"  if (isHoriz) curUV.y += stepLen * 0.5; else curUV.x += stepLen * 0.5;\n"
++		"  highp vec2 off = isHoriz ? vec2(t.x, 0.0) : vec2(0.0, t.y);\n"
++		"  highp vec2 uv1 = curUV - off;\n"
++		"  highp vec2 uv2 = curUV + off;\n"
++		"  float lEnd1 = texture2D(u_Tex0, uv1).a - lumaLocalAvg;\n"
++		"  float lEnd2 = texture2D(u_Tex0, uv2).a - lumaLocalAvg;\n"
++		"  bool done1 = abs(lEnd1) >= gradScaled;\n"
++		"  bool done2 = abs(lEnd2) >= gradScaled;\n"
++		"  for (int i = 0; i < 4; i++) {\n"
++		"    if (!done1) { uv1 -= off * 1.5; lEnd1 = texture2D(u_Tex0, uv1).a - lumaLocalAvg; done1 = abs(lEnd1) >= gradScaled; }\n"
++		"    if (!done2) { uv2 += off * 1.5; lEnd2 = texture2D(u_Tex0, uv2).a - lumaLocalAvg; done2 = abs(lEnd2) >= gradScaled; }\n"
++		"  }\n"
++		"  highp float dist1 = isHoriz ? (v_Tex0.x - uv1.x) : (v_Tex0.y - uv1.y);\n"
++		"  highp float dist2 = isHoriz ? (uv2.x - v_Tex0.x) : (uv2.y - v_Tex0.y);\n"
++		"  float minDist = min(dist1, dist2);\n"
++		"  bool isDir1 = dist1 < dist2;\n"
++		"  bool lumaCenterSmaller = lumaM < lumaLocalAvg;\n"
++		"  bool goodSpan = ((isDir1 ? lEnd1 : lEnd2) < 0.0) != lumaCenterSmaller;\n"
++		"  float pixelOff = goodSpan ? (0.5 - minDist / max(dist1 + dist2, 0.0001)) : 0.0;\n"
++		"  float lumaAvg = (2.0 * (lumaNS + lumaEW) + (lumaNW + lumaNE + lumaSW + lumaSE)) * (1.0 / 12.0);\n"
++		"  float subpix = clamp(abs(lumaAvg - lumaM) / max(lumaRange, 0.0001), 0.0, 1.0);\n"
++		"  subpix = (-2.0 * subpix + 3.0) * subpix * subpix;\n"
++		"  float finalOff = max(pixelOff, subpix * subpix * 0.65);\n"
++		"  highp vec2 finalUV = v_Tex0;\n"
++		"  if (isHoriz) finalUV.y += finalOff * stepLen; else finalUV.x += finalOff * stepLen;\n"
++		"  gl_FragColor = vec4(texture2D(u_Tex0, finalUV).rgb, 1.0);\n"
++		"}\n";
++	GLuint prog;
++
++	if ( out->program ) {
++		return out;
++	}
++	prog = GLES2_CompilePostProgram( GLES2_TEXMODE_FXAA, 0, fsrc );
++	if ( !prog ) {
++		return NULL;
++	}
++	out->program = prog;
++	out->uTexelSize = glGetUniformLocation( prog, "u_TexelSize" );
++	glUseProgram( prog );
++	g2.currentProgram = prog;
++	{
++		GLint loc0 = glGetUniformLocation( prog, "u_Tex0" );
++		if ( loc0 >= 0 ) glUniform1i( loc0, 0 );
++	}
++	return out;
++}
++
 +static int GLES2_ResolveAlphaMode( void ) {
 +	if ( !g2.alphaTestEnabled ) {
 +		return ATEST_NONE;
@@ -4493,7 +5176,64 @@ index 0000000..a156537
 +	g2.sceneH = 0;
 +	g2.sceneActive = 0;
 +	g2.sceneDepthReady = 0;
++	g2.isHdrFbo = 0;
++	g2.sceneColorFormat = 0;
 +	g2.boundSceneDepthTex = 0;
++}
++
++static void GLES2_DestroySSAOFBOs( void ) {
++	int i;
++	for ( i = 0; i < 2; i++ ) {
++		if ( g2.ssaoFbo[i] ) {
++			glDeleteFramebuffers( 1, &g2.ssaoFbo[i] );
++			g2.ssaoFbo[i] = 0;
++		}
++		if ( g2.ssaoTex[i] ) {
++			glDeleteTextures( 1, &g2.ssaoTex[i] );
++			g2.ssaoTex[i] = 0;
++		}
++	}
++	g2.ssaoW = 0;
++	g2.ssaoH = 0;
++}
++
++static void GLES2_DestroyBloomFBOs( void ) {
++	int i;
++	for ( i = 0; i < GLES2_BLOOM_MAX_MIPS; i++ ) {
++		if ( g2.bloomFbo[i] ) {
++			glDeleteFramebuffers( 1, &g2.bloomFbo[i] );
++			g2.bloomFbo[i] = 0;
++		}
++		if ( g2.bloomTex[i] ) {
++			glDeleteTextures( 1, &g2.bloomTex[i] );
++			g2.bloomTex[i] = 0;
++		}
++		g2.bloomW[i] = 0;
++		g2.bloomH[i] = 0;
++	}
++	g2.bloomMipCount = 0;
++	g2.bloomSrcW = 0;
++	g2.bloomSrcH = 0;
++	g2.bloomColorFormat = 0;
++}
++
++static void GLES2_DestroyLdrFBO( void ) {
++	if ( g2.ldrFbo ) {
++		glDeleteFramebuffers( 1, &g2.ldrFbo );
++		g2.ldrFbo = 0;
++	}
++	if ( g2.ldrTex ) {
++		glDeleteTextures( 1, &g2.ldrTex );
++		g2.ldrTex = 0;
++	}
++	g2.ldrW = 0;
++	g2.ldrH = 0;
++}
++
++static void GLES2_DestroyPostProcessFBOs( void ) {
++	GLES2_DestroySSAOFBOs();
++	GLES2_DestroyBloomFBOs();
++	GLES2_DestroyLdrFBO();
 +}
 +
 +static void GLES2_InitProgramBinarySupport( void ) {
@@ -4895,6 +5635,110 @@ index 0000000..a156537
 +		GLES2_SetAttribArray( GLES2_ATTR_MD3_TEX0, 0 );
 +	}
 +
++	/* Warm up Phase 7D post-processing shaders (SSAO raw 8/12, bilateral blur, SSAO apply, Bloom pre/down/up, Composite+Filmic+Dither, FXAA 3.11) */
++	if ( g2.fsQuadVbo ) {
++		static const GLfloat dummyTexel[2] = { 1.0f / 640.0f, 1.0f / 360.0f };
++		static const GLfloat dummyBlurDir[2] = { 1.0f, 0.0f };
++		static const GLfloat dummySsaoDepth[4] = { 4.0f, 4096.0f, 26.0f, 1.4f };
++		static const GLfloat dummyProj[2] = { 1.0f, 0.5625f };
++		static const GLfloat dummyBloomParams[4] = { 1.0f, 0.5f, 0.35f, 1.0f };
++		static const GLfloat dummyPostParams[4] = { 1.0f, 0.28f, 1.0f, 1.0f };
++
++		glDisable( GL_DEPTH_TEST );
++		glDisable( GL_BLEND );
++		for ( i = 0; i < 2; i++ ) {
++			gles2SsaoRawProgram_t *sr = GLES2_GetSsaoRawProgram( (int)i );
++			if ( sr && sr->program ) {
++				glUseProgram( sr->program );
++				g2.currentProgram = sr->program;
++				if ( sr->uTexelSize >= 0 ) glUniform2fv( sr->uTexelSize, 1, dummyTexel );
++				if ( sr->uDepthParams >= 0 ) glUniform4fv( sr->uDepthParams, 1, dummySsaoDepth );
++				if ( sr->uProjParams >= 0 ) glUniform2fv( sr->uProjParams, 1, dummyProj );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++			}
++		}
++		{
++			gles2SsaoBlurProgram_t *sb = GLES2_GetSsaoBlurProgram();
++			if ( sb && sb->program ) {
++				glUseProgram( sb->program );
++				g2.currentProgram = sb->program;
++				if ( sb->uTexelSize >= 0 ) glUniform2fv( sb->uTexelSize, 1, dummyTexel );
++				if ( sb->uBlurDir >= 0 ) glUniform2fv( sb->uBlurDir, 1, dummyBlurDir );
++				if ( sb->uDepthParams >= 0 ) glUniform2fv( sb->uDepthParams, 1, dummySsaoDepth );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++			}
++		}
++		{
++			gles2SsaoApplyProgram_t *sa = GLES2_GetSsaoApplyProgram();
++			if ( sa && sa->program ) {
++				glUseProgram( sa->program );
++				g2.currentProgram = sa->program;
++				if ( sa->uSsaoStrength >= 0 ) glUniform1f( sa->uSsaoStrength, 0.72f );
++				glEnable( GL_BLEND );
++				glBlendFunc( GL_DST_COLOR, GL_ZERO );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++				glDisable( GL_BLEND );
++			}
++		}
++		{
++			gles2BloomPreProgram_t *bp = GLES2_GetBloomPreProgram();
++			if ( bp && bp->program ) {
++				glUseProgram( bp->program );
++				g2.currentProgram = bp->program;
++				if ( bp->uTexelSize >= 0 ) glUniform2fv( bp->uTexelSize, 1, dummyTexel );
++				if ( bp->uBloomParams >= 0 ) glUniform4fv( bp->uBloomParams, 1, dummyBloomParams );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++			}
++		}
++		{
++			gles2TexelProgram_t *bd = GLES2_GetBloomDownProgram();
++			if ( bd && bd->program ) {
++				glUseProgram( bd->program );
++				g2.currentProgram = bd->program;
++				if ( bd->uTexelSize >= 0 ) glUniform2fv( bd->uTexelSize, 1, dummyTexel );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++			}
++		}
++		{
++			gles2TexelProgram_t *bu = GLES2_GetBloomUpProgram();
++			if ( bu && bu->program ) {
++				glUseProgram( bu->program );
++				g2.currentProgram = bu->program;
++				if ( bu->uTexelSize >= 0 ) glUniform2fv( bu->uTexelSize, 1, dummyTexel );
++				glEnable( GL_BLEND );
++				glBlendFunc( GL_ONE, GL_ONE );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++				glDisable( GL_BLEND );
++			}
++		}
++		{
++			gles2CompositeProgram_t *cp = GLES2_GetCompositeProgram();
++			if ( cp && cp->program ) {
++				glUseProgram( cp->program );
++				g2.currentProgram = cp->program;
++				if ( cp->uPostParams >= 0 ) glUniform4fv( cp->uPostParams, 1, dummyPostParams );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++			}
++		}
++		{
++			gles2TexelProgram_t *fp = GLES2_GetFxaaProgram();
++			if ( fp && fp->program ) {
++				glUseProgram( fp->program );
++				g2.currentProgram = fp->program;
++				if ( fp->uTexelSize >= 0 ) glUniform2fv( fp->uTexelSize, 1, dummyTexel );
++				GLES2_DrawFullscreenTriangle();
++				g2.warmupDraws++;
++			}
++		}
++	}
++
 +	/* Advance ring past warmup scratch so frame 0 starts cleanly on untouched ring slot 1 */
 +	g2.dynVboRingIndex = 1 % GLES2_RING_SIZE;
 +	g2.dynIboRingIndex = 1 % GLES2_RING_SIZE;
@@ -4928,6 +5772,11 @@ index 0000000..a156537
 +}
 +
 +void GLES2_Init( void ) {
++	static const GLfloat fsTriVerts[12] = {
++		-1.0f, -1.0f,  0.0f, 0.0f,
++		 3.0f, -1.0f,  2.0f, 0.0f,
++		-1.0f,  3.0f,  0.0f, 2.0f
++	};
 +	const char *verStr;
 +	const char *extStr;
 +	int i;
@@ -4942,9 +5791,13 @@ index 0000000..a156537
 +	g2.isGLES3 = ( verStr && strstr( verStr, "OpenGL ES 3." ) != NULL ) ? 1 : 0;
 +	g2.hasDerivatives = ( extStr && strstr( extStr, "GL_OES_standard_derivatives" ) != NULL ) ? 1 : 0;
 +	g2.hasDepthTexture = ( g2.isGLES3 || ( extStr && strstr( extStr, "GL_OES_depth_texture" ) != NULL ) ) ? 1 : 0;
++	g2.hasColorBufferFloat = ( g2.isGLES3 && extStr && strstr( extStr, "GL_EXT_color_buffer_float" ) != NULL ) ? 1 : 0;
++	g2.hasColorBufferHalfFloat = ( extStr && strstr( extStr, "GL_EXT_color_buffer_half_float" ) != NULL ) ? 1 : 0;
 +	GLES2_InitProgramBinarySupport();
 +	g2.shadowSupported = g2.hasDepthTexture;
 +	g2.sceneSupported = ( g2.isGLES3 && g2.pfnBlitFramebuffer != NULL ) ? 1 : 0;
++	g2.sceneInvProjX = 1.0f;
++	g2.sceneInvProjY = 1.0f;
 +
 +	g2.matrixMode = GL_MODELVIEW;
 +	GLES2_MatIdentity( g2.projStack[0] );
@@ -4981,6 +5834,11 @@ index 0000000..a156537
 +		              (GLsizeiptr)( (size_t)GLES2_RING_MAX_INDICES * sizeof( GLushort ) ),
 +		              NULL, GL_STREAM_DRAW );
 +	}
++	glGenBuffers( 1, &g2.fsQuadVbo );
++	if ( g2.fsQuadVbo ) {
++		glBindBuffer( GL_ARRAY_BUFFER, g2.fsQuadVbo );
++		glBufferData( GL_ARRAY_BUFFER, (GLsizeiptr)sizeof( fsTriVerts ), fsTriVerts, GL_STATIC_DRAW );
++	}
 +	glBindBuffer( GL_ARRAY_BUFFER, 0 );
 +	glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
 +
@@ -4990,12 +5848,12 @@ index 0000000..a156537
 +	GLES2_CreateNeutralAuxTexture();
 +	GLES2_BuildEnvCubemap( NULL, NULL, NULL, NULL );
 +
-+	/* Precompile core + 7A/7B/7C shaders + driver JIT warmup */
++	/* Precompile core + 7A/7B/7C/7D shaders + driver JIT warmup */
 +	GLES2_WarmupShaders();
 +
 +	snprintf( g2.infoLine, sizeof( g2.infoLine ),
-+		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring, 7C shadow+softpart, deriv=%d, depthTex=%d, cache=%s)",
-+		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE, g2.hasDerivatives, g2.hasDepthTexture,
++		"GLES %s + GLSL ES 1.00 + Dual-Tier VBO (%d-ring, 7D HDR+SSAO+Bloom+FXAA, hdrExt=%d/%d, cache=%s)",
++		g2.isGLES3 ? "3.0" : "2.0", GLES2_RING_SIZE, g2.hasColorBufferFloat, g2.hasColorBufferHalfFloat,
 +		g2.hasProgramBinary ? "bin" : "jit" );
 +	GLES2_Log( "Arbede renderer: " );
 +	GLES2_Log( g2.infoLine );
@@ -5011,6 +5869,7 @@ index 0000000..a156537
 +	}
 +	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 +	GLES2_DestroyShadowFBO();
++	GLES2_DestroyPostProcessFBOs();
 +	GLES2_DestroySceneFBO();
 +	glUseProgram( 0 );
 +	for ( i = 0; i < GLES2_PROGRAM_COUNT; i++ ) {
@@ -5049,6 +5908,40 @@ index 0000000..a156537
 +		glDeleteProgram( g2.sceneBlitProg.program );
 +		g2.sceneBlitProg.program = 0;
 +	}
++	for ( i = 0; i < 2; i++ ) {
++		if ( g2.ssaoRawProgs[i].program ) {
++			glDeleteProgram( g2.ssaoRawProgs[i].program );
++			g2.ssaoRawProgs[i].program = 0;
++		}
++	}
++	if ( g2.ssaoBlurProg.program ) {
++		glDeleteProgram( g2.ssaoBlurProg.program );
++		g2.ssaoBlurProg.program = 0;
++	}
++	if ( g2.ssaoApplyProg.program ) {
++		glDeleteProgram( g2.ssaoApplyProg.program );
++		g2.ssaoApplyProg.program = 0;
++	}
++	if ( g2.bloomPreProg.program ) {
++		glDeleteProgram( g2.bloomPreProg.program );
++		g2.bloomPreProg.program = 0;
++	}
++	if ( g2.bloomDownProg.program ) {
++		glDeleteProgram( g2.bloomDownProg.program );
++		g2.bloomDownProg.program = 0;
++	}
++	if ( g2.bloomUpProg.program ) {
++		glDeleteProgram( g2.bloomUpProg.program );
++		g2.bloomUpProg.program = 0;
++	}
++	if ( g2.compositeProg.program ) {
++		glDeleteProgram( g2.compositeProg.program );
++		g2.compositeProg.program = 0;
++	}
++	if ( g2.fxaaProg.program ) {
++		glDeleteProgram( g2.fxaaProg.program );
++		g2.fxaaProg.program = 0;
++	}
 +	if ( g2.neutralAuxTex ) {
 +		glDeleteTextures( 1, &g2.neutralAuxTex );
 +		g2.neutralAuxTex = 0;
@@ -5065,6 +5958,10 @@ index 0000000..a156537
 +	g2.allowParallax = 0;
 +	glBindBuffer( GL_ARRAY_BUFFER, 0 );
 +	glBindBuffer( GL_ELEMENT_ARRAY_BUFFER, 0 );
++	if ( g2.fsQuadVbo ) {
++		glDeleteBuffers( 1, &g2.fsQuadVbo );
++		g2.fsQuadVbo = 0;
++	}
 +	glDeleteBuffers( GLES2_RING_SIZE, g2.dynVbo );
 +	glDeleteBuffers( GLES2_RING_SIZE, g2.dynIbo );
 +	memset( g2.dynVbo, 0, sizeof( g2.dynVbo ) );
@@ -6568,6 +7465,12 @@ index 0000000..a156537
 +	return g2.shadowRes;
 +}
 +
++void GLES2_ReleaseShadowFBO( void ) {
++	if ( g2.initialized ) {
++		GLES2_DestroyShadowFBO();
++	}
++}
++
 +/* ================= Phase 7C: Foot Contact Shadows ================= */
 +
 +void GLES2_DrawContactShadowPolys( const gles2Vert_t *verts, int numVerts,
@@ -6617,9 +7520,15 @@ index 0000000..a156537
 +	glDrawElements( GL_TRIANGLES, numIndices, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)idxByteOff );
 +}
 +
-+/* ================= Phase 7C: 7D-Ready SDR Scene FBO & Soft Particles ================= */
++/* ================= Phase 7C/7D: HDR Scene FBO, SSAO, Bloom, ToneMap & FXAA ================= */
 +
-+static int GLES2_EnsureSceneFBO( int width, int height ) {
++static int GLES2_EnsureSceneFBO( int width, int height, int wantHdr ) {
++	typedef struct {
++		GLenum internalFmt;
++		GLenum srcFmt;
++		GLenum texType;
++		int    isHdr;
++	} colorCand_t;
 +	static const struct {
 +		GLenum internalFmt;
 +		GLenum texType;
@@ -6627,109 +7536,143 @@ index 0000000..a156537
 +		{ GL_DEPTH_COMPONENT24, GL_UNSIGNED_INT },
 +		{ GL_DEPTH_COMPONENT16, GL_UNSIGNED_SHORT }
 +	};
-+	int c;
++	colorCand_t colorCands[3];
++	int numColorCands = 0;
++	int cc, dc;
 +
 +	if ( width < 16 || height < 16 || !g2.sceneSupported || g2.sceneFailed ) {
 +		return 0;
 +	}
-+	if ( g2.sceneFbo && g2.sceneDepthCopyFbo && g2.sceneW == width && g2.sceneH == height ) {
++	wantHdr = wantHdr ? 1 : 0;
++	if ( g2.sceneFbo && g2.sceneDepthCopyFbo &&
++	     g2.sceneW == width && g2.sceneH == height && g2.sceneWantHdr == wantHdr ) {
 +		return 1;
 +	}
 +
++	GLES2_DestroyPostProcessFBOs();
 +	GLES2_DestroySceneFBO();
 +
-+	for ( c = 0; c < 2; c++ ) {
-+		GLuint sFbo = 0, cTex = 0, dTex = 0, copyFbo = 0, copyTex = 0;
-+		GLenum st1, st2;
++	/* Smart HDR format hierarchy: 32-bit R11F_G11F_B10F -> RGBA16F -> universal SDR RGBA8 */
++	if ( wantHdr && g2.hasColorBufferFloat ) {
++		colorCands[numColorCands].internalFmt = GL_R11F_G11F_B10F;
++		colorCands[numColorCands].srcFmt      = GL_RGB;
++		colorCands[numColorCands].texType     = GL_UNSIGNED_INT_10F_11F_11F_REV;
++		colorCands[numColorCands].isHdr       = 1;
++		numColorCands++;
++	}
++	if ( wantHdr && ( g2.hasColorBufferFloat || g2.hasColorBufferHalfFloat ) ) {
++		colorCands[numColorCands].internalFmt = GL_RGBA16F;
++		colorCands[numColorCands].srcFmt      = GL_RGBA;
++		colorCands[numColorCands].texType     = GL_HALF_FLOAT;
++		colorCands[numColorCands].isHdr       = 1;
++		numColorCands++;
++	}
++	colorCands[numColorCands].internalFmt = GL_RGBA8;
++	colorCands[numColorCands].srcFmt      = GL_RGBA;
++	colorCands[numColorCands].texType     = GL_UNSIGNED_BYTE;
++	colorCands[numColorCands].isHdr       = 0;
++	numColorCands++;
 +
-+		while ( glGetError() != GL_NO_ERROR ) {}
-+		glGenTextures( 1, &cTex );
-+		glGenTextures( 1, &dTex );
-+		glGenTextures( 1, &copyTex );
-+		glGenFramebuffers( 1, &sFbo );
-+		glGenFramebuffers( 1, &copyFbo );
-+		if ( !cTex || !dTex || !copyTex || !sFbo || !copyFbo ) {
-+			if ( sFbo ) glDeleteFramebuffers( 1, &sFbo );
-+			if ( copyFbo ) glDeleteFramebuffers( 1, &copyFbo );
-+			if ( cTex ) glDeleteTextures( 1, &cTex );
-+			if ( dTex ) glDeleteTextures( 1, &dTex );
-+			if ( copyTex ) glDeleteTextures( 1, &copyTex );
-+			continue;
++	for ( cc = 0; cc < numColorCands; cc++ ) {
++		for ( dc = 0; dc < 2; dc++ ) {
++			GLuint sFbo = 0, cTex = 0, dTex = 0, copyFbo = 0, copyTex = 0;
++			GLenum st1, st2;
++
++			while ( glGetError() != GL_NO_ERROR ) {}
++			glGenTextures( 1, &cTex );
++			glGenTextures( 1, &dTex );
++			glGenTextures( 1, &copyTex );
++			glGenFramebuffers( 1, &sFbo );
++			glGenFramebuffers( 1, &copyFbo );
++			if ( !cTex || !dTex || !copyTex || !sFbo || !copyFbo ) {
++				if ( sFbo ) glDeleteFramebuffers( 1, &sFbo );
++				if ( copyFbo ) glDeleteFramebuffers( 1, &copyFbo );
++				if ( cTex ) glDeleteTextures( 1, &cTex );
++				if ( dTex ) glDeleteTextures( 1, &dTex );
++				if ( copyTex ) glDeleteTextures( 1, &copyTex );
++				continue;
++			}
++
++			glActiveTexture( GL_TEXTURE6 );
++			glBindTexture( GL_TEXTURE_2D, cTex );
++			glTexImage2D( GL_TEXTURE_2D, 0, (GLint)colorCands[cc].internalFmt, width, height, 0,
++			              colorCands[cc].srcFmt, colorCands[cc].texType, NULL );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++
++			/* Main scene depth texture + EXACT matching internal format read-only copy texture */
++			glBindTexture( GL_TEXTURE_2D, dTex );
++			glTexImage2D( GL_TEXTURE_2D, 0, (GLint)depthCandidates[dc].internalFmt, width, height, 0,
++			              GL_DEPTH_COMPONENT, depthCandidates[dc].texType, NULL );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++
++			glBindTexture( GL_TEXTURE_2D, copyTex );
++			glTexImage2D( GL_TEXTURE_2D, 0, (GLint)depthCandidates[dc].internalFmt, width, height, 0,
++			              GL_DEPTH_COMPONENT, depthCandidates[dc].texType, NULL );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++			glBindTexture( GL_TEXTURE_2D, 0 );
++			g2.boundSceneDepthTex = 0;
++			glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++
++			glBindFramebuffer( GL_FRAMEBUFFER, sFbo );
++			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, cTex, 0 );
++			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dTex, 0 );
++			st1 = glCheckFramebufferStatus( GL_FRAMEBUFFER );
++
++			glBindFramebuffer( GL_FRAMEBUFFER, copyFbo );
++			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, copyTex, 0 );
++			if ( g2.pfnDrawBuffers ) {
++				GLenum noneBuf = GL_NONE;
++				g2.pfnDrawBuffers( 1, &noneBuf );
++			}
++			st2 = glCheckFramebufferStatus( GL_FRAMEBUFFER );
++			glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++
++			if ( st1 == GL_FRAMEBUFFER_COMPLETE && st2 == GL_FRAMEBUFFER_COMPLETE && glGetError() == GL_NO_ERROR ) {
++				g2.sceneFbo = sFbo;
++				g2.sceneColorTex = cTex;
++				g2.sceneDepthTex = dTex;
++				g2.sceneDepthCopyFbo = copyFbo;
++				g2.sceneDepthCopyTex = copyTex;
++				g2.sceneColorFormat = colorCands[cc].internalFmt;
++				g2.sceneColorSrcFormat = colorCands[cc].srcFmt;
++				g2.sceneColorType = colorCands[cc].texType;
++				g2.isHdrFbo = colorCands[cc].isHdr;
++				g2.sceneWantHdr = wantHdr;
++				g2.sceneDepthFormat = depthCandidates[dc].internalFmt;
++				g2.sceneDepthType = depthCandidates[dc].texType;
++				g2.sceneW = width;
++				g2.sceneH = height;
++				return 1;
++			}
++			glDeleteFramebuffers( 1, &sFbo );
++			glDeleteFramebuffers( 1, &copyFbo );
++			glDeleteTextures( 1, &cTex );
++			glDeleteTextures( 1, &dTex );
++			glDeleteTextures( 1, &copyTex );
 +		}
-+
-+		glActiveTexture( GL_TEXTURE6 );
-+		/* SDR GL_RGBA8 color texture (exact 1:1 7A/7B brightness, no HDR/sRGB shift) */
-+		glBindTexture( GL_TEXTURE_2D, cTex );
-+		glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-+
-+		/* Main scene depth texture + EXACT matching internal format read-only copy texture */
-+		glBindTexture( GL_TEXTURE_2D, dTex );
-+		glTexImage2D( GL_TEXTURE_2D, 0, (GLint)depthCandidates[c].internalFmt, width, height, 0,
-+		              GL_DEPTH_COMPONENT, depthCandidates[c].texType, NULL );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-+
-+		glBindTexture( GL_TEXTURE_2D, copyTex );
-+		glTexImage2D( GL_TEXTURE_2D, 0, (GLint)depthCandidates[c].internalFmt, width, height, 0,
-+		              GL_DEPTH_COMPONENT, depthCandidates[c].texType, NULL );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
-+		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
-+		glBindTexture( GL_TEXTURE_2D, 0 );
-+		g2.boundSceneDepthTex = 0;
-+		glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
-+
-+		glBindFramebuffer( GL_FRAMEBUFFER, sFbo );
-+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, cTex, 0 );
-+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, dTex, 0 );
-+		st1 = glCheckFramebufferStatus( GL_FRAMEBUFFER );
-+
-+		glBindFramebuffer( GL_FRAMEBUFFER, copyFbo );
-+		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_TEXTURE_2D, copyTex, 0 );
-+		if ( g2.pfnDrawBuffers ) {
-+			GLenum noneBuf = GL_NONE;
-+			g2.pfnDrawBuffers( 1, &noneBuf );
-+		}
-+		st2 = glCheckFramebufferStatus( GL_FRAMEBUFFER );
-+		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
-+
-+		if ( st1 == GL_FRAMEBUFFER_COMPLETE && st2 == GL_FRAMEBUFFER_COMPLETE && glGetError() == GL_NO_ERROR ) {
-+			g2.sceneFbo = sFbo;
-+			g2.sceneColorTex = cTex;
-+			g2.sceneDepthTex = dTex;
-+			g2.sceneDepthCopyFbo = copyFbo;
-+			g2.sceneDepthCopyTex = copyTex;
-+			g2.sceneDepthFormat = depthCandidates[c].internalFmt;
-+			g2.sceneDepthType = depthCandidates[c].texType;
-+			g2.sceneW = width;
-+			g2.sceneH = height;
-+			return 1;
-+		}
-+		glDeleteFramebuffers( 1, &sFbo );
-+		glDeleteFramebuffers( 1, &copyFbo );
-+		glDeleteTextures( 1, &cTex );
-+		glDeleteTextures( 1, &dTex );
-+		glDeleteTextures( 1, &copyTex );
 +	}
 +
 +	g2.sceneFailed = 1;
 +	g2.sceneSupported = 0;
-+	GLES2_Log( "Arbede soft particles: Scene FBO unsupported, falling back to FBO 0\n" );
++	GLES2_Log( "Arbede post-processing: Scene FBO unsupported, falling back to FBO 0\n" );
 +	return 0;
 +}
 +
-+int GLES2_SceneFBO_Begin( int width, int height, int clearColor, GLfloat zNear, GLfloat zFar ) {
++int GLES2_SceneFBO_Begin( int width, int height, int clearColor, int wantHdr,
++                          GLfloat zNear, GLfloat zFar, const GLfloat *projMat ) {
 +	if ( !g2.initialized ) {
 +		GLES2_Init();
 +	}
-+	if ( !GLES2_EnsureSceneFBO( width, height ) ) {
++	if ( !GLES2_EnsureSceneFBO( width, height, wantHdr ) ) {
 +		g2.sceneActive = 0;
 +		g2.sceneDepthReady = 0;
 +		return 0;
@@ -6738,6 +7681,13 @@ index 0000000..a156537
 +	if ( zFar < zNear + 64.0f ) zFar = zNear + 64.0f;
 +	g2.sceneZNear = zNear;
 +	g2.sceneZFar = zFar;
++	if ( projMat && fabsf( projMat[0] ) > 0.001f && fabsf( projMat[5] ) > 0.001f ) {
++		g2.sceneInvProjX = 1.0f / fabsf( projMat[0] );
++		g2.sceneInvProjY = 1.0f / fabsf( projMat[5] );
++	} else {
++		g2.sceneInvProjX = (GLfloat)width / (GLfloat)( height > 0 ? height : 1 );
++		g2.sceneInvProjY = 1.0f;
++	}
 +	g2.sceneActive = 1;
 +	g2.sceneDepthReady = 0;
 +
@@ -6801,6 +7751,392 @@ index 0000000..a156537
 +	return ( g2.sceneActive && g2.sceneDepthReady && g2.sceneDepthCopyTex != 0 ) ? 1 : 0;
 +}
 +
++int GLES2_SceneFBO_IsHDR( void ) {
++	return g2.isHdrFbo;
++}
++
++GLenum GLES2_SceneFBO_ColorFormat( void ) {
++	return g2.sceneColorFormat;
++}
++
++static int GLES2_EnsureSSAOFBOs( int sceneW, int sceneH ) {
++	static const struct {
++		GLenum internalFmt;
++		GLenum srcFmt;
++	} fmts[2] = {
++		{ GL_R8, GL_RED },
++		{ GL_RGBA8, GL_RGBA }
++	};
++	int halfW = ( sceneW / 2 > 1 ) ? ( sceneW / 2 ) : 1;
++	int halfH = ( sceneH / 2 > 1 ) ? ( sceneH / 2 ) : 1;
++	int f, i;
++
++	if ( g2.ssaoFailed || !g2.sceneSupported ) {
++		return 0;
++	}
++	if ( g2.ssaoFbo[0] && g2.ssaoFbo[1] && g2.ssaoW == halfW && g2.ssaoH == halfH ) {
++		return 1;
++	}
++	GLES2_DestroySSAOFBOs();
++
++	for ( f = 0; f < 2; f++ ) {
++		GLuint fbos[2] = { 0, 0 };
++		GLuint texs[2] = { 0, 0 };
++		int ok = 1;
++
++		while ( glGetError() != GL_NO_ERROR ) {}
++		glGenFramebuffers( 2, fbos );
++		glGenTextures( 2, texs );
++		glActiveTexture( GL_TEXTURE0 );
++		for ( i = 0; i < 2; i++ ) {
++			if ( !fbos[i] || !texs[i] ) {
++				ok = 0;
++				break;
++			}
++			glBindTexture( GL_TEXTURE_2D, texs[i] );
++			glTexImage2D( GL_TEXTURE_2D, 0, (GLint)fmts[f].internalFmt, halfW, halfH, 0,
++			              fmts[f].srcFmt, GL_UNSIGNED_BYTE, NULL );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++			glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++			glBindFramebuffer( GL_FRAMEBUFFER, fbos[i] );
++			glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texs[i], 0 );
++			if ( glCheckFramebufferStatus( GL_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE ) {
++				ok = 0;
++				break;
++			}
++		}
++		glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneActive ? g2.sceneFbo : 0 );
++		glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++
++		if ( ok && glGetError() == GL_NO_ERROR ) {
++			g2.ssaoFbo[0] = fbos[0]; g2.ssaoFbo[1] = fbos[1];
++			g2.ssaoTex[0] = texs[0]; g2.ssaoTex[1] = texs[1];
++			g2.ssaoW = halfW;
++			g2.ssaoH = halfH;
++			return 1;
++		}
++		if ( fbos[0] || fbos[1] ) glDeleteFramebuffers( 2, fbos );
++		if ( texs[0] || texs[1] ) glDeleteTextures( 2, texs );
++	}
++
++	g2.ssaoFailed = 1;
++	return 0;
++}
++
++void GLES2_SceneFBO_ApplySSAO( int ssaoQuality ) {
++	gles2SsaoRawProgram_t *rawProg;
++	gles2SsaoBlurProgram_t *blurProg;
++	gles2SsaoApplyProgram_t *applyProg;
++	GLboolean prevScissor, prevBlend, prevDepth, prevCull, prevDepthMask;
++	GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
++	GLint prevViewport[4] = { 0, 0, 1, 1 };
++	GLint prevScissorBox[4] = { 0, 0, 1, 1 };
++	GLfloat texelSize[2], depthParams[4], projParams[2], blurDir[2];
++
++	if ( ssaoQuality <= 0 || !g2.sceneActive || !g2.sceneDepthReady || !g2.sceneDepthCopyTex || !g2.fsQuadVbo ) {
++		return;
++	}
++	if ( !GLES2_EnsureSSAOFBOs( g2.sceneW, g2.sceneH ) ) {
++		return;
++	}
++	rawProg = GLES2_GetSsaoRawProgram( ssaoQuality >= 2 ? 1 : 0 );
++	blurProg = GLES2_GetSsaoBlurProgram();
++	applyProg = GLES2_GetSsaoApplyProgram();
++	if ( !rawProg || !rawProg->program || !blurProg || !blurProg->program || !applyProg || !applyProg->program ) {
++		return;
++	}
++
++	prevScissor = glIsEnabled( GL_SCISSOR_TEST );
++	prevBlend = glIsEnabled( GL_BLEND );
++	prevDepth = glIsEnabled( GL_DEPTH_TEST );
++	prevCull = glIsEnabled( GL_CULL_FACE );
++	glGetBooleanv( GL_COLOR_WRITEMASK, prevColorMask );
++	glGetBooleanv( GL_DEPTH_WRITEMASK, &prevDepthMask );
++	glGetIntegerv( GL_VIEWPORT, prevViewport );
++	glGetIntegerv( GL_SCISSOR_BOX, prevScissorBox );
++
++	glDisable( GL_SCISSOR_TEST );
++	glDisable( GL_DEPTH_TEST );
++	glDisable( GL_CULL_FACE );
++	glDisable( GL_BLEND );
++	glDepthMask( GL_FALSE );
++	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
++
++	/* Bind read-only opaque depth copy on TMU 6 */
++	glActiveTexture( GL_TEXTURE6 );
++	glBindTexture( GL_TEXTURE_2D, g2.sceneDepthCopyTex );
++	g2.boundSceneDepthTex = g2.sceneDepthCopyTex;
++
++	/* Pass 1: Half-Res SSAO Raw -> ssaoFbo[0] */
++	glBindFramebuffer( GL_FRAMEBUFFER, g2.ssaoFbo[0] );
++	glViewport( 0, 0, g2.ssaoW, g2.ssaoH );
++	glUseProgram( rawProg->program );
++	g2.currentProgram = rawProg->program;
++	texelSize[0] = 1.0f / (GLfloat)g2.ssaoW;
++	texelSize[1] = 1.0f / (GLfloat)g2.ssaoH;
++	depthParams[0] = g2.sceneZNear;
++	depthParams[1] = g2.sceneZFar;
++	depthParams[2] = 26.0f;
++	depthParams[3] = 1.4f;
++	projParams[0] = g2.sceneInvProjX;
++	projParams[1] = g2.sceneInvProjY;
++	if ( rawProg->uTexelSize >= 0 ) glUniform2fv( rawProg->uTexelSize, 1, texelSize );
++	if ( rawProg->uDepthParams >= 0 ) glUniform4fv( rawProg->uDepthParams, 1, depthParams );
++	if ( rawProg->uProjParams >= 0 ) glUniform2fv( rawProg->uProjParams, 1, projParams );
++	GLES2_DrawFullscreenTriangle();
++
++	/* Pass 2: Horizontal edge-preserving bilateral blur ssaoTex[0] -> ssaoFbo[1] */
++	glBindFramebuffer( GL_FRAMEBUFFER, g2.ssaoFbo[1] );
++	glUseProgram( blurProg->program );
++	g2.currentProgram = blurProg->program;
++	glActiveTexture( GL_TEXTURE0 );
++	glBindTexture( GL_TEXTURE_2D, g2.ssaoTex[0] );
++	blurDir[0] = 1.0f; blurDir[1] = 0.0f;
++	if ( blurProg->uTexelSize >= 0 ) glUniform2fv( blurProg->uTexelSize, 1, texelSize );
++	if ( blurProg->uBlurDir >= 0 ) glUniform2fv( blurProg->uBlurDir, 1, blurDir );
++	if ( blurProg->uDepthParams >= 0 ) glUniform2fv( blurProg->uDepthParams, 1, depthParams );
++	GLES2_DrawFullscreenTriangle();
++
++	/* Pass 3: Vertical edge-preserving bilateral blur ssaoTex[1] -> ssaoFbo[0] */
++	glBindFramebuffer( GL_FRAMEBUFFER, g2.ssaoFbo[0] );
++	glBindTexture( GL_TEXTURE_2D, g2.ssaoTex[1] );
++	blurDir[0] = 0.0f; blurDir[1] = 1.0f;
++	if ( blurProg->uBlurDir >= 0 ) glUniform2fv( blurProg->uBlurDir, 1, blurDir );
++	GLES2_DrawFullscreenTriangle();
++
++	if ( g2.pfnInvalidateFramebuffer ) {
++		GLenum colAtt = GL_COLOR_ATTACHMENT0;
++		glBindFramebuffer( GL_FRAMEBUFFER, g2.ssaoFbo[1] );
++		g2.pfnInvalidateFramebuffer( GL_FRAMEBUFFER, 1, &colAtt );
++	}
++
++	/* Pass 4: Multiply blurred SSAO onto Scene FBO BEFORE transparents/particles */
++	glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneFbo );
++	glViewport( 0, 0, g2.sceneW, g2.sceneH );
++	glEnable( GL_BLEND );
++	glBlendFunc( GL_DST_COLOR, GL_ZERO );
++	glUseProgram( applyProg->program );
++	g2.currentProgram = applyProg->program;
++	glActiveTexture( GL_TEXTURE0 );
++	glBindTexture( GL_TEXTURE_2D, g2.ssaoTex[0] );
++	if ( applyProg->uSsaoStrength >= 0 ) {
++		glUniform1f( applyProg->uSsaoStrength, ssaoQuality >= 2 ? 0.78f : 0.70f );
++	}
++	GLES2_DrawFullscreenTriangle();
++
++	if ( g2.pfnInvalidateFramebuffer ) {
++		GLenum colAtt = GL_COLOR_ATTACHMENT0;
++		glBindFramebuffer( GL_FRAMEBUFFER, g2.ssaoFbo[0] );
++		g2.pfnInvalidateFramebuffer( GL_FRAMEBUFFER, 1, &colAtt );
++		glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneFbo );
++	}
++
++	/* Restore exact GL state cleanly for transparent/particle pass */
++	glViewport( prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3] );
++	glScissor( prevScissorBox[0], prevScissorBox[1], prevScissorBox[2], prevScissorBox[3] );
++	glColorMask( prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3] );
++	glDepthMask( prevDepthMask );
++	glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
++	if ( prevScissor ) glEnable( GL_SCISSOR_TEST ); else glDisable( GL_SCISSOR_TEST );
++	if ( prevBlend ) glEnable( GL_BLEND ); else glDisable( GL_BLEND );
++	if ( prevDepth ) glEnable( GL_DEPTH_TEST ); else glDisable( GL_DEPTH_TEST );
++	if ( prevCull ) glEnable( GL_CULL_FACE ); else glDisable( GL_CULL_FACE );
++	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++}
++
++static int GLES2_EnsureBloomFBOs( int sceneW, int sceneH, int ultraMode ) {
++	int wantMips = ultraMode ? 5 : 4;
++	int i, w = sceneW, h = sceneH, count = 0;
++	GLenum intFmt = g2.sceneColorFormat ? g2.sceneColorFormat : GL_RGBA8;
++	GLenum srcFmt = g2.sceneColorSrcFormat ? g2.sceneColorSrcFormat : GL_RGBA;
++	GLenum texTyp = g2.sceneColorType ? g2.sceneColorType : GL_UNSIGNED_BYTE;
++
++	if ( g2.bloomFailed || !g2.sceneSupported ) {
++		return 0;
++	}
++	if ( wantMips > GLES2_BLOOM_MAX_MIPS ) wantMips = GLES2_BLOOM_MAX_MIPS;
++	if ( g2.bloomMipCount > 0 && g2.bloomSrcW == sceneW && g2.bloomSrcH == sceneH &&
++	     g2.bloomColorFormat == intFmt && g2.bloomMipCount == wantMips ) {
++		return 1;
++	}
++	GLES2_DestroyBloomFBOs();
++
++	while ( glGetError() != GL_NO_ERROR ) {}
++	glActiveTexture( GL_TEXTURE0 );
++	for ( i = 0; i < wantMips; i++ ) {
++		GLuint fbo = 0, tex = 0;
++		w = ( w / 2 > 1 ) ? ( w / 2 ) : 1;
++		h = ( h / 2 > 1 ) ? ( h / 2 ) : 1;
++		glGenFramebuffers( 1, &fbo );
++		glGenTextures( 1, &tex );
++		if ( !fbo || !tex ) {
++			if ( fbo ) glDeleteFramebuffers( 1, &fbo );
++			if ( tex ) glDeleteTextures( 1, &tex );
++			break;
++		}
++		glBindTexture( GL_TEXTURE_2D, tex );
++		glTexImage2D( GL_TEXTURE_2D, 0, (GLint)intFmt, w, h, 0, srcFmt, texTyp, NULL );
++		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++		glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++		glBindFramebuffer( GL_FRAMEBUFFER, fbo );
++		glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0 );
++		if ( glCheckFramebufferStatus( GL_FRAMEBUFFER ) != GL_FRAMEBUFFER_COMPLETE ) {
++			glDeleteFramebuffers( 1, &fbo );
++			glDeleteTextures( 1, &tex );
++			break;
++		}
++		g2.bloomFbo[count] = fbo;
++		g2.bloomTex[count] = tex;
++		g2.bloomW[count] = w;
++		g2.bloomH[count] = h;
++		count++;
++	}
++	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++
++	if ( count < 2 || glGetError() != GL_NO_ERROR ) {
++		GLES2_DestroyBloomFBOs();
++		g2.bloomFailed = 1;
++		return 0;
++	}
++	g2.bloomMipCount = count;
++	g2.bloomSrcW = sceneW;
++	g2.bloomSrcH = sceneH;
++	g2.bloomColorFormat = intFmt;
++	return 1;
++}
++
++static int GLES2_EnsureLdrFBO( int sceneW, int sceneH ) {
++	GLuint fbo = 0, tex = 0;
++	GLenum st;
++
++	if ( g2.ldrFailed || !g2.sceneSupported ) {
++		return 0;
++	}
++	if ( g2.ldrFbo && g2.ldrTex && g2.ldrW == sceneW && g2.ldrH == sceneH ) {
++		return 1;
++	}
++	GLES2_DestroyLdrFBO();
++
++	while ( glGetError() != GL_NO_ERROR ) {}
++	glGenFramebuffers( 1, &fbo );
++	glGenTextures( 1, &tex );
++	if ( !fbo || !tex ) {
++		if ( fbo ) glDeleteFramebuffers( 1, &fbo );
++		if ( tex ) glDeleteTextures( 1, &tex );
++		g2.ldrFailed = 1;
++		return 0;
++	}
++	glActiveTexture( GL_TEXTURE0 );
++	glBindTexture( GL_TEXTURE_2D, tex );
++	glTexImage2D( GL_TEXTURE_2D, 0, GL_RGBA8, sceneW, sceneH, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE );
++	glTexParameteri( GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE );
++
++	glBindFramebuffer( GL_FRAMEBUFFER, fbo );
++	glFramebufferTexture2D( GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0 );
++	st = glCheckFramebufferStatus( GL_FRAMEBUFFER );
++	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++
++	if ( st != GL_FRAMEBUFFER_COMPLETE || glGetError() != GL_NO_ERROR ) {
++		glDeleteFramebuffers( 1, &fbo );
++		glDeleteTextures( 1, &tex );
++		g2.ldrFailed = 1;
++		return 0;
++	}
++	g2.ldrFbo = fbo;
++	g2.ldrTex = tex;
++	g2.ldrW = sceneW;
++	g2.ldrH = sceneH;
++	return 1;
++}
++
++static int GLES2_RunBloomPyramid( int ultraMode, GLfloat bloomThreshold ) {
++	gles2BloomPreProgram_t *preProg;
++	gles2TexelProgram_t *downProg, *upProg;
++	GLfloat texel[2], params[4];
++	GLfloat effThr;
++	int i;
++
++	if ( !GLES2_EnsureBloomFBOs( g2.sceneW, g2.sceneH, ultraMode ) ) {
++		return 0;
++	}
++	preProg = GLES2_GetBloomPreProgram();
++	downProg = GLES2_GetBloomDownProgram();
++	upProg = GLES2_GetBloomUpProgram();
++	if ( !preProg || !preProg->program || !downProg || !downProg->program || !upProg || !upProg->program ) {
++		return 0;
++	}
++
++	/* Adaptive HDR vs RGBA8 fallback threshold */
++	effThr = bloomThreshold;
++	if ( effThr < 0.1f ) effThr = 0.1f;
++	if ( !g2.isHdrFbo && effThr > 0.85f ) {
++		effThr = 0.85f;
++	}
++
++	/* Prefilter + Karis average (sceneColorTex -> bloomFbo[0]) */
++	glDisable( GL_BLEND );
++	glBindFramebuffer( GL_FRAMEBUFFER, g2.bloomFbo[0] );
++	glViewport( 0, 0, g2.bloomW[0], g2.bloomH[0] );
++	glActiveTexture( GL_TEXTURE0 );
++	glBindTexture( GL_TEXTURE_2D, g2.sceneColorTex );
++	if ( g2.sceneDepthCopyTex ) {
++		glActiveTexture( GL_TEXTURE6 );
++		glBindTexture( GL_TEXTURE_2D, g2.sceneDepthCopyTex );
++		g2.boundSceneDepthTex = g2.sceneDepthCopyTex;
++		glActiveTexture( GL_TEXTURE0 );
++	}
++	glUseProgram( preProg->program );
++	g2.currentProgram = preProg->program;
++	texel[0] = 1.0f / (GLfloat)g2.sceneW;
++	texel[1] = 1.0f / (GLfloat)g2.sceneH;
++	params[0] = effThr;
++	params[1] = effThr * 0.5f;
++	params[2] = 0.35f;
++	params[3] = g2.sceneDepthCopyTex ? 1.0f : 0.0f;
++	if ( preProg->uTexelSize >= 0 ) glUniform2fv( preProg->uTexelSize, 1, texel );
++	if ( preProg->uBloomParams >= 0 ) glUniform4fv( preProg->uBloomParams, 1, params );
++	GLES2_DrawFullscreenTriangle();
++
++	/* Dual-Kawase downsample chain (0 -> 1 -> ... -> N-1) */
++	glUseProgram( downProg->program );
++	g2.currentProgram = downProg->program;
++	for ( i = 1; i < g2.bloomMipCount; i++ ) {
++		glBindFramebuffer( GL_FRAMEBUFFER, g2.bloomFbo[i] );
++		glViewport( 0, 0, g2.bloomW[i], g2.bloomH[i] );
++		glBindTexture( GL_TEXTURE_2D, g2.bloomTex[i - 1] );
++		texel[0] = 1.0f / (GLfloat)g2.bloomW[i - 1];
++		texel[1] = 1.0f / (GLfloat)g2.bloomH[i - 1];
++		if ( downProg->uTexelSize >= 0 ) glUniform2fv( downProg->uTexelSize, 1, texel );
++		GLES2_DrawFullscreenTriangle();
++	}
++
++	/* Additive Dual-Kawase tent upsample chain (N-1 -> ... -> 0) */
++	glEnable( GL_BLEND );
++	glBlendFunc( GL_ONE, GL_ONE );
++	glUseProgram( upProg->program );
++	g2.currentProgram = upProg->program;
++	for ( i = g2.bloomMipCount - 1; i > 0; i-- ) {
++		glBindFramebuffer( GL_FRAMEBUFFER, g2.bloomFbo[i - 1] );
++		glViewport( 0, 0, g2.bloomW[i - 1], g2.bloomH[i - 1] );
++		glBindTexture( GL_TEXTURE_2D, g2.bloomTex[i] );
++		texel[0] = 1.0f / (GLfloat)g2.bloomW[i];
++		texel[1] = 1.0f / (GLfloat)g2.bloomH[i];
++		if ( upProg->uTexelSize >= 0 ) glUniform2fv( upProg->uTexelSize, 1, texel );
++		GLES2_DrawFullscreenTriangle();
++	}
++	glDisable( GL_BLEND );
++	return 1;
++}
++
 +void GLES2_SceneFBO_PauseForPortal( void ) {
 +	if ( !g2.sceneActive ) {
 +		return;
@@ -6810,24 +8146,22 @@ index 0000000..a156537
 +	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 +}
 +
-+void GLES2_SceneFBO_EndAndBlit( int dstX, int dstY, int dstW, int dstH ) {
-+	static const gles2Vert_t quadVerts[4] = {
-+		{ { -1.0f, -1.0f, 0.0f }, { 0.0f, 0.0f }, { 0.0f, 0.0f }, { 255, 255, 255, 255 }, { 0, 0, 127, 0 } },
-+		{ {  1.0f, -1.0f, 0.0f }, { 1.0f, 0.0f }, { 1.0f, 0.0f }, { 255, 255, 255, 255 }, { 0, 0, 127, 0 } },
-+		{ {  1.0f,  1.0f, 0.0f }, { 1.0f, 1.0f }, { 1.0f, 1.0f }, { 255, 255, 255, 255 }, { 0, 0, 127, 0 } },
-+		{ { -1.0f,  1.0f, 0.0f }, { 0.0f, 1.0f }, { 0.0f, 1.0f }, { 255, 255, 255, 255 }, { 0, 0, 127, 0 } }
-+	};
-+	static const GLushort quadIdx[6] = { 0, 1, 2, 0, 2, 3 };
-+	gles2SceneBlitProgram_t *prog;
++void GLES2_SceneFBO_EndAndPostProcess( int dstX, int dstY, int dstW, int dstH,
++                                       const gles2PostParams_t *post ) {
 +	GLboolean prevScissor, prevBlend, prevDepth, prevCull, prevDepthMask;
 +	GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
-+	size_t baseOff, idxByteOff;
++	int doBloom = ( post && post->bloomEnabled ) ? 1 : 0;
++	int doToneMap = ( post && post->toneMapEnabled ) ? 1 : 0;
++	int doFxaa = ( post && post->fxaaEnabled ) ? 1 : 0;
++	int bloomReady = 0;
++	int useLdrForFxaa = 0;
++	int i;
 +
 +	if ( !g2.sceneActive ) {
 +		return;
 +	}
 +
-+	/* Discard unused scene depth attachment on TBDR GPUs before unbinding sceneFbo */
++	/* Discard unused scene depth attachment on TBDR GPUs before post-processing */
 +	if ( g2.pfnInvalidateFramebuffer ) {
 +		GLenum depthAtt = GL_DEPTH_ATTACHMENT;
 +		glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneFbo );
@@ -6836,13 +8170,9 @@ index 0000000..a156537
 +
 +	g2.sceneActive = 0;
 +	g2.sceneDepthReady = 0;
-+	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 +
-+	if ( !g2.sceneColorTex || dstW <= 0 || dstH <= 0 ) {
-+		return;
-+	}
-+	prog = GLES2_GetSceneBlitProgram();
-+	if ( !prog || !prog->program ) {
++	if ( !g2.sceneColorTex || !g2.fsQuadVbo || dstW <= 0 || dstH <= 0 ) {
++		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 +		return;
 +	}
 +
@@ -6853,8 +8183,6 @@ index 0000000..a156537
 +	glGetBooleanv( GL_COLOR_WRITEMASK, prevColorMask );
 +	glGetBooleanv( GL_DEPTH_WRITEMASK, &prevDepthMask );
 +
-+	glViewport( dstX, dstY, dstW, dstH );
-+	glScissor( dstX, dstY, dstW, dstH );
 +	glDisable( GL_SCISSOR_TEST );
 +	glDisable( GL_BLEND );
 +	glDisable( GL_DEPTH_TEST );
@@ -6862,34 +8190,123 @@ index 0000000..a156537
 +	glDepthMask( GL_FALSE );
 +	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
 +
-+	glActiveTexture( GL_TEXTURE0 );
-+	glBindTexture( GL_TEXTURE_2D, g2.sceneColorTex );
++	if ( !doBloom && !doToneMap && !doFxaa ) {
++		/* Pure 1:1 passthrough (e.g. soft particles only) directly to FBO 0 */
++		gles2SceneBlitProgram_t *blitProg = GLES2_GetSceneBlitProgram();
++		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++		glViewport( dstX, dstY, dstW, dstH );
++		glScissor( dstX, dstY, dstW, dstH );
++		if ( blitProg && blitProg->program ) {
++			glActiveTexture( GL_TEXTURE0 );
++			glBindTexture( GL_TEXTURE_2D, g2.sceneColorTex );
++			glUseProgram( blitProg->program );
++			g2.currentProgram = blitProg->program;
++			GLES2_DrawFullscreenTriangle();
++		}
++	} else {
++		gles2CompositeProgram_t *compProg = GLES2_GetCompositeProgram();
++		gles2TexelProgram_t *fxaaProg = doFxaa ? GLES2_GetFxaaProgram() : NULL;
++		GLfloat postParams[4];
 +
-+	glUseProgram( prog->program );
-+	g2.currentProgram = prog->program;
++		if ( doBloom ) {
++			bloomReady = GLES2_RunBloomPyramid( post->bloomUltra, post->bloomThreshold );
++		}
++		if ( doFxaa && fxaaProg && fxaaProg->program && GLES2_EnsureLdrFBO( g2.sceneW, g2.sceneH ) ) {
++			useLdrForFxaa = 1;
++		}
 +
-+	baseOff = GLES2_RingUploadVerts( quadVerts, 4 );
-+	GLES2_SetAttribArray( GLES2_ATTR_POS, 1 );
-+	glVertexAttribPointer( GLES2_ATTR_POS, 3, GL_FLOAT, GL_FALSE,
-+	                       sizeof( gles2Vert_t ), (const void *)(uintptr_t)( baseOff + offsetof( gles2Vert_t, xyz ) ) );
-+	GLES2_SetAttribArray( GLES2_ATTR_COLOR, 0 );
-+	GLES2_SetAttribArray( GLES2_ATTR_TEX0, 1 );
-+	glVertexAttribPointer( GLES2_ATTR_TEX0, 2, GL_FLOAT, GL_FALSE,
-+	                       sizeof( gles2Vert_t ), (const void *)(uintptr_t)( baseOff + offsetof( gles2Vert_t, st0 ) ) );
-+	GLES2_SetAttribArray( GLES2_ATTR_TEX1, 0 );
-+	GLES2_SetAttribArray( GLES2_ATTR_NORMAL, 0 );
++		/* Pass 1: Composite + Filmic Tone Mapping + Micro-Dithering (+ Luma in .a) */
++		if ( useLdrForFxaa ) {
++			glBindFramebuffer( GL_FRAMEBUFFER, g2.ldrFbo );
++			glViewport( 0, 0, g2.ldrW, g2.ldrH );
++		} else {
++			glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++			glViewport( dstX, dstY, dstW, dstH );
++			glScissor( dstX, dstY, dstW, dstH );
++		}
++		if ( compProg && compProg->program ) {
++			glActiveTexture( GL_TEXTURE0 );
++			glBindTexture( GL_TEXTURE_2D, g2.sceneColorTex );
++			glActiveTexture( GL_TEXTURE1 );
++			glBindTexture( GL_TEXTURE_2D, bloomReady ? g2.bloomTex[0] : g2.sceneColorTex );
++			glActiveTexture( GL_TEXTURE0 );
++			glUseProgram( compProg->program );
++			g2.currentProgram = compProg->program;
++			postParams[0] = bloomReady ? 1.0f : 0.0f;
++			postParams[1] = post->bloomIntensity;
++			postParams[2] = post->exposure > 0.05f ? post->exposure : 1.0f;
++			postParams[3] = doToneMap ? 1.0f : 0.0f;
++			if ( compProg->uPostParams >= 0 ) glUniform4fv( compProg->uPostParams, 1, postParams );
++			GLES2_DrawFullscreenTriangle();
++		}
 +
-+	idxByteOff = GLES2_RingUploadIndices( quadIdx, 6 );
-+	glDrawElements( GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, (const void *)(uintptr_t)idxByteOff );
++		/* Discard intermediate bloom pyramid mips on TBDR GPUs */
++		if ( bloomReady && g2.pfnInvalidateFramebuffer ) {
++			GLenum colAtt = GL_COLOR_ATTACHMENT0;
++			for ( i = 0; i < g2.bloomMipCount; i++ ) {
++				glBindFramebuffer( GL_FRAMEBUFFER, g2.bloomFbo[i] );
++				g2.pfnInvalidateFramebuffer( GL_FRAMEBUFFER, 1, &colAtt );
++			}
++		}
 +
-+	/* Restore exact GL state cleanly for 2D HUD */
++		/* Pass 2: FXAA 3.11 in perceptual LDR space (ldrFbo -> FBO 0) */
++		if ( useLdrForFxaa ) {
++			GLfloat texel[2];
++			glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++			glViewport( dstX, dstY, dstW, dstH );
++			glScissor( dstX, dstY, dstW, dstH );
++			glActiveTexture( GL_TEXTURE0 );
++			glBindTexture( GL_TEXTURE_2D, g2.ldrTex );
++			glUseProgram( fxaaProg->program );
++			g2.currentProgram = fxaaProg->program;
++			texel[0] = 1.0f / (GLfloat)g2.ldrW;
++			texel[1] = 1.0f / (GLfloat)g2.ldrH;
++			if ( fxaaProg->uTexelSize >= 0 ) glUniform2fv( fxaaProg->uTexelSize, 1, texel );
++			GLES2_DrawFullscreenTriangle();
++
++			if ( g2.pfnInvalidateFramebuffer ) {
++				GLenum colAtt = GL_COLOR_ATTACHMENT0;
++				glBindFramebuffer( GL_FRAMEBUFFER, g2.ldrFbo );
++				g2.pfnInvalidateFramebuffer( GL_FRAMEBUFFER, 1, &colAtt );
++				glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++			}
++		}
++	}
++
++	/* Restore exact GL state cleanly for sharp 2D HUD on FBO 0 */
++	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
++	glViewport( dstX, dstY, dstW, dstH );
++	glScissor( dstX, dstY, dstW, dstH );
 +	glColorMask( prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3] );
 +	glDepthMask( prevDepthMask );
++	glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
 +	if ( prevScissor ) glEnable( GL_SCISSOR_TEST );
 +	if ( prevBlend ) glEnable( GL_BLEND );
 +	if ( prevDepth ) glEnable( GL_DEPTH_TEST );
 +	if ( prevCull ) glEnable( GL_CULL_FACE );
 +	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
++}
++
++void GLES2_SceneFBO_EndAndBlit( int dstX, int dstY, int dstW, int dstH ) {
++	GLES2_SceneFBO_EndAndPostProcess( dstX, dstY, dstW, dstH, NULL );
++}
++
++void GLES2_ReleaseSceneFBO( void ) {
++	if ( g2.initialized ) {
++		GLES2_DestroySceneFBO();
++	}
++}
++
++void GLES2_ReleaseSSAOFBOs( void ) {
++	if ( g2.initialized ) {
++		GLES2_DestroySSAOFBOs();
++	}
++}
++
++void GLES2_ReleasePostProcessFBOs( void ) {
++	if ( g2.initialized ) {
++		GLES2_DestroyPostProcessFBOs();
++	}
 +}
 +
 +void GLES2_DrawSoftParticleElements( GLsizei numIndexes, const unsigned int *indexes,
@@ -7000,10 +8417,10 @@ index 0000000..a156537
 +#endif /* USE_GLES2 */
 diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
 new file mode 100644
-index 0000000..35efc06
+index 0000000..6521491
 --- /dev/null
 +++ b/code/renderer/tr_gles2.h
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,341 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -7159,6 +8576,27 @@ index 0000000..35efc06
 +#ifndef GL_FRAMEBUFFER_COMPLETE
 +#define GL_FRAMEBUFFER_COMPLETE             0x8CD5
 +#endif
++#ifndef GL_R11F_G11F_B10F
++#define GL_R11F_G11F_B10F                   0x8C3A
++#endif
++#ifndef GL_UNSIGNED_INT_10F_11F_11F_REV
++#define GL_UNSIGNED_INT_10F_11F_11F_REV     0x8C3B
++#endif
++#ifndef GL_RGBA16F
++#define GL_RGBA16F                          0x881A
++#endif
++#ifndef GL_HALF_FLOAT
++#define GL_HALF_FLOAT                       0x140B
++#endif
++#ifndef GL_R8
++#define GL_R8                               0x8229
++#endif
++#ifndef GL_RED
++#define GL_RED                              0x1903
++#endif
++#ifndef GL_DST_COLOR
++#define GL_DST_COLOR                        0x0306
++#endif
 +
 +/* Phase 7A per-pixel dynamic light cap (closest/strongest active lights) */
 +#define GLES2_MAX_DLIGHTS 8
@@ -7181,6 +8619,17 @@ index 0000000..35efc06
 +	GLfloat color[4];
 +	GLfloat eyeT;
 +} gles2FogParams_t;
++
++/* Phase 7D post-processing parameters for end-of-3D-scene pass */
++typedef struct {
++	int     bloomEnabled;
++	int     bloomUltra;
++	GLfloat bloomIntensity;
++	GLfloat bloomThreshold;
++	int     toneMapEnabled;
++	GLfloat exposure;
++	int     fxaaEnabled;
++} gles2PostParams_t;
 +
 +void GLES2_SetCacheDir( const char *dir );
 +void GLES2_Init( void );
@@ -7207,7 +8656,7 @@ index 0000000..35efc06
 +GLuint GLES2_GetNeutralAuxTexture( void );
 +GLuint GLES2_GetEnvCubemapTexture( void );
 +
-+/* Phase 7C dynamic MD3 shadow mapping, contact shadows, 7D-ready Scene FBO & soft particles */
++/* Phase 7C/7D dynamic MD3 shadows, contact shadows, HDR Scene FBO, soft particles & post-processing */
 +int    GLES2_Shadow_BeginPass( int resolution, const GLfloat lightVP[16],
 +                               const GLfloat lightDir[3], int pcfMode );
 +int    GLES2_MD3_DrawShadowSurface( const void *surfaceKey,
@@ -7221,15 +8670,25 @@ index 0000000..35efc06
 +int    GLES2_Shadow_IsActive( void );
 +int    GLES2_Shadow_IsSupported( void );
 +int    GLES2_Shadow_Resolution( void );
++void   GLES2_ReleaseShadowFBO( void );
 +void   GLES2_DrawContactShadowPolys( const gles2Vert_t *verts, int numVerts,
 +                                     const GLushort *indices, int numIndices,
 +                                     GLfloat opacityScale, GLfloat radiusScale );
-+int    GLES2_SceneFBO_Begin( int width, int height, int clearColor, GLfloat zNear, GLfloat zFar );
++int    GLES2_SceneFBO_Begin( int width, int height, int clearColor, int wantHdr,
++                             GLfloat zNear, GLfloat zFar, const GLfloat *projMat );
 +int    GLES2_SceneFBO_CopyDepth( void );
 +int    GLES2_SceneFBO_IsActive( void );
 +int    GLES2_SceneFBO_IsDepthReady( void );
++int    GLES2_SceneFBO_IsHDR( void );
++GLenum GLES2_SceneFBO_ColorFormat( void );
++void   GLES2_SceneFBO_ApplySSAO( int ssaoQuality );
 +void   GLES2_SceneFBO_PauseForPortal( void );
++void   GLES2_SceneFBO_EndAndPostProcess( int dstX, int dstY, int dstW, int dstH,
++                                         const gles2PostParams_t *post );
 +void   GLES2_SceneFBO_EndAndBlit( int dstX, int dstY, int dstW, int dstH );
++void   GLES2_ReleaseSceneFBO( void );
++void   GLES2_ReleaseSSAOFBOs( void );
++void   GLES2_ReleasePostProcessFBOs( void );
 +void   GLES2_DrawSoftParticleElements( GLsizei numIndexes, const unsigned int *indexes,
 +                                       GLsizei numVertexes,
 +                                       const float *xyz4, const float *st0,
@@ -7579,7 +9038,7 @@ index 8c0891f..e50298e 100644
  #	include <GLES/glext.h>
  typedef GLchar GLcharARB;
 diff --git a/code/renderer_oa/tr_backend.c b/code/renderer_oa/tr_backend.c
-index a3867f9..81e5818 100644
+index a3867f9..b08809b 100644
 --- a/code/renderer_oa/tr_backend.c
 +++ b/code/renderer_oa/tr_backend.c
 @@ -460,10 +460,18 @@ static void SetViewportAndScissor( void ) {
@@ -7605,7 +9064,7 @@ index a3867f9..81e5818 100644
  	Matrix4Copy(backEnd.viewParms.projectionMatrix, glState.currentProjectionMatrix);
  	Matrix4Multiply(glState.currentProjectionMatrix, glState.currentModelViewMatrix, glState.currentModelViewProjectionMatrix);
  }
-@@ -555,11 +563,1100 @@ void RB_BeginDrawingView (void) {
+@@ -555,11 +563,1102 @@ void RB_BeginDrawingView (void) {
  	} else {
  		qglDisable (GL_CLIP_PLANE0);
  	}
@@ -8233,6 +9692,8 @@ index a3867f9..81e5818 100644
 +	glState.currenttextures[1] = 0;
 +	glState.currenttmu = 0;
 +	glState.faceCulling = -1;
++	glState.glStateBits = ~GLS_DEFAULT;
++	GL_State( GLS_DEFAULT );
 +	qglActiveTextureARB( GL_TEXTURE0_ARB );
 +	qglClientActiveTextureARB( GL_TEXTURE0_ARB );
 +	GLES2_ResetFrameState();
@@ -8706,7 +10167,7 @@ index a3867f9..81e5818 100644
  /*
  ==================
  RB_RenderDrawSurfList
-@@ -575,10 +1672,56 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -575,10 +1674,66 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	drawSurf_t		*drawSurf;
  	int				oldSort;
  	float			originalTime;
@@ -8718,31 +10179,41 @@ index a3867f9..81e5818 100644
 +	qboolean		suppressLegacyShadows = ( ( r_arbedeShadows && r_arbedeShadows->integer > 0 ) ||
 +	                                          ( r_arbedeContactShadow && r_arbedeContactShadow->integer > 0 ) ) ? qtrue : qfalse;
 +	qboolean		wantContactShadows = qfalse;
++	int				ssaoMode = ( r_arbedeSSAO && r_arbedeSSAO->integer > 0 ) ? r_arbedeSSAO->integer : 0;
++	int				bloomOn  = ( r_arbedeBloom && r_arbedeBloom->integer > 0 ) ? 1 : 0;
++	int				toneOn   = ( r_arbedeToneMap && r_arbedeToneMap->integer > 0 ) ? 1 : 0;
++	int				fxaaOn   = ( r_arbedeFXAA && r_arbedeFXAA->integer > 0 ) ? 1 : 0;
++	int				softOn   = ( r_arbedeSoftParticles && r_arbedeSoftParticles->integer > 0 ) ? 1 : 0;
++	qboolean		wantSceneFbo = ( softOn || ssaoMode > 0 || bloomOn || toneOn || fxaaOn ) ? qtrue : qfalse;
++	int				wantHdr = ( bloomOn || toneOn ) ? 1 : 0;
 +#endif
  
  	// save original time for entity shader offsets
  	originalTime = backEnd.refdef.floatTime;
  
 +#ifdef USE_GLES2
-+	/* Phase 7C: dynamic MD3 shadow pass + SDR Scene FBO setup before main 3D view */
++	/* Phase 7C/7D: shadow pass + HDR Scene FBO ONLY on main 3D world view (skip RDF_NOWORLDMODEL & bypass on Hafif) */
 +	if ( !( backEnd.refdef.rdflags & RDF_NOWORLDMODEL ) ) {
 +		if ( backEnd.viewParms.isPortal ) {
 +			GLES2_Shadow_Disable();
-+			if ( r_arbedeSoftParticles && r_arbedeSoftParticles->integer && GLES2_IsGLES3() ) {
++			if ( wantSceneFbo && GLES2_IsGLES3() ) {
 +				portalSceneFbo = GLES2_SceneFBO_Begin( backEnd.viewParms.viewportWidth,
 +				                                       backEnd.viewParms.viewportHeight,
-+				                                       1,
++				                                       1, wantHdr,
 +				                                       r_znear->value,
-+				                                       backEnd.viewParms.zFar ) ? qtrue : qfalse;
++				                                       backEnd.viewParms.zFar,
++				                                       backEnd.viewParms.projectionMatrix ) ? qtrue : qfalse;
 +			}
 +		} else {
 +			RB_RenderShadowMapPass( drawSurfs, numDrawSurfs );
-+			if ( r_arbedeSoftParticles && r_arbedeSoftParticles->integer ) {
++			if ( wantSceneFbo ) {
 +				useSceneFbo = GLES2_SceneFBO_Begin( backEnd.viewParms.viewportWidth,
 +				                                    backEnd.viewParms.viewportHeight,
 +				                                    s_portalRenderedInSceneFbo ? 0 : 1,
++				                                    wantHdr,
 +				                                    r_znear->value,
-+				                                    backEnd.viewParms.zFar ) ? qtrue : qfalse;
++				                                    backEnd.viewParms.zFar,
++				                                    backEnd.viewParms.projectionMatrix ) ? qtrue : qfalse;
 +			}
 +			wantContactShadows = ( ( r_arbedeContactShadow && r_arbedeContactShadow->integer > 0 ) ||
 +			                       ( r_arbedeShadows && r_arbedeShadows->integer == 1 ) ||
@@ -8763,7 +10234,7 @@ index a3867f9..81e5818 100644
  	// clear the z buffer, set the modelview, etc
  	RB_BeginDrawingView ();
  
-@@ -598,18 +1741,71 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -598,18 +1753,74 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
  		if ( drawSurf->sort == oldSort ) {
  			// fast path, same as previous sort
@@ -8794,7 +10265,7 @@ index a3867f9..81e5818 100644
 +			continue;
 +		}
 +
-+		/* Exact opaque -> transparent transition: draw foot contact shadows & snapshot opaque depth */
++		/* Exact opaque -> transparent transition: foot contact shadows, depth snapshot & pre-transparent SSAO */
 +		if ( !opaqueBoundaryDone && shader->sort > SS_OPAQUE ) {
 +			opaqueBoundaryDone = qtrue;
 +			RB_FlushWorldVBOBatch();
@@ -8811,7 +10282,10 @@ index a3867f9..81e5818 100644
 +				RB_DrawContactShadows();
 +			}
 +			if ( useSceneFbo ) {
-+				GLES2_SceneFBO_CopyDepth();
++				if ( GLES2_SceneFBO_CopyDepth() && ssaoMode > 0 ) {
++					GLES2_SceneFBO_ApplySSAO( ssaoMode );
++					RB_SyncGLStateAfterFBO();
++				}
 +			}
 +			oldEntityNum = -1;
 +			oldFogNum = -1;
@@ -8835,7 +10309,7 @@ index a3867f9..81e5818 100644
  			if (oldShader != NULL) {
  				RB_EndSurface();
  			}
-@@ -623,6 +1819,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -623,6 +1834,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		// change the modelview matrix if needed
  		//
  		if ( entityNum != oldEntityNum ) {
@@ -8845,7 +10319,7 @@ index a3867f9..81e5818 100644
  			depthRange = isCrosshair = qfalse;
  
  			if ( entityNum != REFENTITYNUM_WORLD ) {
-@@ -658,6 +1857,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -658,6 +1872,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
  			}
  
@@ -8856,7 +10330,7 @@ index a3867f9..81e5818 100644
  			qglLoadMatrixf( backEnd.or.modelMatrix );
  
  			Matrix4Copy(backEnd.or.modelMatrix, glState.currentModelViewMatrix);
-@@ -724,12 +1927,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -724,12 +1942,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		}
  
  		// add the triangles for this surface
@@ -8881,20 +10355,28 @@ index a3867f9..81e5818 100644
  	if (oldShader != NULL) {
  		RB_EndSurface();
  	}
-@@ -742,6 +1957,12 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -742,6 +1972,20 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		qglDepthRange (0, 1);
  	}
  
 +#ifdef USE_GLES2
-+	if ( !opaqueBoundaryDone && wantContactShadows && s_csIndexCount > 0 ) {
-+		RB_DrawContactShadows();
++	if ( !opaqueBoundaryDone ) {
++		if ( wantContactShadows && s_csIndexCount > 0 ) {
++			RB_DrawContactShadows();
++		}
++		if ( useSceneFbo ) {
++			if ( GLES2_SceneFBO_CopyDepth() && ssaoMode > 0 ) {
++				GLES2_SceneFBO_ApplySSAO( ssaoMode );
++				RB_SyncGLStateAfterFBO();
++			}
++		}
 +	}
 +#endif
 +
  #if 0
  	RB_DrawSun();
  #endif
-@@ -750,6 +1971,19 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -750,6 +1994,28 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  
  	// add light flares on lights that aren't obscured
  	RB_RenderFlares();
@@ -8905,8 +10387,17 @@ index a3867f9..81e5818 100644
 +		s_portalRenderedInSceneFbo = qtrue;
 +		RB_SyncGLStateAfterFBO();
 +	} else if ( useSceneFbo ) {
-+		GLES2_SceneFBO_EndAndBlit( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
-+		                           backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
++		gles2PostParams_t post;
++		post.bloomEnabled = bloomOn;
++		post.bloomUltra = ( r_arbedeQuality && r_arbedeQuality->integer >= 3 ) ? 1 : 0;
++		post.bloomIntensity = r_arbedeBloomIntensity ? r_arbedeBloomIntensity->value : 0.28f;
++		post.bloomThreshold = r_arbedeBloomThreshold ? r_arbedeBloomThreshold->value : 1.0f;
++		post.toneMapEnabled = toneOn;
++		post.exposure = r_arbedeExposure ? r_arbedeExposure->value : 1.0f;
++		post.fxaaEnabled = fxaaOn;
++		GLES2_SceneFBO_EndAndPostProcess( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
++		                                  backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight,
++		                                  &post );
 +		s_portalRenderedInSceneFbo = qfalse;
 +		RB_SyncGLStateAfterFBO();
 +	}
@@ -8914,7 +10405,7 @@ index a3867f9..81e5818 100644
  }
  
  
-@@ -770,6 +2004,16 @@ RB_SetGL2D
+@@ -770,6 +2036,16 @@ RB_SetGL2D
  
  void	RB_SetGL2D (void) {
  	backEnd.projection2D = qtrue;
@@ -8931,7 +10422,7 @@ index a3867f9..81e5818 100644
  
  	// set 2D virtual screen size
  	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-@@ -876,6 +2120,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+@@ -876,6 +2152,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
  							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
  							0.5f / cols, ( rows - 0.5f ) / rows };
  	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
@@ -8939,7 +10430,7 @@ index a3867f9..81e5818 100644
  	qglEnableClientState (GL_VERTEX_ARRAY);
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
-@@ -1106,12 +2351,13 @@ void RB_ShowImages( void ) {
+@@ -1106,12 +2383,13 @@ void RB_ShowImages( void ) {
  		qglVertex2f( x, y + h );
  		qglEnd();
  		*/
@@ -8955,7 +10446,7 @@ index a3867f9..81e5818 100644
  		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
  	}
  
-@@ -1226,6 +2472,14 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1226,6 +2504,14 @@ const void	*RB_SwapBuffers( const void *data ) {
  	glState.texEnv[glState.currenttmu] = GL_MODULATE;
  	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
  	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
@@ -8991,7 +10482,7 @@ index 6b2be8e..dbbc321 100644
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
 diff --git a/code/renderer_oa/tr_image.c b/code/renderer_oa/tr_image.c
-index a0830ac..2ed881a 100644
+index a0830ac..6542f86 100644
 --- a/code/renderer_oa/tr_image.c
 +++ b/code/renderer_oa/tr_image.c
 @@ -27,12 +27,377 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -9474,7 +10965,7 @@ index a0830ac..2ed881a 100644
  	hash = generateHashValue(name);
  	image->next = hashTable[hash];
  	hashTable[hash] = image;
-@@ -1413,6 +1766,12 @@ void R_DeleteTextures( void ) {
+@@ -1413,12 +1766,21 @@ void R_DeleteTextures( void ) {
  
  	for ( i=0; i<tr.numImages ; i++ ) {
  		qglDeleteTextures( 1, &tr.images[i]->texnum );
@@ -9487,11 +10978,20 @@ index a0830ac..2ed881a 100644
  	}
  	Com_Memset( tr.images, 0, sizeof( tr.images ) );
  
+ 	tr.numImages = 0;
+ 
+ 	Com_Memset( glState.currenttextures, 0, sizeof( glState.currenttextures ) );
++#ifdef USE_GLES2
++	GLES2_ReleasePostProcessFBOs();
++#endif
+ 	if ( qglActiveTextureARB ) {
+ 		GL_SelectTexture( 1 );
+ 		qglBindTexture( GL_TEXTURE_2D, 0 );
 diff --git a/code/renderer_oa/tr_init.c b/code/renderer_oa/tr_init.c
-index 7b008dd..519198c 100644
+index 7b008dd..3a63dda 100644
 --- a/code/renderer_oa/tr_init.c
 +++ b/code/renderer_oa/tr_init.c
-@@ -165,6 +165,15 @@ cvar_t	*r_debugSort;
+@@ -165,6 +165,23 @@ cvar_t	*r_debugSort;
  cvar_t	*r_printShaders;
  cvar_t	*r_saveFontData;
  
@@ -9503,11 +11003,19 @@ index 7b008dd..519198c 100644
 +cvar_t	*r_arbedeShadows;
 +cvar_t	*r_arbedeContactShadow;
 +cvar_t	*r_arbedeSoftParticles;
++cvar_t	*r_arbedeQuality;
++cvar_t	*r_arbedeSSAO;
++cvar_t	*r_arbedeBloom;
++cvar_t	*r_arbedeBloomIntensity;
++cvar_t	*r_arbedeBloomThreshold;
++cvar_t	*r_arbedeToneMap;
++cvar_t	*r_arbedeExposure;
++cvar_t	*r_arbedeFXAA;
 +
  cvar_t	*r_marksOnTriangleMeshes;
  
  cvar_t	*r_aviMotionJpegQuality;
-@@ -218,6 +227,18 @@ static void InitOpenGL( void )
+@@ -218,6 +235,18 @@ static void InitOpenGL( void )
  		GLimp_Init();
  		GLimp_InitExtraExtensions();
  
@@ -9526,7 +11034,7 @@ index 7b008dd..519198c 100644
  		strcpy( renderer_buffer, glConfig.renderer_string );
  		Q_strlwr( renderer_buffer );
  
-@@ -268,12 +289,14 @@ void GL_CheckErrors( void ) {
+@@ -268,12 +297,14 @@ void GL_CheckErrors( void ) {
  		case GL_INVALID_OPERATION:
  			strcpy( s, "GL_INVALID_OPERATION" );
  			break;
@@ -9541,7 +11049,7 @@ index 7b008dd..519198c 100644
  		case GL_OUT_OF_MEMORY:
  			strcpy( s, "GL_OUT_OF_MEMORY" );
  			break;
-@@ -1003,6 +1026,9 @@ void GfxInfo_f( void )
+@@ -1003,6 +1034,9 @@ void GfxInfo_f( void )
  	if ( r_finish->integer ) {
  		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
  	}
@@ -9551,7 +11059,7 @@ index 7b008dd..519198c 100644
  }
  
  /*
-@@ -1087,7 +1113,23 @@ void R_Register( void )
+@@ -1087,7 +1121,40 @@ void R_Register( void )
  	r_dynamiclight = ri.Cvar_Get( "r_dynamiclight", "1", CVAR_ARCHIVE );
  	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
  	r_finish = ri.Cvar_Get ("r_finish", "0", CVAR_ARCHIVE);
@@ -9573,10 +11081,27 @@ index 7b008dd..519198c 100644
 +	ri.Cvar_CheckRange( r_arbedeContactShadow, 0, 1, qtrue );
 +	r_arbedeSoftParticles = ri.Cvar_Get( "r_arbedeSoftParticles", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeSoftParticles, 0, 1, qtrue );
++	r_arbedeQuality = ri.Cvar_Get( "r_arbedeQuality", "2", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeQuality, 0, 3, qtrue );
++	r_arbedeSSAO = ri.Cvar_Get( "r_arbedeSSAO", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeSSAO, 0, 2, qtrue );
++	r_arbedeBloom = ri.Cvar_Get( "r_arbedeBloom", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeBloom, 0, 1, qtrue );
++	r_arbedeBloomIntensity = ri.Cvar_Get( "r_arbedeBloomIntensity", "0.28", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeBloomIntensity, 0.0f, 1.5f, qfalse );
++	r_arbedeBloomThreshold = ri.Cvar_Get( "r_arbedeBloomThreshold", "1.0", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeBloomThreshold, 0.1f, 4.0f, qfalse );
++	r_arbedeToneMap = ri.Cvar_Get( "r_arbedeToneMap", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeToneMap, 0, 1, qtrue );
++	r_arbedeExposure = ri.Cvar_Get( "r_arbedeExposure", "1.0", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeExposure, 0.25f, 3.0f, qfalse );
++	r_arbedeFXAA = ri.Cvar_Get( "r_arbedeFXAA", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeFXAA, 0, 1, qtrue );
++	r_arbedeQuality->modified = qfalse;
  	r_swapInterval = ri.Cvar_Get( "r_swapInterval", "0",
  					CVAR_ARCHIVE | CVAR_LATCH );
  	r_gamma = ri.Cvar_Get( "r_gamma", "1.5", CVAR_ARCHIVE );
-@@ -1427,6 +1469,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+@@ -1427,6 +1494,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
  		R_SyncRenderThread();
  		R_ShutdownCommandBuffers();
  		R_DeleteTextures();
@@ -9587,6 +11112,73 @@ index 7b008dd..519198c 100644
  	}
  
  	R_DoneFreeType();
+@@ -1521,3 +1592,66 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
+ 
+ 	return &re;
+ }
++
++void R_ApplyArbedeQualityProfile( int level ) {
++	typedef struct {
++		const char *aniso;
++		const char *dlight;
++		const char *normalSpec;
++		const char *envReflect;
++		const char *parallax;
++		const char *shadows;
++		const char *contactShadow;
++		const char *softParticles;
++		const char *ssao;
++		const char *bloom;
++		const char *toneMap;
++		const char *fxaa;
++	} arbedeProfile_t;
++
++	static const arbedeProfile_t profiles[4] = {
++		/* 0: Hafif (Low) — max FPS, zero offscreen FBO cost */
++		{ "2",  "0", "0", "0", "0", "0", "1", "0", "0", "0", "0", "0" },
++		/* 1: Orta (Medium) — balanced smoothness */
++		{ "4",  "1", "1", "1", "0", "1", "1", "1", "0", "1", "1", "1" },
++		/* 2: Yüksek (High) — default modern 120 FPS profile */
++		{ "8",  "1", "1", "1", "1", "2", "1", "1", "1", "1", "1", "1" },
++		/* 3: Ultra — flagship full visual quality */
++		{ "16", "1", "1", "1", "2", "3", "1", "1", "2", "1", "1", "1" }
++	};
++	const arbedeProfile_t *p;
++
++	if ( level < 0 ) level = 0;
++	if ( level > 3 ) level = 3;
++	p = &profiles[level];
++
++	ri.Cvar_Set( "r_arbedeAniso", p->aniso );
++	ri.Cvar_Set( "r_arbedePerPixelDlight", p->dlight );
++	ri.Cvar_Set( "r_arbedeNormalSpec", p->normalSpec );
++	ri.Cvar_Set( "r_arbedeEnvReflect", p->envReflect );
++	ri.Cvar_Set( "r_arbedeParallax", p->parallax );
++	ri.Cvar_Set( "r_arbedeShadows", p->shadows );
++	ri.Cvar_Set( "r_arbedeContactShadow", p->contactShadow );
++	ri.Cvar_Set( "r_arbedeSoftParticles", p->softParticles );
++	ri.Cvar_Set( "r_arbedeSSAO", p->ssao );
++	ri.Cvar_Set( "r_arbedeBloom", p->bloom );
++	ri.Cvar_Set( "r_arbedeToneMap", p->toneMap );
++	ri.Cvar_Set( "r_arbedeFXAA", p->fxaa );
++
++#ifdef USE_GLES2
++	R_UpdateTextureFiltering();
++	if ( r_arbedeAniso ) {
++		r_arbedeAniso->modified = qfalse;
++	}
++	if ( level < 2 ) {
++		GLES2_ReleaseShadowFBO();
++	}
++	if ( level == 0 ) {
++		GLES2_ReleasePostProcessFBOs();
++		GLES2_ReleaseSceneFBO();
++	} else if ( level == 1 ) {
++		/* Orta has SSAO disabled — free half-res SSAO FBOs immediately */
++		GLES2_ReleaseSSAOFBOs();
++	}
++#endif
++}
 diff --git a/code/renderer_oa/tr_light.c b/code/renderer_oa/tr_light.c
 index 6e120a0..9dbee5c 100644
 --- a/code/renderer_oa/tr_light.c
@@ -9618,7 +11210,7 @@ index 6e120a0..9dbee5c 100644
  	// modify the light by dynamic lights
  	//
 diff --git a/code/renderer_oa/tr_local.h b/code/renderer_oa/tr_local.h
-index 30cc078..3fa5f1a 100644
+index 30cc078..37ba6c8 100644
 --- a/code/renderer_oa/tr_local.h
 +++ b/code/renderer_oa/tr_local.h
 @@ -76,6 +76,8 @@ typedef struct {
@@ -9664,7 +11256,7 @@ index 30cc078..3fa5f1a 100644
  } srfTriangles_t;
  
  // inter-quake-model
-@@ -1290,6 +1304,19 @@ extern	cvar_t	*r_flaresDlight;
+@@ -1290,6 +1304,28 @@ extern	cvar_t	*r_flaresDlight;
  extern cvar_t	*r_runningOnOuya;
  extern cvar_t	*r_cardboardStereo;
  
@@ -9676,15 +11268,24 @@ index 30cc078..3fa5f1a 100644
 +extern cvar_t	*r_arbedeShadows;
 +extern cvar_t	*r_arbedeContactShadow;
 +extern cvar_t	*r_arbedeSoftParticles;
++extern cvar_t	*r_arbedeQuality;
++extern cvar_t	*r_arbedeSSAO;
++extern cvar_t	*r_arbedeBloom;
++extern cvar_t	*r_arbedeBloomIntensity;
++extern cvar_t	*r_arbedeBloomThreshold;
++extern cvar_t	*r_arbedeToneMap;
++extern cvar_t	*r_arbedeExposure;
++extern cvar_t	*r_arbedeFXAA;
 +
 +void R_DisableImageAnisotropy( image_t *image );
 +void R_DiscardImageAux( image_t *image );
 +void R_UpdateTextureFiltering( void );
++void R_ApplyArbedeQualityProfile( int level );
 +
  //====================================================================
  
  float R_NoiseGet4f( float x, float y, float z, float t );
-@@ -1390,6 +1417,11 @@ model_t		*R_AllocModel( void );
+@@ -1390,6 +1426,11 @@ model_t		*R_AllocModel( void );
  void    	R_Init( void );
  image_t		*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode );
  
@@ -9696,7 +11297,7 @@ index 30cc078..3fa5f1a 100644
  image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
  					, qboolean allowPicmip, int wrapClampMode );
  qboolean	R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
-@@ -1516,6 +1548,9 @@ void RB_StageIteratorGeneric( void );
+@@ -1516,6 +1557,9 @@ void RB_StageIteratorGeneric( void );
  void RB_StageIteratorSky( void );
  void RB_StageIteratorVertexLitTexture( void );
  void RB_StageIteratorLightmappedMultitexture( void );
