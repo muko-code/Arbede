@@ -341,7 +341,7 @@ public final class StartupTest {
         String enginePatch = Files.readString(Path.of("arbede-engine.patch"));
         assert enginePatch.contains("GLES2_MD3_DrawSurface") && enginePatch.contains("GLES2_MD3_ClearCache");
         assert enginePatch.contains("RB_TryDrawMD3GPU") && enginePatch.contains("RB_CanMergeSpriteEntities");
-        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION  7u");
+        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION  8u");
         assert enginePatch.contains("(2 * srcCount) / 3") && enginePatch.contains("burstCount >= 4");
         String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
         assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
@@ -476,9 +476,8 @@ public final class StartupTest {
                 && enginePatch.contains("GLES2_SceneFBO_EndAndPostProcess")
                 && enginePatch.contains("GLES2_ReleasePostProcessFBOs");
 
-        // Phase V72: mediump fragment shaders, highp depth samplers, World/MD3 conditional fast paths, MD3 VS offload, O3 dlight filter, D2 zero-light skip, Y3 uniform dirty tracking & cache v7.
-        assert enginePatch.contains("GLES2_BIN_CACHE_VERSION  7u")
-                && enginePatch.contains("GLES2_SetSurfaceDlightMask")
+        // Phase V72: mediump fragment shaders, highp depth samplers, World/MD3 conditional fast paths, MD3 VS offload, O3 dlight filter, D2 zero-light skip, Y3 uniform dirty tracking.
+        assert enginePatch.contains("GLES2_SetSurfaceDlightMask")
                 && enginePatch.contains("GLES2_UpdateMVP")
                 && enginePatch.contains("uploadedMvpSerial")
                 && enginePatch.contains("uploadedViewOriginSerial")
@@ -491,6 +490,18 @@ public final class StartupTest {
                 && enginePatch.contains("v_ViewLocal")
                 && enginePatch.contains("uniform highp sampler2D u_ShadowMap;")
                 && enginePatch.contains("uniform highp sampler2D u_SceneDepth;");
+
+        // Phase V73: TBDR clears & invalidations, double depth clear skip, conditional depth blit, BloomPre direct sceneDepthTex, SSAO Y4, Bloom O2, FXAA early break & cache v8.
+        assert enginePatch.contains("GLES2_BIN_CACHE_VERSION  8u")
+                && enginePatch.contains("GLES2_Shadow_Invalidate")
+                && enginePatch.contains("GLES2_SceneFBO_ConsumeInitialClear")
+                && enginePatch.contains("RB_HasSoftParticleCandidates")
+                && enginePatch.contains("bloomQuarter")
+                && enginePatch.contains("bloomStartQuarter")
+                && enginePatch.contains("Arbede_SsaoTap")
+                && enginePatch.contains("highp mat2 rot")
+                && enginePatch.contains("longEdge > 960")
+                && enginePatch.contains("if (done1 && done2) break;");
     }
 
     public static void main(String[] args) throws Exception {
@@ -499,6 +510,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D, V71, V72 and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D, V71, V72, V73 and catalog checks passed");
     }
 }

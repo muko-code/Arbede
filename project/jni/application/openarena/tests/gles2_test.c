@@ -1078,8 +1078,8 @@ int main(void) {
 	assert(fabsf(mgl.lastPostParams[1] - 0.28f) < 1e-4f);
 	assert(fabsf(mgl.lastPostParams[3] - 1.0f) < 1e-4f);
 	assert(mgl.boundFramebuffer == 0);
-	// Invalidated: scene depth (1) + 4 bloom mips (4) + ldrFbo (1) = 6
-	assert(mgl.invalidateFramebufferCalls == invBeforePost + 6);
+	// Invalidated: sceneDepthCopy (1) + scene depth (1) + 4 bloom mips (4) + ldrFbo (1) = 7
+	assert(mgl.invalidateFramebufferCalls == invBeforePost + 7);
 
 	// 6e. Ultra 5-level Bloom + Ultra SSAO (2) + FXAA disabled draws Composite directly to FBO 0 (zero extra copy).
 	GLES2_ReleasePostProcessFBOs();
@@ -1362,6 +1362,102 @@ int main(void) {
 	}
 	GLES2_Shutdown();
 	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
+	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
+
+	// 12. Phase V73: TBDR clears & invalidations, double depth clear skip, BloomPre direct depth, SSAO Y4, Bloom O2, FXAA O1.
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 0,
+	           "GL_OES_standard_derivatives GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float");
+	GLES2_Init();
+	{
+		// Y4 + O1 shader structure checks.
+		assert(strstr(mgl.lastSsaoRawSrc, "Arbede_SsaoTap") != NULL);
+		assert(strstr(mgl.lastSsaoRawSrc, "highp mat2 rot") != NULL);
+		assert(strstr(mgl.lastSsaoRawSrc, "dFdx(cPos)") != NULL);
+		assert(strstr(mgl.lastSsaoRawSrc, "cos(a)") == NULL);
+		assert(strstr(mgl.lastSsaoRawSrc, "sqrt(frac)") == NULL);
+		assert(strstr(mgl.lastSsaoBlurSrc, "exp(") == NULL);
+		assert(strstr(mgl.lastSsaoBlurSrc, "1.0 + float(dzScaled)") != NULL);
+		assert(strstr(mgl.lastFxaaSrc, "if (done1 && done2) break;") != NULL);
+
+		// K4: Shadow FBO invalidation after 3D draws.
+		assert(GLES2_Shadow_BeginPass(1024, lightVP, sLightDir, 1) == 1);
+		GLES2_Shadow_EndPass(0, 0, 2340, 1080);
+		assert(GLES2_Shadow_IsActive() == 1);
+		int inv0 = mgl.invalidateFramebufferCalls;
+		GLES2_Shadow_Invalidate();
+		assert(GLES2_Shadow_IsActive() == 0);
+		assert(mgl.invalidateFramebufferCalls == inv0 + 1);
+		assert(mgl.lastInvalidatedAttachment == GL_DEPTH_ATTACHMENT);
+
+		// K4: Double depth clear elimination via ConsumeInitialClear (full clear vs depth-only clear).
+		assert(GLES2_SceneFBO_Begin(2340, 1080, 1, 1, 4.0f, 4096.0f, perspProj) == 1);
+		assert(GLES2_SceneFBO_ConsumeInitialClear() == (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+		assert(GLES2_SceneFBO_ConsumeInitialClear() == 0);
+
+		// K4 + O2: Standard profile empty corridor skips CopyDepth, BloomPre still reads sceneDepthTex, starts at 1/4 res (3 mips).
+		gles2PostParams_t pStd;
+		memset(&pStd, 0, sizeof(pStd));
+		pStd.bloomEnabled = 1;
+		pStd.bloomUltra = 0;
+		pStd.bloomQuarter = 1;
+		pStd.bloomIntensity = 0.28f;
+		pStd.bloomThreshold = 1.0f;
+		pStd.toneMapEnabled = 1;
+		pStd.exposure = 1.0f;
+		pStd.fxaaEnabled = 1;
+		int clr0 = mgl.clearCalls;
+		inv0 = mgl.invalidateFramebufferCalls;
+		GLES2_SceneFBO_EndAndPostProcess(0, 0, 2340, 1080, &pStd);
+		assert(g2.bloomMipCount == 3);
+		assert(g2.bloomW[0] == 585 && g2.bloomH[0] == 270);
+		assert(g2.bloomColorFormat == GL_R11F_G11F_B10F);
+		assert(fabsf(mgl.lastBloomParams[3] - 1.0f) < 1e-4f); // BloomPre used sceneDepthTex directly without CopyDepth!
+		// Overwrite clears: BloomPre(1) + 2 Downsamples(2) + ldrFbo Composite(1) + FBO 0 FXAA(1) = 5 (2 additive upsamples NOT cleared)
+		assert(mgl.clearCalls == clr0 + 5);
+		// Invalidations without CopyDepth: sceneDepth(1) + 3 bloom mips(3) + ldrFbo(1) = 5
+		assert(mgl.invalidateFramebufferCalls == inv0 + 5);
+
+		// Y4: High SSAO caps long edge to 960px (960x443 on 2340x1080); TBDR clears all 3 SSAO overwrite passes (NOT blended Pass 4).
+		assert(GLES2_SceneFBO_Begin(2340, 1080, 0, 1, 4.0f, 4096.0f, perspProj) == 1);
+		assert(GLES2_SceneFBO_ConsumeInitialClear() == GL_DEPTH_BUFFER_BIT);
+		assert(GLES2_SceneFBO_CopyDepth() == 1);
+		clr0 = mgl.clearCalls;
+		GLES2_SceneFBO_ApplySSAO(1);
+		assert(g2.ssaoW == 960 && g2.ssaoH == 443);
+		assert(mgl.clearCalls == clr0 + 3); // Raw + H-Blur + V-Blur cleared; blended Apply NOT cleared!
+
+		// High Bloom: 4 mips starting at 1/2 res (1170x540).
+		pStd.bloomQuarter = 0;
+		pStd.bloomUltra = 0;
+		GLES2_SceneFBO_EndAndPostProcess(0, 0, 2340, 1080, &pStd);
+		assert(g2.bloomMipCount == 4);
+		assert(g2.bloomW[0] == 1170 && g2.bloomH[0] == 540);
+
+		// Y4 + O2: Ultra preserves full half-res SSAO (1170x540) + 5-mip half-res Bloom!
+		assert(GLES2_SceneFBO_Begin(2340, 1080, 1, 1, 4.0f, 4096.0f, perspProj) == 1);
+		assert(GLES2_SceneFBO_CopyDepth() == 1);
+		GLES2_SceneFBO_ApplySSAO(2);
+		assert(g2.ssaoW == 1170 && g2.ssaoH == 540);
+		pStd.bloomUltra = 1;
+		GLES2_SceneFBO_EndAndPostProcess(0, 0, 2340, 1080, &pStd);
+		assert(g2.bloomMipCount == 5);
+		assert(g2.bloomW[0] == 1170 && g2.bloomH[0] == 540);
+
+		// O2: When R11F fails and sceneFbo falls back to RGBA16F, Bloom uses compact 32-bit GL_RGBA8 (never 64-bit RGBA16F).
+		GLES2_ReleasePostProcessFBOs();
+		GLES2_ReleaseSceneFBO();
+		mgl.failR11FFbo = 1;
+		assert(GLES2_SceneFBO_Begin(1280, 720, 1, 1, 4.0f, 4096.0f, perspProj) == 1);
+		assert(GLES2_SceneFBO_ColorFormat() == GL_RGBA16F);
+		pStd.bloomUltra = 0;
+		pStd.bloomQuarter = 0;
+		GLES2_SceneFBO_EndAndPostProcess(0, 0, 1280, 720, &pStd);
+		assert(g2.bloomColorFormat == GL_RGBA8);
+		mgl.failR11FFbo = 0;
+	}
+	GLES2_Shutdown();
+	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
+	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
 	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 
 	// Clean temporary cache directory.
