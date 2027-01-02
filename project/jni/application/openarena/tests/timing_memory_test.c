@@ -45,6 +45,19 @@ static int read_define_int(const char *path, const char *macro) {
     return value;
 }
 
+static volatile int g_stopClockTest = 0;
+
+static void *clock_reader_thread(void *arg) {
+    (void)arg;
+    int64_t prev = Sys_Microseconds();
+    for (int i = 0; i < 40000 && !g_stopClockTest; i++) {
+        int64_t cur = Sys_Microseconds();
+        assert(cur >= prev);
+        prev = cur;
+    }
+    return NULL;
+}
+
 int main(void) {
     // 1. Strictly monotonic 64-bit microsecond clock + ms compatibility.
     int64_t t0 = Sys_Microseconds();
@@ -53,7 +66,7 @@ int main(void) {
     int64_t t1 = Sys_Microseconds();
     assert(t1 >= t0);
 
-    // 2. nanosleep-based Sys_SleepMicroseconds advances accurately (~5 ms).
+    // 2. clock_nanosleep-based Sys_SleepMicroseconds advances accurately (~5 ms).
     Sys_SleepMicroseconds(5000);
     int64_t t2 = Sys_Microseconds();
     assert(t2 - t1 >= 4000 && t2 - t1 < 100000);
@@ -70,6 +83,39 @@ int main(void) {
     assert(afterResume >= paused1 && (afterResume - paused1) < 10000);
     assert(Sys_ConsumeClockResumed() == qtrue);
     assert(Sys_ConsumeClockResumed() == qfalse);
+
+    // 3b. Phase V74: Lock-free Sys_Microseconds monotonicity under concurrent pause/resume + swapInterval atomics.
+    assert(Sys_GetSwapInterval() == 0);
+    Sys_SetSwapInterval(1);
+    assert(Sys_GetSwapInterval() == 1);
+    Sys_SetSwapInterval(0);
+    assert(Sys_GetSwapInterval() == 0);
+    Sys_RecordSwapWaitUsec(1234);
+    Sys_RecordSwapWaitUsec(566);
+    assert(Sys_ConsumeSwapWaitUsec() == 1800);
+    assert(Sys_ConsumeSwapWaitUsec() == 0);
+
+    {
+        pthread_t readers[2];
+        int64_t beforeStress = Sys_Microseconds();
+        g_stopClockTest = 0;
+        assert(pthread_create(&readers[0], NULL, clock_reader_thread, NULL) == 0);
+        assert(pthread_create(&readers[1], NULL, clock_reader_thread, NULL) == 0);
+        for (int round = 0; round < 6; round++) {
+            Sys_PauseClock();
+            Sys_SleepMicroseconds(2000);
+            Sys_ResumeClock();
+            Sys_SleepMicroseconds(1000);
+        }
+        g_stopClockTest = 1;
+        pthread_join(readers[0], NULL);
+        pthread_join(readers[1], NULL);
+        int64_t afterStress = Sys_Microseconds();
+        assert(afterStress >= beforeStress);
+        // 6 rounds x 2ms paused (12ms) excluded; active elapsed must stay well under 250ms.
+        assert((afterStress - beforeStress) < 250000);
+        Sys_ConsumeClockResumed();
+    }
 
     // 4. Microsecond pacing targets eliminate integer-ms rounding errors (60/90/120 FPS).
     assert(1000000LL / 60 == 16666LL);
