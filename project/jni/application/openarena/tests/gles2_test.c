@@ -209,6 +209,7 @@ typedef struct {
 	GLfloat lastBloomParams[4];
 	GLfloat lastPostParams[4];
 	char lastVertexSrc[2560];
+	char lastMd3VertexSrc[2560];
 	char lastFragmentSrc[16384];
 	char lastWorldFragmentSrc[16384];
 	char lastMd3FragmentSrc[16384];
@@ -220,6 +221,14 @@ typedef struct {
 	char lastBloomPreSrc[4096];
 	char lastCompositeSrc[4096];
 	char lastFxaaSrc[4096];
+	int uniformMvpCalls;
+	int uniformViewOriginCalls;
+	int uniformSurfParamsCalls;
+	int uniformShadowParamsCalls;
+	int uniformNumDlightsCalls;
+	int uniformDlightArrayCalls;
+	int uniformXyzScaleCalls;
+	int uniformLightingCalls;
 	int glQueryCalls;
 	GLuint nextId;
 } MockGL;
@@ -427,6 +436,10 @@ static void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *st
 	if (strstr(str[0], "gl_Position")) {
 		strncpy(mgl.lastVertexSrc, str[0], sizeof(mgl.lastVertexSrc) - 1);
 		mgl.lastVertexSrc[sizeof(mgl.lastVertexSrc) - 1] = '\0';
+		if (strstr(str[0], "v_WorldNorm")) {
+			strncpy(mgl.lastMd3VertexSrc, str[0], sizeof(mgl.lastMd3VertexSrc) - 1);
+			mgl.lastMd3VertexSrc[sizeof(mgl.lastMd3VertexSrc) - 1] = '\0';
+		}
 	} else {
 		strncpy(mgl.lastFragmentSrc, str[0], sizeof(mgl.lastFragmentSrc) - 1);
 		mgl.lastFragmentSrc[sizeof(mgl.lastFragmentSrc) - 1] = '\0';
@@ -554,12 +567,16 @@ static GLint glGetUniformLocation(GLuint p, const GLchar *name) {
 	return -1;
 }
 static void glUniform1i(GLint loc, GLint v) {
-	if (loc == 19) mgl.lastNumDlights = v;
+	if (loc == 19) {
+		mgl.lastNumDlights = v;
+		mgl.uniformNumDlightsCalls++;
+	}
 }
 static void glUniform1f(GLint loc, GLfloat v) {
 	if (loc == 6) mgl.lastBacklerp = v;
-	else if (loc == 12) mgl.lastLightmapScale = v;
-	else if (loc == 13) mgl.lastIdentityLight = v;
+	else if (loc == 7) mgl.uniformXyzScaleCalls++;
+	else if (loc == 12) { mgl.lastLightmapScale = v; mgl.uniformLightingCalls++; }
+	else if (loc == 13) { mgl.lastIdentityLight = v; mgl.uniformLightingCalls++; }
 	else if (loc == 17) mgl.lastFogEyeT = v;
 	else if (loc == 39) mgl.lastSsaoStrength = v;
 }
@@ -574,7 +591,7 @@ static void glUniform2fv(GLint loc, GLsizei count, const GLfloat *v) {
 static void glUniform3fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
 	if (loc == 8) memcpy(mgl.lastAmbient, v, 3 * sizeof(GLfloat));
-	else if (loc == 24) memcpy(mgl.lastViewOrigin, v, 3 * sizeof(GLfloat));
+	else if (loc == 24) { memcpy(mgl.lastViewOrigin, v, 3 * sizeof(GLfloat)); mgl.uniformViewOriginCalls++; }
 	else if (loc == 26) memcpy(mgl.lastModelOrigin, v, 3 * sizeof(GLfloat));
 	else if (loc == 31) memcpy(mgl.lastShadowLightDir, v, 3 * sizeof(GLfloat));
 }
@@ -584,12 +601,16 @@ static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 		mgl.lastClipUniformSet = 1;
 	} else if (loc == 20 && count > 0 && count <= 8) {
 		memcpy(mgl.lastDlightPosRad, v, (size_t)count * 4u * sizeof(GLfloat));
+		mgl.uniformDlightArrayCalls++;
 	} else if (loc == 21 && count > 0 && count <= 8) {
 		memcpy(mgl.lastDlightColor, v, (size_t)count * 4u * sizeof(GLfloat));
+		mgl.uniformDlightArrayCalls++;
 	} else if (loc == 25) {
 		memcpy(mgl.lastSurfaceParams, v, 4 * sizeof(GLfloat));
+		mgl.uniformSurfParamsCalls++;
 	} else if (loc == 30) {
 		memcpy(mgl.lastShadowParams, v, 4 * sizeof(GLfloat));
+		mgl.uniformShadowParamsCalls++;
 	} else if (loc == 35) {
 		memcpy(mgl.lastDepthParams, v, 4 * sizeof(GLfloat));
 	} else if (loc == 40) {
@@ -604,7 +625,7 @@ static void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean transpose, co
 }
 static void glUniformMatrix4fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
 	(void)count; (void)transpose;
-	if (loc == 1) memcpy(mgl.lastMvp, v, 16 * sizeof(GLfloat));
+	if (loc == 1) { memcpy(mgl.lastMvp, v, 16 * sizeof(GLfloat)); mgl.uniformMvpCalls++; }
 	else if (loc == 29) memcpy(mgl.lastLightVP, v, 16 * sizeof(GLfloat));
 }
 static void glEnableVertexAttribArray(GLuint idx) { mgl.attribEnabled[idx] = 1; }
@@ -1195,6 +1216,152 @@ int main(void) {
 	GLES2_Shutdown();
 	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
 	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
+	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
+
+	// 11. Phase V72: K1 mediump/highp shaders, K3 World skips, O5 MD3 VS offload, O3 dlight mask, D2 zero-dlight skip, Y3 uniform dirty tracking.
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 0,
+	           "GL_OES_standard_derivatives GL_EXT_color_buffer_float");
+	GLES2_Init();
+	{
+		// K1: All 9 target fragment shaders use precision mediump float and never precision highp float.
+		const char *v72Shaders[10] = {
+			mgl.lastWorldFragmentSrc, mgl.lastMd3FragmentSrc,
+			mgl.lastSoftAlphaSrc, mgl.lastSoftAddSrc,
+			mgl.lastSsaoRawSrc, mgl.lastSsaoBlurSrc, mgl.lastSsaoApplySrc,
+			mgl.lastBloomPreSrc, mgl.lastCompositeSrc, mgl.lastFxaaSrc
+		};
+		for (int si = 0; si < 10; si++) {
+			assert(strstr(v72Shaders[si], "precision mediump float;") != NULL);
+			assert(strstr(v72Shaders[si], "precision highp float;") == NULL);
+		}
+		// K1: Depth samplers and highp protection checks.
+		assert(strstr(mgl.lastWorldFragmentSrc, "uniform highp sampler2D u_ShadowMap;") != NULL);
+		assert(strstr(mgl.lastSoftAlphaSrc, "uniform highp sampler2D u_SceneDepth;") != NULL);
+		assert(strstr(mgl.lastSsaoRawSrc, "uniform highp sampler2D u_SceneDepth;") != NULL);
+		assert(strstr(mgl.lastBloomPreSrc, "uniform highp sampler2D u_SceneDepth;") != NULL);
+		assert(strstr(mgl.lastCompositeSrc, "vec3(0.0001)") != NULL);
+		assert(strstr(mgl.lastCompositeSrc, "highp float ditherH") != NULL);
+		assert(strstr(mgl.lastFxaaSrc, "highp float stepLen") != NULL);
+		assert(strstr(mgl.lastFxaaSrc, "highp float minDist") != NULL);
+
+		// K3: World FS skips TBN/aux when useAux<=0.5, skips GeomRoughness when specMask<=0.04, reuses viewDirH/aux0 in parallax.
+		assert(strstr(mgl.lastWorldFragmentSrc, "if (useAux > 0.5)") != NULL);
+		assert(strstr(mgl.lastWorldFragmentSrc, "if (specMask > 0.04)") != NULL);
+		assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalParallax(v_Tex0, viewDirH, eyeDist") != NULL);
+
+		// O5: MD3 VS computes v_WorldNorm/v_ViewWorld/v_ViewLocal; MD3 FS guards aux and specMask.
+		assert(strstr(mgl.lastMd3VertexSrc, "v_WorldNorm") != NULL);
+		assert(strstr(mgl.lastMd3VertexSrc, "v_ViewWorld") != NULL);
+		assert(strstr(mgl.lastMd3VertexSrc, "v_ViewLocal") != NULL);
+		assert(strstr(mgl.lastMd3FragmentSrc, "if (useAux > 0.5)") != NULL);
+		assert(strstr(mgl.lastMd3FragmentSrc, "if (specMask > 0.04)") != NULL);
+
+		// Y3 + D2: Zero-dlight consecutive draws and frames skip redundant uniform uploads.
+		static const float v72Xyz[12] = { 0,0,0,0, 10,0,0,0, 0,10,0,0 };
+		static const float v72Nrm[12] = { 0,0,1,0, 0,0,1,0, 0,0,1,0 };
+		static const float v72St[6]   = { 0,0, 1,0, 0,1 };
+		static const unsigned int v72Idx[3] = { 0, 1, 2 };
+		const GLfloat v72Eye1[3] = { 10.0f, 20.0f, 30.0f };
+		const GLfloat v72Eye2[3] = { 50.0f, 60.0f, 70.0f };
+		GLES2_SetDynamicLights(0, NULL, NULL);
+		GLES2_SetViewOrigin(v72Eye1);
+		GLES2_SetAuxTexture(0, 0);
+		GLES2_SetSurfaceDlightMask(0);
+
+		int mvp0 = mgl.uniformMvpCalls;
+		int vo0  = mgl.uniformViewOriginCalls;
+		int sp0  = mgl.uniformSurfParamsCalls;
+		int sh0  = mgl.uniformShadowParamsCalls;
+		int nd0  = mgl.uniformNumDlightsCalls;
+		int da0  = mgl.uniformDlightArrayCalls;
+		int lt0  = mgl.uniformLightingCalls;
+
+		// 1st draw populates per-program caches.
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.uniformMvpCalls == mvp0 + 1);
+		assert(mgl.uniformViewOriginCalls == vo0 + 1);
+		assert(mgl.uniformSurfParamsCalls == sp0 + 1);
+		assert(mgl.uniformShadowParamsCalls == sh0 + 1);
+		assert(mgl.uniformNumDlightsCalls == nd0 + 1);
+		assert(mgl.uniformDlightArrayCalls == da0);
+		assert(mgl.uniformLightingCalls == lt0 + 2);
+		assert(mgl.lastNumDlights == 0);
+
+		// 2nd identical draw uploads ZERO redundant uniforms.
+		GLES2_SetDynamicLights(0, NULL, NULL);
+		GLES2_SetViewOrigin(v72Eye1);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.uniformMvpCalls == mvp0 + 1);
+		assert(mgl.uniformViewOriginCalls == vo0 + 1);
+		assert(mgl.uniformSurfParamsCalls == sp0 + 1);
+		assert(mgl.uniformShadowParamsCalls == sh0 + 1);
+		assert(mgl.uniformNumDlightsCalls == nd0 + 1);
+		assert(mgl.uniformDlightArrayCalls == da0);
+		assert(mgl.uniformLightingCalls == lt0 + 2);
+
+		// D2 across frame boundary: GLES2_ResetFrameState + 0 dlights still does NOT re-upload u_NumDlights.
+		GLES2_ResetFrameState();
+		GLES2_SetDynamicLights(0, NULL, NULL);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.uniformNumDlightsCalls == nd0 + 1);
+		assert(mgl.uniformMvpCalls == mvp0 + 2);
+		assert(mgl.uniformViewOriginCalls == vo0 + 2);
+		assert(mgl.uniformShadowParamsCalls == sh0 + 2);
+
+		// Mutating viewOrigin or matrix immediately re-uploads only the dirty uniform.
+		GLES2_SetViewOrigin(v72Eye2);
+		GLES2_Translatef(1.0f, 2.0f, 3.0f);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.uniformMvpCalls == mvp0 + 3);
+		assert(mgl.uniformViewOriginCalls == vo0 + 3);
+
+		// O3: Active dlight masked off for unlit world surface, toggled on/off without re-uploading arrays.
+		const GLfloat dlPos[4] = { 100.0f, 50.0f, 20.0f, 1.0f / 250.0f };
+		const GLfloat dlCol[4] = { 1.0f, 0.5f, 0.1f, 1.0f };
+		GLES2_SetDynamicLights(1, dlPos, dlCol);
+		int daBefore = mgl.uniformDlightArrayCalls;
+		int ndBefore = mgl.uniformNumDlightsCalls;
+
+		// Unlit surface (allowDlights=0): still stays 0 with ZERO uploads!
+		GLES2_SetSurfaceDlightMask(0);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.lastNumDlights == 0);
+		assert(mgl.uniformDlightArrayCalls == daBefore);
+		assert(mgl.uniformNumDlightsCalls == ndBefore);
+
+		// Lit surface (allowDlights=1): uploads count=1 + posRad/color arrays once.
+		GLES2_SetSurfaceDlightMask(1);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.lastNumDlights == 1);
+		assert(mgl.uniformDlightArrayCalls == daBefore + 2);
+		assert(mgl.uniformNumDlightsCalls == ndBefore + 1);
+
+		// Toggle 1 -> 0 -> 1 on same dlightSerial: ONLY u_NumDlights changes, ZERO array re-uploads!
+		GLES2_SetSurfaceDlightMask(0);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.lastNumDlights == 0);
+		GLES2_SetSurfaceDlightMask(1);
+		GLES2_DrawWorldLitElements(3, v72Idx, 3, v72Xyz, v72Nrm, v72St, 2, v72St, 2, NULL, 1, 0, 1.0f, 1.0f, NULL);
+		assert(mgl.lastNumDlights == 1);
+		assert(mgl.uniformDlightArrayCalls == daBefore + 2);
+		assert(mgl.uniformNumDlightsCalls == ndBefore + 3);
+
+		// Y3 MD3: u_XyzScale uploaded once per program, not on every MD3 draw.
+		static const short md3Verts[12] = { 0,0,0,0, 64,0,0,0, 0,64,0,0 };
+		static const float md3St[6] = { 0,0, 1,0, 0,1 };
+		static const int md3Tris[3] = { 0, 1, 2 };
+		float sinTab[1024];
+		for (int k = 0; k < 1024; k++) sinTab[k] = sinf((float)k * (6.2831853f / 1024.0f));
+		const float amb[3] = { 0.3f, 0.3f, 0.3f };
+		const float dirC[3] = { 0.7f, 0.7f, 0.7f };
+		const float dirV[3] = { 0.0f, 0.0f, 1.0f };
+		int xyz0 = mgl.uniformXyzScaleCalls;
+		assert(GLES2_MD3_DrawSurface(md3Verts, 3, 1, 1, md3Verts, md3St, md3Tris, sinTab, 0, 0, 0.0f, amb, dirC, dirV, 1.0f) == 1);
+		assert(GLES2_MD3_DrawSurface(md3Verts, 3, 1, 1, md3Verts, md3St, md3Tris, sinTab, 0, 0, 0.0f, amb, dirC, dirV, 1.0f) == 1);
+		assert(mgl.uniformXyzScaleCalls == xyz0 + 1);
+	}
+	GLES2_Shutdown();
+	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
 	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 
 	// Clean temporary cache directory.
