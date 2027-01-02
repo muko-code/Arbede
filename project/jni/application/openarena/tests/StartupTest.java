@@ -341,7 +341,7 @@ public final class StartupTest {
         String enginePatch = Files.readString(Path.of("arbede-engine.patch"));
         assert enginePatch.contains("GLES2_MD3_DrawSurface") && enginePatch.contains("GLES2_MD3_ClearCache");
         assert enginePatch.contains("RB_TryDrawMD3GPU") && enginePatch.contains("RB_CanMergeSpriteEntities");
-        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 4u");
+        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 5u");
         assert enginePatch.contains("(2 * srcCount) / 3") && enginePatch.contains("burstCount >= 4");
         String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
         assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
@@ -396,6 +396,25 @@ public final class StartupTest {
                 && enginePatch.contains("Arbede_GeomRoughness")
                 && enginePatch.contains("Arbede_EvalEnvReflect")
                 && enginePatch.contains("Arbede_EvalParallax");
+
+        // Phase 7C: lightgrid MD3 shadow mapping, zero-alloc contact shadows, format-matched Scene FBO & soft particles.
+        assert enginePatch.contains("r_arbedeShadows")
+                && enginePatch.contains("r_arbedeContactShadow")
+                && enginePatch.contains("r_arbedeSoftParticles")
+                && enginePatch.contains("Arbede_EvalShadow")
+                && enginePatch.contains("GLES2_Shadow_BeginPass")
+                && enginePatch.contains("GLES2_MD3_DrawShadowSurface")
+                && enginePatch.contains("GLES2_Shadow_EndPass")
+                && enginePatch.contains("GLES2_DrawContactShadowPolys")
+                && enginePatch.contains("GLES2_SceneFBO_Begin")
+                && enginePatch.contains("GLES2_SceneFBO_CopyDepth")
+                && enginePatch.contains("GLES2_SceneFBO_EndAndBlit")
+                && enginePatch.contains("GLES2_DrawSoftParticleElements")
+                && enginePatch.contains("glInvalidateFramebuffer")
+                && enginePatch.contains("RB_RenderShadowMapPass")
+                && enginePatch.contains("RB_CollectAllContactShadows")
+                && enginePatch.contains("RB_DrawContactShadows")
+                && enginePatch.contains("RB_SyncGLStateAfterFBO");
     }
 
     public static void main(String[] args) throws Exception {
