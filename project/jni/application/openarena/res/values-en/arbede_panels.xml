@@ -70,7 +70,18 @@
     <string name="arb_flares">Lens flares</string>
     <string name="arb_fps">Show frame rate (FPS)</string>
     <string name="arb_fps_limit">FPS limit</string>
-    <string name="arb_graphics_quality">Graphics quality</string>
+    <string name="arb_graphics_quality">Graphics profile</string>
+    <string name="arb_gfx_custom_section">CUSTOM GRAPHICS SETTINGS</string>
+    <string name="arb_gfx_display_section">DISPLAY &amp; GENERAL</string>
+    <string name="arb_gfx_shadows">Shadows</string>
+    <string name="arb_gfx_soft_particles">Soft particles</string>
+    <string name="arb_gfx_surface_detail">Surface detail &amp; reflections</string>
+    <string name="arb_gfx_parallax">Parallax depth</string>
+    <string name="arb_gfx_dlight">Dynamic explosion lights</string>
+    <string name="arb_gfx_aniso">Texture filtering</string>
+    <string name="arb_gfx_ssao">Ambient occlusion (SSAO)</string>
+    <string name="arb_gfx_bloom_tone">Bloom &amp; tone mapping</string>
+    <string name="arb_gfx_fxaa">Anti-aliasing (FXAA)</string>
     <string name="arb_geometry">Geometry detail</string>
     <string name="arb_texture">Texture detail</string>
     <string name="arb_texture_filter">Texture filter</string>
@@ -145,7 +156,7 @@
         <item>0</item><item>5</item><item>10</item><item>15</item><item>30</item>
     </integer-array>
     <string-array name="arb_tabs">
-        <item>GRAPHICS &amp; DISPLAY</item><item>AUDIO</item><item>CONTROLS &amp; HUD</item><item>PLAYER &amp; NETWORK</item>
+        <item>GRAPHICS</item><item>AUDIO</item><item>CONTROLS &amp; HUD</item><item>PLAYER &amp; NETWORK</item>
     </string-array>
     <string-array name="arb_lighting"><item>Lightmap</item><item>Vertex lighting</item></string-array>
     <string-array name="arb_texture_filter"><item>Bilinear</item><item>Trilinear</item></string-array>
@@ -153,6 +164,10 @@
     <string-array name="arb_aniso"><item>Off</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
     <string-array name="arb_rates"><item>10 kB/s</item><item>25 kB/s</item><item>50 kB/s</item></string-array>
     <string-array name="arb_fps_limits"><item>60 FPS</item><item>90 FPS</item><item>120 FPS</item><item>Unlimited</item></string-array>
-    <string-array name="arb_graphics_qualities"><item>Low</item><item>Medium</item><item>High</item><item>Ultra</item></string-array>
+    <string-array name="arb_graphics_qualities"><item>Low</item><item>Standard</item><item>High</item><item>Ultra</item><item>Custom</item></string-array>
+    <string-array name="arb_gfx_shadows_opts"><item>Off</item><item>Contact</item><item>High (1024)</item><item>Ultra (2048)</item></string-array>
+    <string-array name="arb_gfx_parallax_opts"><item>Off</item><item>Medium</item><item>High</item></string-array>
+    <string-array name="arb_gfx_aniso_opts"><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
+    <string-array name="arb_gfx_ssao_opts"><item>Off</item><item>Medium</item><item>High</item></string-array>
     <string-array name="arb_languages"><item>Türkçe</item><item>English</item></string-array>
 </resources>

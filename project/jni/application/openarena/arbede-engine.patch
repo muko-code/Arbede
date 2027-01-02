@@ -2160,18 +2160,26 @@ index cefe06b..6aaa28e 100644
 +}
 +#endif
 diff --git a/code/renderer/tr_cmds.c b/code/renderer/tr_cmds.c
-index e107a1f..b1c3655 100644
+index e107a1f..28443b5 100644
 --- a/code/renderer/tr_cmds.c
 +++ b/code/renderer/tr_cmds.c
-@@ -406,6 +406,18 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
+@@ -406,6 +406,26 @@ void RE_BeginFrame( stereoFrame_t stereoFrame ) {
  		GL_TextureMode( r_textureMode->string );
  		r_textureMode->modified = qfalse;
  	}
 +#ifdef USE_GLES2
-+	if ( r_arbedeQuality && r_arbedeQuality->modified ) {
++	if ( !tr.arbedeInitialSyncDone ||
++	     ( r_arbedeQuality && r_arbedeQuality->modified ) ||
++	     ( r_arbedeConfigSync && r_arbedeConfigSync->modified ) ) {
 +		R_SyncRenderThread();
-+		R_ApplyArbedeQualityProfile( r_arbedeQuality->integer );
-+		r_arbedeQuality->modified = qfalse;
++		R_SyncArbedeGraphicsState();
++		if ( r_arbedeQuality ) {
++			r_arbedeQuality->modified = qfalse;
++		}
++		if ( r_arbedeConfigSync ) {
++			r_arbedeConfigSync->modified = qfalse;
++		}
++		tr.arbedeInitialSyncDone = qtrue;
 +	}
 +	if ( r_arbedeAniso && r_arbedeAniso->modified ) {
 +		R_SyncRenderThread();
@@ -2184,10 +2192,10 @@ index e107a1f..b1c3655 100644
  	// gamma stuff
 diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
 new file mode 100644
-index 0000000..eeb281a
+index 0000000..8e0f333
 --- /dev/null
 +++ b/code/renderer/tr_gles2.c
-@@ -0,0 +1,6227 @@
+@@ -0,0 +1,6214 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2555,14 +2563,6 @@ index 0000000..eeb281a
 +	GLfloat shadowLightVP[16];
 +	GLfloat shadowLightDir[3];
 +	GLuint  boundShadowTex;
-+	GLint     savedShadowViewport[4];
-+	GLint     savedShadowScissorBox[4];
-+	GLboolean savedShadowColorMask[4];
-+	GLboolean savedShadowDepthMask;
-+	GLboolean savedShadowScissor;
-+	GLboolean savedShadowBlend;
-+	GLboolean savedShadowDepth;
-+	GLboolean savedShadowCull;
 +
 +	/* Phase 7C/7D HDR-capable Scene FBO + matched-format depth copy + post-processing FBOs */
 +	GLuint  sceneFbo;
@@ -6001,6 +6001,21 @@ index 0000000..eeb281a
 +	}
 +}
 +
++void GLES2_SyncAfterFBO( void ) {
++	int i;
++	g2.currentProgram = 0;
++	g2.boundArrayBuffer = 0;
++	g2.boundElementBuffer = 0;
++	g2.activeTexUnit = 0;
++	g2.clientTexUnit = 0;
++	for ( i = 0; i < GLES2_MAX_ATTRIBS; i++ ) {
++		g2.attribEnabled[i] = -1;
++	}
++	if ( g2.initialized ) {
++		glActiveTexture( GL_TEXTURE0 );
++	}
++}
++
 +int GLES2_IsGLES3( void ) {
 +	return g2.isGLES3;
 +}
@@ -7320,16 +7335,6 @@ index 0000000..eeb281a
 +	g2.shadowLightDir[2] = lightDir[2];
 +	g2.shadowPcfMode = ( pcfMode >= 2 ) ? 2 : 1;
 +
-+	/* Save exact GL state so main view and HUD glState never corrupt */
-+	glGetIntegerv( GL_VIEWPORT, g2.savedShadowViewport );
-+	glGetIntegerv( GL_SCISSOR_BOX, g2.savedShadowScissorBox );
-+	glGetBooleanv( GL_COLOR_WRITEMASK, g2.savedShadowColorMask );
-+	glGetBooleanv( GL_DEPTH_WRITEMASK, &g2.savedShadowDepthMask );
-+	g2.savedShadowScissor = glIsEnabled( GL_SCISSOR_TEST );
-+	g2.savedShadowBlend = glIsEnabled( GL_BLEND );
-+	g2.savedShadowDepth = glIsEnabled( GL_DEPTH_TEST );
-+	g2.savedShadowCull = glIsEnabled( GL_CULL_FACE );
-+
 +	/* Unbind shadow depth texture from TMU 5 before writing into it (zero feedback loop) */
 +	if ( g2.boundShadowTex == g2.shadowDepthTex ) {
 +		glActiveTexture( GL_TEXTURE5 );
@@ -7426,7 +7431,7 @@ index 0000000..eeb281a
 +	return 1;
 +}
 +
-+void GLES2_Shadow_EndPass( void ) {
++void GLES2_Shadow_EndPass( int restoreX, int restoreY, int restoreW, int restoreH ) {
 +	if ( !g2.shadowInPass ) {
 +		return;
 +	}
@@ -7434,17 +7439,19 @@ index 0000000..eeb281a
 +	g2.shadowActive = 1;
 +
 +	glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneActive ? g2.sceneFbo : 0 );
-+	glViewport( g2.savedShadowViewport[0], g2.savedShadowViewport[1],
-+	            g2.savedShadowViewport[2], g2.savedShadowViewport[3] );
-+	glScissor( g2.savedShadowScissorBox[0], g2.savedShadowScissorBox[1],
-+	           g2.savedShadowScissorBox[2], g2.savedShadowScissorBox[3] );
-+	glColorMask( g2.savedShadowColorMask[0], g2.savedShadowColorMask[1],
-+	             g2.savedShadowColorMask[2], g2.savedShadowColorMask[3] );
-+	glDepthMask( g2.savedShadowDepthMask );
-+	if ( g2.savedShadowScissor ) glEnable( GL_SCISSOR_TEST ); else glDisable( GL_SCISSOR_TEST );
-+	if ( g2.savedShadowBlend ) glEnable( GL_BLEND ); else glDisable( GL_BLEND );
-+	if ( g2.savedShadowDepth ) glEnable( GL_DEPTH_TEST ); else glDisable( GL_DEPTH_TEST );
-+	if ( g2.savedShadowCull ) glEnable( GL_CULL_FACE ); else glDisable( GL_CULL_FACE );
++	if ( g2.sceneActive && g2.sceneW > 0 && g2.sceneH > 0 ) {
++		glViewport( 0, 0, g2.sceneW, g2.sceneH );
++		glScissor( 0, 0, g2.sceneW, g2.sceneH );
++	} else if ( restoreW > 0 && restoreH > 0 ) {
++		glViewport( restoreX, restoreY, restoreW, restoreH );
++		glScissor( restoreX, restoreY, restoreW, restoreH );
++	}
++	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
++	glDepthMask( GL_TRUE );
++	glEnable( GL_SCISSOR_TEST );
++	glDisable( GL_BLEND );
++	glEnable( GL_DEPTH_TEST );
++	glEnable( GL_CULL_FACE );
 +	g2.currentProgram = 0;
 +	g2.boundShadowTex = 0;
 +}
@@ -7714,7 +7721,6 @@ index 0000000..eeb281a
 +}
 +
 +int GLES2_SceneFBO_CopyDepth( void ) {
-+	GLboolean prevScissor;
 +	if ( !g2.sceneActive || !g2.sceneFbo || !g2.sceneDepthCopyFbo || !g2.pfnBlitFramebuffer ) {
 +		return 0;
 +	}
@@ -7729,15 +7735,14 @@ index 0000000..eeb281a
 +		glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
 +	}
 +
-+	prevScissor = glIsEnabled( GL_SCISSOR_TEST );
-+	if ( prevScissor ) glDisable( GL_SCISSOR_TEST );
++	glDisable( GL_SCISSOR_TEST );
 +	glBindFramebuffer( GL_READ_FRAMEBUFFER, g2.sceneFbo );
 +	glBindFramebuffer( GL_DRAW_FRAMEBUFFER, g2.sceneDepthCopyFbo );
 +	g2.pfnBlitFramebuffer( 0, 0, g2.sceneW, g2.sceneH,
 +	                       0, 0, g2.sceneW, g2.sceneH,
 +	                       GL_DEPTH_BUFFER_BIT, GL_NEAREST );
 +	glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneFbo );
-+	if ( prevScissor ) glEnable( GL_SCISSOR_TEST );
++	glEnable( GL_SCISSOR_TEST );
 +
 +	g2.sceneDepthReady = 1;
 +	return 1;
@@ -7829,10 +7834,6 @@ index 0000000..eeb281a
 +	gles2SsaoRawProgram_t *rawProg;
 +	gles2SsaoBlurProgram_t *blurProg;
 +	gles2SsaoApplyProgram_t *applyProg;
-+	GLboolean prevScissor, prevBlend, prevDepth, prevCull, prevDepthMask;
-+	GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
-+	GLint prevViewport[4] = { 0, 0, 1, 1 };
-+	GLint prevScissorBox[4] = { 0, 0, 1, 1 };
 +	GLfloat texelSize[2], depthParams[4], projParams[2], blurDir[2];
 +
 +	if ( ssaoQuality <= 0 || !g2.sceneActive || !g2.sceneDepthReady || !g2.sceneDepthCopyTex || !g2.fsQuadVbo ) {
@@ -7847,15 +7848,6 @@ index 0000000..eeb281a
 +	if ( !rawProg || !rawProg->program || !blurProg || !blurProg->program || !applyProg || !applyProg->program ) {
 +		return;
 +	}
-+
-+	prevScissor = glIsEnabled( GL_SCISSOR_TEST );
-+	prevBlend = glIsEnabled( GL_BLEND );
-+	prevDepth = glIsEnabled( GL_DEPTH_TEST );
-+	prevCull = glIsEnabled( GL_CULL_FACE );
-+	glGetBooleanv( GL_COLOR_WRITEMASK, prevColorMask );
-+	glGetBooleanv( GL_DEPTH_WRITEMASK, &prevDepthMask );
-+	glGetIntegerv( GL_VIEWPORT, prevViewport );
-+	glGetIntegerv( GL_SCISSOR_BOX, prevScissorBox );
 +
 +	glDisable( GL_SCISSOR_TEST );
 +	glDisable( GL_DEPTH_TEST );
@@ -7933,16 +7925,16 @@ index 0000000..eeb281a
 +		glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneFbo );
 +	}
 +
-+	/* Restore exact GL state cleanly for transparent/particle pass */
-+	glViewport( prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3] );
-+	glScissor( prevScissorBox[0], prevScissorBox[1], prevScissorBox[2], prevScissorBox[3] );
-+	glColorMask( prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3] );
-+	glDepthMask( prevDepthMask );
++	/* Restore known scene FBO state cleanly without driver-sync glGet* queries */
++	glViewport( 0, 0, g2.sceneW, g2.sceneH );
++	glScissor( 0, 0, g2.sceneW, g2.sceneH );
++	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
++	glDepthMask( GL_TRUE );
 +	glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-+	if ( prevScissor ) glEnable( GL_SCISSOR_TEST ); else glDisable( GL_SCISSOR_TEST );
-+	if ( prevBlend ) glEnable( GL_BLEND ); else glDisable( GL_BLEND );
-+	if ( prevDepth ) glEnable( GL_DEPTH_TEST ); else glDisable( GL_DEPTH_TEST );
-+	if ( prevCull ) glEnable( GL_CULL_FACE ); else glDisable( GL_CULL_FACE );
++	glEnable( GL_SCISSOR_TEST );
++	glDisable( GL_BLEND );
++	glEnable( GL_DEPTH_TEST );
++	glEnable( GL_CULL_FACE );
 +	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
 +}
 +
@@ -8148,8 +8140,6 @@ index 0000000..eeb281a
 +
 +void GLES2_SceneFBO_EndAndPostProcess( int dstX, int dstY, int dstW, int dstH,
 +                                       const gles2PostParams_t *post ) {
-+	GLboolean prevScissor, prevBlend, prevDepth, prevCull, prevDepthMask;
-+	GLboolean prevColorMask[4] = { GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE };
 +	int doBloom = ( post && post->bloomEnabled ) ? 1 : 0;
 +	int doToneMap = ( post && post->toneMapEnabled ) ? 1 : 0;
 +	int doFxaa = ( post && post->fxaaEnabled ) ? 1 : 0;
@@ -8175,13 +8165,6 @@ index 0000000..eeb281a
 +		glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 +		return;
 +	}
-+
-+	prevScissor = glIsEnabled( GL_SCISSOR_TEST );
-+	prevBlend = glIsEnabled( GL_BLEND );
-+	prevDepth = glIsEnabled( GL_DEPTH_TEST );
-+	prevCull = glIsEnabled( GL_CULL_FACE );
-+	glGetBooleanv( GL_COLOR_WRITEMASK, prevColorMask );
-+	glGetBooleanv( GL_DEPTH_WRITEMASK, &prevDepthMask );
 +
 +	glDisable( GL_SCISSOR_TEST );
 +	glDisable( GL_BLEND );
@@ -8273,17 +8256,17 @@ index 0000000..eeb281a
 +		}
 +	}
 +
-+	/* Restore exact GL state cleanly for sharp 2D HUD on FBO 0 */
++	/* Restore known GL state cleanly for sharp 2D HUD on FBO 0 (zero driver-sync glGet* queries) */
 +	glBindFramebuffer( GL_FRAMEBUFFER, 0 );
 +	glViewport( dstX, dstY, dstW, dstH );
 +	glScissor( dstX, dstY, dstW, dstH );
-+	glColorMask( prevColorMask[0], prevColorMask[1], prevColorMask[2], prevColorMask[3] );
-+	glDepthMask( prevDepthMask );
++	glColorMask( GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE );
++	glDepthMask( GL_TRUE );
 +	glBlendFunc( GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA );
-+	if ( prevScissor ) glEnable( GL_SCISSOR_TEST );
-+	if ( prevBlend ) glEnable( GL_BLEND );
-+	if ( prevDepth ) glEnable( GL_DEPTH_TEST );
-+	if ( prevCull ) glEnable( GL_CULL_FACE );
++	glEnable( GL_SCISSOR_TEST );
++	glDisable( GL_BLEND );
++	glEnable( GL_DEPTH_TEST );
++	glEnable( GL_CULL_FACE );
 +	glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
 +}
 +
@@ -8300,6 +8283,18 @@ index 0000000..eeb281a
 +void GLES2_ReleaseSSAOFBOs( void ) {
 +	if ( g2.initialized ) {
 +		GLES2_DestroySSAOFBOs();
++	}
++}
++
++void GLES2_ReleaseBloomFBOs( void ) {
++	if ( g2.initialized ) {
++		GLES2_DestroyBloomFBOs();
++	}
++}
++
++void GLES2_ReleaseLdrFBO( void ) {
++	if ( g2.initialized ) {
++		GLES2_DestroyLdrFBO();
 +	}
 +}
 +
@@ -8417,10 +8412,10 @@ index 0000000..eeb281a
 +#endif /* USE_GLES2 */
 diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
 new file mode 100644
-index 0000000..6521491
+index 0000000..69e89de
 --- /dev/null
 +++ b/code/renderer/tr_gles2.h
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,344 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -8637,6 +8632,7 @@ index 0000000..6521491
 +void GLES2_WarmupStats( int *outCached, int *outCompiled, int *outDraws );
 +void GLES2_Shutdown( void );
 +void GLES2_ResetFrameState( void );
++void GLES2_SyncAfterFBO( void );
 +int  GLES2_IsGLES3( void );
 +int  GLES2_HasDerivatives( void );
 +const char *GLES2_PipelineInfo( void );
@@ -8665,7 +8661,7 @@ index 0000000..6521491
 +                                    const int *triangles, const float *sinTable,
 +                                    int frame, int oldFrame, float backlerp,
 +                                    const GLfloat modelOrigin[3], const GLfloat modelAxis[9] );
-+void   GLES2_Shadow_EndPass( void );
++void   GLES2_Shadow_EndPass( int restoreX, int restoreY, int restoreW, int restoreH );
 +void   GLES2_Shadow_Disable( void );
 +int    GLES2_Shadow_IsActive( void );
 +int    GLES2_Shadow_IsSupported( void );
@@ -8688,6 +8684,8 @@ index 0000000..6521491
 +void   GLES2_SceneFBO_EndAndBlit( int dstX, int dstY, int dstW, int dstH );
 +void   GLES2_ReleaseSceneFBO( void );
 +void   GLES2_ReleaseSSAOFBOs( void );
++void   GLES2_ReleaseBloomFBOs( void );
++void   GLES2_ReleaseLdrFBO( void );
 +void   GLES2_ReleasePostProcessFBOs( void );
 +void   GLES2_DrawSoftParticleElements( GLsizei numIndexes, const unsigned int *indexes,
 +                                       GLsizei numVertexes,
@@ -9038,7 +9036,7 @@ index 8c0891f..e50298e 100644
  #	include <GLES/glext.h>
  typedef GLchar GLcharARB;
 diff --git a/code/renderer_oa/tr_backend.c b/code/renderer_oa/tr_backend.c
-index a3867f9..b08809b 100644
+index a3867f9..4107a13 100644
 --- a/code/renderer_oa/tr_backend.c
 +++ b/code/renderer_oa/tr_backend.c
 @@ -460,10 +460,18 @@ static void SetViewportAndScissor( void ) {
@@ -9064,7 +9062,7 @@ index a3867f9..b08809b 100644
  	Matrix4Copy(backEnd.viewParms.projectionMatrix, glState.currentProjectionMatrix);
  	Matrix4Multiply(glState.currentProjectionMatrix, glState.currentModelViewMatrix, glState.currentModelViewProjectionMatrix);
  }
-@@ -555,11 +563,1102 @@ void RB_BeginDrawingView (void) {
+@@ -555,11 +563,1128 @@ void RB_BeginDrawingView (void) {
  	} else {
  		qglDisable (GL_CLIP_PLANE0);
  	}
@@ -9696,7 +9694,7 @@ index a3867f9..b08809b 100644
 +	GL_State( GLS_DEFAULT );
 +	qglActiveTextureARB( GL_TEXTURE0_ARB );
 +	qglClientActiveTextureARB( GL_TEXTURE0_ARB );
-+	GLES2_ResetFrameState();
++	GLES2_SyncAfterFBO();
 +}
 +
 +static void RB_ComputeShadowLightMatrix( int shadowRes, GLfloat outLightVP[16],
@@ -9802,9 +9800,18 @@ index a3867f9..b08809b 100644
 +	outLightVP[15] =  1.0f;
 +}
 +
++#define ARBEDE_MAX_SHADOW_CASTERS 128
++
++typedef struct {
++	const md3Surface_t  *md3;
++	const trRefEntity_t *ent;
++} arbedeShadowCaster_t;
++
++static arbedeShadowCaster_t s_shadowCasters[ARBEDE_MAX_SHADOW_CASTERS];
++
 +static void RB_RenderShadowMapPass( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 +	int shadowMode = r_arbedeShadows ? r_arbedeShadows->integer : 0;
-+	int shadowRes, pcfMode, i, castersDrawn = 0;
++	int shadowRes, pcfMode, i, casterCount = 0, castersDrawn = 0;
 +	GLfloat lightVP[16], lightDir[3];
 +	vec3_t focusCenter;
 +	const float maxCasterDistSq = 860.0f * 860.0f;
@@ -9815,16 +9822,8 @@ index a3867f9..b08809b 100644
 +		return;
 +	}
 +
-+	shadowRes = ( shadowMode >= 3 ) ? 2048 : 1024;
-+	pcfMode = ( shadowMode >= 3 ) ? 2 : 1;
-+	RB_ComputeShadowLightMatrix( shadowRes, lightVP, lightDir, focusCenter );
-+
-+	if ( !GLES2_Shadow_BeginPass( shadowRes, lightVP, lightDir, pcfMode ) ) {
-+		GLES2_Shadow_Disable();
-+		return;
-+	}
-+
-+	/* Render ONLY visible/nearby opaque 3D RT_MODEL MD3 casters using 6D GPU backlerp */
++	/* Pre-scan visible nearby opaque MD3 casters before touching shadow FBO (zero cost in empty rooms) */
++	VectorMA( backEnd.viewParms.or.origin, 180.0f, backEnd.viewParms.or.axis[0], focusCenter );
 +	for ( i = 0; i < numDrawSurfs; i++ ) {
 +		const drawSurf_t *ds = &drawSurfs[i];
 +		int entityNum, fogNum, dlighted;
@@ -9833,8 +9832,6 @@ index a3867f9..b08809b 100644
 +		const shaderStage_t *pStage;
 +		const md3Surface_t *md3;
 +		vec3_t delta;
-+		GLfloat axis3[9];
-+		float backlerp;
 +
 +		if ( *ds->surface != SF_MD3 ) {
 +			continue;
@@ -9863,11 +9860,37 @@ index a3867f9..b08809b 100644
 +		if ( DotProduct( delta, delta ) > maxCasterDistSq ) {
 +			continue;
 +		}
-+
 +		md3 = (const md3Surface_t *)ds->surface;
 +		if ( md3->numVerts <= 0 || md3->numFrames <= 0 || md3->numTriangles <= 0 ) {
 +			continue;
 +		}
++		if ( casterCount < ARBEDE_MAX_SHADOW_CASTERS ) {
++			s_shadowCasters[casterCount].md3 = md3;
++			s_shadowCasters[casterCount].ent = ent;
++			casterCount++;
++		}
++	}
++
++	if ( casterCount == 0 ) {
++		GLES2_Shadow_Disable();
++		return;
++	}
++
++	shadowRes = ( shadowMode >= 3 ) ? 2048 : 1024;
++	pcfMode = ( shadowMode >= 3 ) ? 2 : 1;
++	RB_ComputeShadowLightMatrix( shadowRes, lightVP, lightDir, focusCenter );
++
++	if ( !GLES2_Shadow_BeginPass( shadowRes, lightVP, lightDir, pcfMode ) ) {
++		GLES2_Shadow_Disable();
++		return;
++	}
++
++	/* Render collected opaque 3D RT_MODEL MD3 casters using 6D GPU backlerp */
++	for ( i = 0; i < casterCount; i++ ) {
++		const md3Surface_t *md3 = s_shadowCasters[i].md3;
++		const trRefEntity_t *ent = s_shadowCasters[i].ent;
++		GLfloat axis3[9];
++		float backlerp;
 +
 +		axis3[0] = ent->e.axis[0][0]; axis3[1] = ent->e.axis[0][1]; axis3[2] = ent->e.axis[0][2];
 +		axis3[3] = ent->e.axis[1][0]; axis3[4] = ent->e.axis[1][1]; axis3[5] = ent->e.axis[1][2];
@@ -9885,7 +9908,8 @@ index a3867f9..b08809b 100644
 +		}
 +	}
 +
-+	GLES2_Shadow_EndPass();
++	GLES2_Shadow_EndPass( backEnd.viewParms.viewportX, backEnd.viewParms.viewportY,
++	                      backEnd.viewParms.viewportWidth, backEnd.viewParms.viewportHeight );
 +	if ( castersDrawn == 0 ) {
 +		GLES2_Shadow_Disable();
 +	}
@@ -10167,7 +10191,7 @@ index a3867f9..b08809b 100644
  /*
  ==================
  RB_RenderDrawSurfList
-@@ -575,10 +1674,66 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -575,10 +1700,65 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	drawSurf_t		*drawSurf;
  	int				oldSort;
  	float			originalTime;
@@ -10176,8 +10200,7 @@ index a3867f9..b08809b 100644
 +	qboolean		portalSceneFbo = qfalse;
 +	qboolean		opaqueBoundaryDone = qfalse;
 +	qboolean		skipCurrentSort = qfalse;
-+	qboolean		suppressLegacyShadows = ( ( r_arbedeShadows && r_arbedeShadows->integer > 0 ) ||
-+	                                          ( r_arbedeContactShadow && r_arbedeContactShadow->integer > 0 ) ) ? qtrue : qfalse;
++	qboolean		suppressLegacyShadows = qtrue;
 +	qboolean		wantContactShadows = qfalse;
 +	int				ssaoMode = ( r_arbedeSSAO && r_arbedeSSAO->integer > 0 ) ? r_arbedeSSAO->integer : 0;
 +	int				bloomOn  = ( r_arbedeBloom && r_arbedeBloom->integer > 0 ) ? 1 : 0;
@@ -10234,7 +10257,7 @@ index a3867f9..b08809b 100644
  	// clear the z buffer, set the modelview, etc
  	RB_BeginDrawingView ();
  
-@@ -598,18 +1753,74 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -598,18 +1778,74 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
  		if ( drawSurf->sort == oldSort ) {
  			// fast path, same as previous sort
@@ -10309,7 +10332,7 @@ index a3867f9..b08809b 100644
  			if (oldShader != NULL) {
  				RB_EndSurface();
  			}
-@@ -623,6 +1834,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -623,6 +1859,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		// change the modelview matrix if needed
  		//
  		if ( entityNum != oldEntityNum ) {
@@ -10319,7 +10342,7 @@ index a3867f9..b08809b 100644
  			depthRange = isCrosshair = qfalse;
  
  			if ( entityNum != REFENTITYNUM_WORLD ) {
-@@ -658,6 +1872,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -658,6 +1897,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
  			}
  
@@ -10330,7 +10353,7 @@ index a3867f9..b08809b 100644
  			qglLoadMatrixf( backEnd.or.modelMatrix );
  
  			Matrix4Copy(backEnd.or.modelMatrix, glState.currentModelViewMatrix);
-@@ -724,12 +1942,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -724,12 +1967,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		}
  
  		// add the triangles for this surface
@@ -10355,7 +10378,7 @@ index a3867f9..b08809b 100644
  	if (oldShader != NULL) {
  		RB_EndSurface();
  	}
-@@ -742,6 +1972,20 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -742,6 +1997,20 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		qglDepthRange (0, 1);
  	}
  
@@ -10376,7 +10399,7 @@ index a3867f9..b08809b 100644
  #if 0
  	RB_DrawSun();
  #endif
-@@ -750,6 +1994,28 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -750,6 +2019,28 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  
  	// add light flares on lights that aren't obscured
  	RB_RenderFlares();
@@ -10389,7 +10412,7 @@ index a3867f9..b08809b 100644
 +	} else if ( useSceneFbo ) {
 +		gles2PostParams_t post;
 +		post.bloomEnabled = bloomOn;
-+		post.bloomUltra = ( r_arbedeQuality && r_arbedeQuality->integer >= 3 ) ? 1 : 0;
++		post.bloomUltra = ( r_arbedeQuality && r_arbedeQuality->integer == 3 ) ? 1 : 0;
 +		post.bloomIntensity = r_arbedeBloomIntensity ? r_arbedeBloomIntensity->value : 0.28f;
 +		post.bloomThreshold = r_arbedeBloomThreshold ? r_arbedeBloomThreshold->value : 1.0f;
 +		post.toneMapEnabled = toneOn;
@@ -10405,7 +10428,7 @@ index a3867f9..b08809b 100644
  }
  
  
-@@ -770,6 +2036,16 @@ RB_SetGL2D
+@@ -770,6 +2061,16 @@ RB_SetGL2D
  
  void	RB_SetGL2D (void) {
  	backEnd.projection2D = qtrue;
@@ -10422,7 +10445,7 @@ index a3867f9..b08809b 100644
  
  	// set 2D virtual screen size
  	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-@@ -876,6 +2152,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+@@ -876,6 +2177,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
  							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
  							0.5f / cols, ( rows - 0.5f ) / rows };
  	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
@@ -10430,7 +10453,7 @@ index a3867f9..b08809b 100644
  	qglEnableClientState (GL_VERTEX_ARRAY);
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
-@@ -1106,12 +2383,13 @@ void RB_ShowImages( void ) {
+@@ -1106,12 +2408,13 @@ void RB_ShowImages( void ) {
  		qglVertex2f( x, y + h );
  		qglEnd();
  		*/
@@ -10446,7 +10469,16 @@ index a3867f9..b08809b 100644
  		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
  	}
  
-@@ -1226,6 +2504,14 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1203,7 +2506,7 @@ const void	*RB_SwapBuffers( const void *data ) {
+ 	}
+ #endif
+ 
+-	if ( !glState.finishCalled ) {
++	if ( r_finish->integer && !glState.finishCalled ) {
+ 		qglFinish();
+ 	}
+ 
+@@ -1226,6 +2529,14 @@ const void	*RB_SwapBuffers( const void *data ) {
  	glState.texEnv[glState.currenttmu] = GL_MODULATE;
  	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
  	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
@@ -10461,6 +10493,34 @@ index a3867f9..b08809b 100644
  #endif
  
  	backEnd.projection2D = qfalse;
+@@ -1266,7 +2577,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
+ 		case RC_STRETCH_PIC:
+ 			//Check if it's time for BLOOM!
+ 			R_PostprocessScreen();
++#ifdef USE_GLES2
++			if ( !r_arbedeBloom || !r_arbedeBloom->integer ) {
++				R_BloomScreen();
++			}
++#else
+ 			R_BloomScreen();
++#endif
+ 			data = RB_StretchPic( data );
+ 			break;
+ 		case RC_DRAW_SURFS:
+@@ -1278,7 +2595,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
+ 		case RC_SWAP_BUFFERS:
+ 			//Check if it's time for BLOOM!
+ 			R_PostprocessScreen();
++#ifdef USE_GLES2
++			if ( !r_arbedeBloom || !r_arbedeBloom->integer ) {
++				R_BloomScreen();
++			}
++#else
+ 			R_BloomScreen();
++#endif
+ 			data = RB_SwapBuffers( data );
+ 			break;
+ 		case RC_SCREENSHOT:
 diff --git a/code/renderer_oa/tr_bloom.c b/code/renderer_oa/tr_bloom.c
 index 6b2be8e..dbbc321 100644
 --- a/code/renderer_oa/tr_bloom.c
@@ -10482,7 +10542,7 @@ index 6b2be8e..dbbc321 100644
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglTexCoordPointer ( 2, GL_FLOAT, 0, texcoords );
 diff --git a/code/renderer_oa/tr_image.c b/code/renderer_oa/tr_image.c
-index a0830ac..6542f86 100644
+index a0830ac..cc1f57c 100644
 --- a/code/renderer_oa/tr_image.c
 +++ b/code/renderer_oa/tr_image.c
 @@ -27,12 +27,377 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -10593,7 +10653,7 @@ index a0830ac..6542f86 100644
 +			R_ApplyBoundTextureFilter( glt->mipmap, glt->noAniso );
 +		}
 +#ifdef USE_GLES2
-+		if ( glt && glt->auxTexnum ) {
++		if ( glt && glt->auxTexnum && r_arbedeNormalSpec && r_arbedeNormalSpec->integer ) {
 +			glActiveTexture( GL_TEXTURE3 );
 +			glBindTexture( GL_TEXTURE_2D, glt->auxTexnum );
 +			R_ApplyBoundTextureFilter( qtrue, qfalse );
@@ -10988,10 +11048,10 @@ index a0830ac..6542f86 100644
  		GL_SelectTexture( 1 );
  		qglBindTexture( GL_TEXTURE_2D, 0 );
 diff --git a/code/renderer_oa/tr_init.c b/code/renderer_oa/tr_init.c
-index 7b008dd..3a63dda 100644
+index 7b008dd..a399c5d 100644
 --- a/code/renderer_oa/tr_init.c
 +++ b/code/renderer_oa/tr_init.c
-@@ -165,6 +165,23 @@ cvar_t	*r_debugSort;
+@@ -165,6 +165,24 @@ cvar_t	*r_debugSort;
  cvar_t	*r_printShaders;
  cvar_t	*r_saveFontData;
  
@@ -11004,6 +11064,7 @@ index 7b008dd..3a63dda 100644
 +cvar_t	*r_arbedeContactShadow;
 +cvar_t	*r_arbedeSoftParticles;
 +cvar_t	*r_arbedeQuality;
++cvar_t	*r_arbedeConfigSync;
 +cvar_t	*r_arbedeSSAO;
 +cvar_t	*r_arbedeBloom;
 +cvar_t	*r_arbedeBloomIntensity;
@@ -11015,7 +11076,7 @@ index 7b008dd..3a63dda 100644
  cvar_t	*r_marksOnTriangleMeshes;
  
  cvar_t	*r_aviMotionJpegQuality;
-@@ -218,6 +235,18 @@ static void InitOpenGL( void )
+@@ -218,6 +236,18 @@ static void InitOpenGL( void )
  		GLimp_Init();
  		GLimp_InitExtraExtensions();
  
@@ -11034,7 +11095,7 @@ index 7b008dd..3a63dda 100644
  		strcpy( renderer_buffer, glConfig.renderer_string );
  		Q_strlwr( renderer_buffer );
  
-@@ -268,12 +297,14 @@ void GL_CheckErrors( void ) {
+@@ -268,12 +298,14 @@ void GL_CheckErrors( void ) {
  		case GL_INVALID_OPERATION:
  			strcpy( s, "GL_INVALID_OPERATION" );
  			break;
@@ -11049,7 +11110,7 @@ index 7b008dd..3a63dda 100644
  		case GL_OUT_OF_MEMORY:
  			strcpy( s, "GL_OUT_OF_MEMORY" );
  			break;
-@@ -1003,6 +1034,9 @@ void GfxInfo_f( void )
+@@ -1003,6 +1035,9 @@ void GfxInfo_f( void )
  	if ( r_finish->integer ) {
  		ri.Printf( PRINT_ALL, "Forcing glFinish\n" );
  	}
@@ -11059,13 +11120,13 @@ index 7b008dd..3a63dda 100644
  }
  
  /*
-@@ -1087,7 +1121,40 @@ void R_Register( void )
+@@ -1087,7 +1122,42 @@ void R_Register( void )
  	r_dynamiclight = ri.Cvar_Get( "r_dynamiclight", "1", CVAR_ARCHIVE );
  	r_dlightBacks = ri.Cvar_Get( "r_dlightBacks", "1", CVAR_ARCHIVE );
  	r_finish = ri.Cvar_Get ("r_finish", "0", CVAR_ARCHIVE);
 -	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_NEAREST", CVAR_ARCHIVE );
 +	r_textureMode = ri.Cvar_Get( "r_textureMode", "GL_LINEAR_MIPMAP_LINEAR", CVAR_ARCHIVE );
-+	r_arbedeAniso = ri.Cvar_Get( "r_arbedeAniso", "8", CVAR_ARCHIVE );
++	r_arbedeAniso = ri.Cvar_Get( "r_arbedeAniso", "4", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeAniso, 0, 16, qtrue );
 +	r_arbedePerPixelDlight = ri.Cvar_Get( "r_arbedePerPixelDlight", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedePerPixelDlight, 0, 1, qtrue );
@@ -11073,17 +11134,18 @@ index 7b008dd..3a63dda 100644
 +	ri.Cvar_CheckRange( r_arbedeNormalSpec, 0, 1, qtrue );
 +	r_arbedeEnvReflect = ri.Cvar_Get( "r_arbedeEnvReflect", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeEnvReflect, 0, 1, qtrue );
-+	r_arbedeParallax = ri.Cvar_Get( "r_arbedeParallax", "1", CVAR_ARCHIVE );
++	r_arbedeParallax = ri.Cvar_Get( "r_arbedeParallax", "0", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeParallax, 0, 2, qtrue );
-+	r_arbedeShadows = ri.Cvar_Get( "r_arbedeShadows", "2", CVAR_ARCHIVE );
++	r_arbedeShadows = ri.Cvar_Get( "r_arbedeShadows", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeShadows, 0, 3, qtrue );
 +	r_arbedeContactShadow = ri.Cvar_Get( "r_arbedeContactShadow", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeContactShadow, 0, 1, qtrue );
 +	r_arbedeSoftParticles = ri.Cvar_Get( "r_arbedeSoftParticles", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeSoftParticles, 0, 1, qtrue );
-+	r_arbedeQuality = ri.Cvar_Get( "r_arbedeQuality", "2", CVAR_ARCHIVE );
-+	ri.Cvar_CheckRange( r_arbedeQuality, 0, 3, qtrue );
-+	r_arbedeSSAO = ri.Cvar_Get( "r_arbedeSSAO", "1", CVAR_ARCHIVE );
++	r_arbedeQuality = ri.Cvar_Get( "r_arbedeQuality", "1", CVAR_ARCHIVE );
++	ri.Cvar_CheckRange( r_arbedeQuality, 0, 4, qtrue );
++	r_arbedeConfigSync = ri.Cvar_Get( "r_arbedeConfigSync", "0", 0 );
++	r_arbedeSSAO = ri.Cvar_Get( "r_arbedeSSAO", "0", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeSSAO, 0, 2, qtrue );
 +	r_arbedeBloom = ri.Cvar_Get( "r_arbedeBloom", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeBloom, 0, 1, qtrue );
@@ -11098,10 +11160,11 @@ index 7b008dd..3a63dda 100644
 +	r_arbedeFXAA = ri.Cvar_Get( "r_arbedeFXAA", "1", CVAR_ARCHIVE );
 +	ri.Cvar_CheckRange( r_arbedeFXAA, 0, 1, qtrue );
 +	r_arbedeQuality->modified = qfalse;
++	r_arbedeConfigSync->modified = qfalse;
  	r_swapInterval = ri.Cvar_Get( "r_swapInterval", "0",
  					CVAR_ARCHIVE | CVAR_LATCH );
  	r_gamma = ri.Cvar_Get( "r_gamma", "1.5", CVAR_ARCHIVE );
-@@ -1427,6 +1494,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
+@@ -1427,6 +1497,10 @@ void RE_Shutdown( qboolean destroyWindow ) {
  		R_SyncRenderThread();
  		R_ShutdownCommandBuffers();
  		R_DeleteTextures();
@@ -11112,10 +11175,42 @@ index 7b008dd..3a63dda 100644
  	}
  
  	R_DoneFreeType();
-@@ -1521,3 +1592,66 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
+@@ -1521,3 +1595,103 @@ refexport_t *GetRefAPI ( int apiVersion, refimport_t *rimp ) {
  
  	return &re;
  }
++
++static void R_SyncArbedeResources( void ) {
++#ifdef USE_GLES2
++	int shadows = r_arbedeShadows ? r_arbedeShadows->integer : 0;
++	int softPart = r_arbedeSoftParticles ? r_arbedeSoftParticles->integer : 0;
++	int ssao = r_arbedeSSAO ? r_arbedeSSAO->integer : 0;
++	int bloom = r_arbedeBloom ? r_arbedeBloom->integer : 0;
++	int toneMap = r_arbedeToneMap ? r_arbedeToneMap->integer : 0;
++	int fxaa = r_arbedeFXAA ? r_arbedeFXAA->integer : 0;
++
++	R_UpdateTextureFiltering();
++	if ( r_arbedeAniso ) {
++		r_arbedeAniso->modified = qfalse;
++	}
++	if ( shadows < 2 ) {
++		GLES2_ReleaseShadowFBO();
++	}
++	if ( ssao == 0 ) {
++		GLES2_ReleaseSSAOFBOs();
++	}
++	if ( bloom == 0 ) {
++		GLES2_ReleaseBloomFBOs();
++	}
++	if ( fxaa == 0 ) {
++		GLES2_ReleaseLdrFBO();
++	}
++	if ( !softPart && !ssao && !bloom && !toneMap && !fxaa ) {
++		GLES2_ReleasePostProcessFBOs();
++		GLES2_ReleaseSceneFBO();
++	}
++#endif
++}
 +
 +void R_ApplyArbedeQualityProfile( int level ) {
 +	typedef struct {
@@ -11131,17 +11226,18 @@ index 7b008dd..3a63dda 100644
 +		const char *bloom;
 +		const char *toneMap;
 +		const char *fxaa;
++		const char *cgShadows;
 +	} arbedeProfile_t;
 +
 +	static const arbedeProfile_t profiles[4] = {
-+		/* 0: Hafif (Low) — max FPS, zero offscreen FBO cost */
-+		{ "2",  "0", "0", "0", "0", "0", "1", "0", "0", "0", "0", "0" },
-+		/* 1: Orta (Medium) — balanced smoothness */
-+		{ "4",  "1", "1", "1", "0", "1", "1", "1", "0", "1", "1", "1" },
-+		/* 2: Yüksek (High) — default modern 120 FPS profile */
-+		{ "8",  "1", "1", "1", "1", "2", "1", "1", "1", "1", "1", "1" },
++		/* 0: Düşük (Low) — max FPS, zero shadows, zero offscreen FBO cost */
++		{ "2",  "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0", "0" },
++		/* 1: Standart (Standard — default) — balanced visuals and thermals */
++		{ "4",  "1", "1", "1", "0", "1", "1", "1", "0", "1", "1", "1", "1" },
++		/* 2: Yüksek (High) — dynamic shadows, parallax & SSAO */
++		{ "8",  "1", "1", "1", "1", "2", "1", "1", "1", "1", "1", "1", "1" },
 +		/* 3: Ultra — flagship full visual quality */
-+		{ "16", "1", "1", "1", "2", "3", "1", "1", "2", "1", "1", "1" }
++		{ "16", "1", "1", "1", "2", "3", "1", "1", "2", "1", "1", "1", "1" }
 +	};
 +	const arbedeProfile_t *p;
 +
@@ -11161,23 +11257,27 @@ index 7b008dd..3a63dda 100644
 +	ri.Cvar_Set( "r_arbedeBloom", p->bloom );
 +	ri.Cvar_Set( "r_arbedeToneMap", p->toneMap );
 +	ri.Cvar_Set( "r_arbedeFXAA", p->fxaa );
++	ri.Cvar_Set( "cg_shadows", p->cgShadows );
 +
-+#ifdef USE_GLES2
-+	R_UpdateTextureFiltering();
-+	if ( r_arbedeAniso ) {
-+		r_arbedeAniso->modified = qfalse;
++	R_SyncArbedeResources();
++}
++
++void R_SyncArbedeGraphicsState( void ) {
++	int quality = r_arbedeQuality ? r_arbedeQuality->integer : 1;
++
++	if ( quality < 4 ) {
++		R_ApplyArbedeQualityProfile( quality );
++		return;
 +	}
-+	if ( level < 2 ) {
-+		GLES2_ReleaseShadowFBO();
++
++	/* 4: Özel (Custom) — preserve individual CVar values and keep shadow/FBO state coherent */
++	{
++		int shadows = r_arbedeShadows ? r_arbedeShadows->integer : 0;
++		const char *wantContact = ( shadows > 0 ) ? "1" : "0";
++		ri.Cvar_Set( "r_arbedeContactShadow", wantContact );
++		ri.Cvar_Set( "cg_shadows", wantContact );
 +	}
-+	if ( level == 0 ) {
-+		GLES2_ReleasePostProcessFBOs();
-+		GLES2_ReleaseSceneFBO();
-+	} else if ( level == 1 ) {
-+		/* Orta has SSAO disabled — free half-res SSAO FBOs immediately */
-+		GLES2_ReleaseSSAOFBOs();
-+	}
-+#endif
++	R_SyncArbedeResources();
 +}
 diff --git a/code/renderer_oa/tr_light.c b/code/renderer_oa/tr_light.c
 index 6e120a0..9dbee5c 100644
@@ -11210,7 +11310,7 @@ index 6e120a0..9dbee5c 100644
  	// modify the light by dynamic lights
  	//
 diff --git a/code/renderer_oa/tr_local.h b/code/renderer_oa/tr_local.h
-index 30cc078..37ba6c8 100644
+index 30cc078..1a419ab 100644
 --- a/code/renderer_oa/tr_local.h
 +++ b/code/renderer_oa/tr_local.h
 @@ -76,6 +76,8 @@ typedef struct {
@@ -11256,7 +11356,15 @@ index 30cc078..37ba6c8 100644
  } srfTriangles_t;
  
  // inter-quake-model
-@@ -1290,6 +1304,28 @@ extern	cvar_t	*r_flaresDlight;
+@@ -1037,6 +1051,7 @@ typedef struct {
+ 
+ 	int						frameSceneNum;	// zeroed at RE_BeginFrame
+ 
++	qboolean				arbedeInitialSyncDone;
+ 	qboolean				worldMapLoaded;
+ 	world_t					*world;
+ 
+@@ -1290,6 +1305,30 @@ extern	cvar_t	*r_flaresDlight;
  extern cvar_t	*r_runningOnOuya;
  extern cvar_t	*r_cardboardStereo;
  
@@ -11269,6 +11377,7 @@ index 30cc078..37ba6c8 100644
 +extern cvar_t	*r_arbedeContactShadow;
 +extern cvar_t	*r_arbedeSoftParticles;
 +extern cvar_t	*r_arbedeQuality;
++extern cvar_t	*r_arbedeConfigSync;
 +extern cvar_t	*r_arbedeSSAO;
 +extern cvar_t	*r_arbedeBloom;
 +extern cvar_t	*r_arbedeBloomIntensity;
@@ -11281,11 +11390,12 @@ index 30cc078..37ba6c8 100644
 +void R_DiscardImageAux( image_t *image );
 +void R_UpdateTextureFiltering( void );
 +void R_ApplyArbedeQualityProfile( int level );
++void R_SyncArbedeGraphicsState( void );
 +
  //====================================================================
  
  float R_NoiseGet4f( float x, float y, float z, float t );
-@@ -1390,6 +1426,11 @@ model_t		*R_AllocModel( void );
+@@ -1390,6 +1429,11 @@ model_t		*R_AllocModel( void );
  void    	R_Init( void );
  image_t		*R_FindImageFile( const char *name, qboolean mipmap, qboolean allowPicmip, int glWrapClampMode );
  
@@ -11297,7 +11407,7 @@ index 30cc078..37ba6c8 100644
  image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
  					, qboolean allowPicmip, int wrapClampMode );
  qboolean	R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
-@@ -1516,6 +1557,9 @@ void RB_StageIteratorGeneric( void );
+@@ -1516,6 +1560,9 @@ void RB_StageIteratorGeneric( void );
  void RB_StageIteratorSky( void );
  void RB_StageIteratorVertexLitTexture( void );
  void RB_StageIteratorLightmappedMultitexture( void );

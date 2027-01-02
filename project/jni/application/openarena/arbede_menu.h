@@ -19,7 +19,12 @@ static int statPendingMatches, statPendingWins, statPendingScore, statPendingDea
 static int statLiveActive, statLiveReported, statLiveScore, statLiveDeaths, statLiveRank;
 static int pendingFps = 60, pendingFpsDirty = 0;
 static float pendingDisplayHz = 60.0f;
-static int pendingQuality = 2, pendingQualityDirty = 0;
+static int pendingQuality = 1, pendingQualityDirty = 0;
+static int pendingGfxDirty = 0;
+static int pendingGfxQuality = 1, pendingGfxAniso = 4, pendingGfxDlight = 1;
+static int pendingGfxSurface = 1, pendingGfxParallax = 0, pendingGfxShadows = 1;
+static int pendingGfxSoftPart = 1, pendingGfxSsao = 0, pendingGfxBloomTone = 1, pendingGfxFxaa = 1;
+static int arbedeGfxSyncCounter = 0;
 
 JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_menuPage(JNIEnv *env, jclass type) {
     pthread_mutex_lock(&menuLock);
@@ -47,10 +52,41 @@ JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(
 
 JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(
         JNIEnv *env, jclass type, jint level) {
-    int normalized = (level >= 0 && level <= 3) ? level : 2;
+    int normalized = (level >= 0 && level <= 4) ? level : 1;
     pthread_mutex_lock(&menuLock);
     pendingQuality = normalized;
     pendingQualityDirty = 1;
+    pendingGfxDirty = 0;
+    pthread_mutex_unlock(&menuLock);
+}
+
+JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_setGraphicsConfig(
+        JNIEnv *env, jclass type,
+        jint quality, jint aniso, jint dlight, jint surfaceDetail, jint parallax,
+        jint shadows, jint softParticles, jint ssao, jint bloomTone, jint fxaa) {
+    int q = (quality >= 0 && quality <= 4) ? quality : 1;
+    int a = (aniso == 2 || aniso == 4 || aniso == 8 || aniso == 16) ? aniso : 4;
+    int dl = dlight ? 1 : 0;
+    int sd = surfaceDetail ? 1 : 0;
+    int px = (parallax < 0) ? 0 : (parallax > 2 ? 2 : parallax);
+    int sh = (shadows < 0) ? 0 : (shadows > 3 ? 3 : shadows);
+    int sp = softParticles ? 1 : 0;
+    int ao = (ssao < 0) ? 0 : (ssao > 2 ? 2 : ssao);
+    int bt = bloomTone ? 1 : 0;
+    int fx = fxaa ? 1 : 0;
+    pthread_mutex_lock(&menuLock);
+    pendingGfxQuality = q;
+    pendingGfxAniso = a;
+    pendingGfxDlight = dl;
+    pendingGfxSurface = sd;
+    pendingGfxParallax = px;
+    pendingGfxShadows = sh;
+    pendingGfxSoftPart = sp;
+    pendingGfxSsao = ao;
+    pendingGfxBloomTone = bt;
+    pendingGfxFxaa = fx;
+    pendingGfxDirty = 1;
+    pendingQualityDirty = 0;
     pthread_mutex_unlock(&menuLock);
 }
 
@@ -205,6 +241,18 @@ static void Arbede_MenuFrame(int page) {
     int applyQuality = pendingQualityDirty;
     int qualityVal = pendingQuality;
     pendingQualityDirty = 0;
+    int applyGfx = pendingGfxDirty;
+    int gfxQuality = pendingGfxQuality;
+    int gfxAniso = pendingGfxAniso;
+    int gfxDlight = pendingGfxDlight;
+    int gfxSurface = pendingGfxSurface;
+    int gfxParallax = pendingGfxParallax;
+    int gfxShadows = pendingGfxShadows;
+    int gfxSoftPart = pendingGfxSoftPart;
+    int gfxSsao = pendingGfxSsao;
+    int gfxBloomTone = pendingGfxBloomTone;
+    int gfxFxaa = pendingGfxFxaa;
+    pendingGfxDirty = 0;
     int action = page == menuPage ? menuRequest : 0;
     if (action == MENU_READ || (action == MENU_SERVERS && page == MENU_HOME))
         Menu_Snapshot(action);
@@ -222,8 +270,32 @@ static void Arbede_MenuFrame(int page) {
         Cvar_SetValue("com_maxfps", fpsVal);
         Sys_ADPF_SetTargetFps(fpsVal, hzVal);
     }
-    if (applyQuality) {
+    if (applyGfx) {
+        Cvar_SetValue("r_bloom", 0);
+        if (gfxQuality == 4) {
+            int wantContact = gfxShadows > 0 ? 1 : 0;
+            Cvar_SetValue("r_arbedeAniso", gfxAniso);
+            Cvar_SetValue("r_arbedePerPixelDlight", gfxDlight);
+            Cvar_SetValue("r_arbedeNormalSpec", gfxSurface);
+            Cvar_SetValue("r_arbedeEnvReflect", gfxSurface);
+            Cvar_SetValue("r_arbedeParallax", gfxParallax);
+            Cvar_SetValue("r_arbedeShadows", gfxShadows);
+            Cvar_SetValue("r_arbedeContactShadow", wantContact);
+            Cvar_SetValue("cg_shadows", wantContact);
+            Cvar_SetValue("r_arbedeSoftParticles", gfxSoftPart);
+            Cvar_SetValue("r_arbedeSSAO", gfxSsao);
+            Cvar_SetValue("r_arbedeBloom", gfxBloomTone);
+            Cvar_SetValue("r_arbedeToneMap", gfxBloomTone);
+            Cvar_SetValue("r_arbedeFXAA", gfxFxaa);
+        }
+        Cvar_SetValue("r_arbedeQuality", gfxQuality);
+        arbedeGfxSyncCounter++;
+        Cvar_SetValue("r_arbedeConfigSync", arbedeGfxSyncCounter);
+    } else if (applyQuality) {
+        Cvar_SetValue("r_bloom", 0);
         Cvar_SetValue("r_arbedeQuality", qualityVal);
+        arbedeGfxSyncCounter++;
+        Cvar_SetValue("r_arbedeConfigSync", arbedeGfxSyncCounter);
     }
     if (action == MENU_APPLY && (page == MENU_HOME || page == MENU_PAUSE || clc.state == CA_ACTIVE)) {
         Cbuf_AddText(command);

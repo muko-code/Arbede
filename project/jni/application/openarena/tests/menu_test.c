@@ -10,21 +10,35 @@ static struct { int state; } clc;
 static struct { struct { int valid; struct { int pm_type; int persistant[16]; } ps; } snap; } cl;
 static struct { int integer; } server, *com_sv_running = &server;
 static int uivm = 1, catcher = KEYCATCH_UI, resumed, top, maxfps = -1, adpfFps = -1, quality = -1;
+static int configSync = 0, legacyBloom = -1, cgShadows = -1, arbedeShadows = -1, arbedeContact = -1;
+static int arbedeAniso = -1, arbedeDlight = -1, arbedeNormalSpec = -1, arbedeEnvReflect = -1;
+static int arbedeParallax = -1, arbedeSoftPart = -1, arbedeSsao = -1, arbedeBloom = -1;
+static int arbedeToneMap = -1, arbedeFxaa = -1;
 static float adpfHz = 0.0f;
 static char queued[4096];
 static int Key_GetCatcher(void) { return catcher; }
 static void Cbuf_AddText(const char *cmd) { strcpy(queued, cmd); }
 static const char *NET_AdrToStringwPort(int adr) { return "192.168.1.9:27960"; }
 static void Cvar_SetValue(const char *key, float value) {
-    if (!strcmp(key, "arbede_hudTop")) {
-        top = (int)value;
-    } else if (!strcmp(key, "com_maxfps")) {
-        maxfps = (int)value;
-    } else if (!strcmp(key, "r_arbedeQuality")) {
-        quality = (int)value;
-    } else {
-        assert(0 && "Unexpected Cvar_SetValue key");
-    }
+    if (!strcmp(key, "arbede_hudTop")) top = (int)value;
+    else if (!strcmp(key, "com_maxfps")) maxfps = (int)value;
+    else if (!strcmp(key, "r_arbedeQuality")) quality = (int)value;
+    else if (!strcmp(key, "r_arbedeConfigSync")) configSync = (int)value;
+    else if (!strcmp(key, "r_bloom")) legacyBloom = (int)value;
+    else if (!strcmp(key, "cg_shadows")) cgShadows = (int)value;
+    else if (!strcmp(key, "r_arbedeShadows")) arbedeShadows = (int)value;
+    else if (!strcmp(key, "r_arbedeContactShadow")) arbedeContact = (int)value;
+    else if (!strcmp(key, "r_arbedeAniso")) arbedeAniso = (int)value;
+    else if (!strcmp(key, "r_arbedePerPixelDlight")) arbedeDlight = (int)value;
+    else if (!strcmp(key, "r_arbedeNormalSpec")) arbedeNormalSpec = (int)value;
+    else if (!strcmp(key, "r_arbedeEnvReflect")) arbedeEnvReflect = (int)value;
+    else if (!strcmp(key, "r_arbedeParallax")) arbedeParallax = (int)value;
+    else if (!strcmp(key, "r_arbedeSoftParticles")) arbedeSoftPart = (int)value;
+    else if (!strcmp(key, "r_arbedeSSAO")) arbedeSsao = (int)value;
+    else if (!strcmp(key, "r_arbedeBloom")) arbedeBloom = (int)value;
+    else if (!strcmp(key, "r_arbedeToneMap")) arbedeToneMap = (int)value;
+    else if (!strcmp(key, "r_arbedeFXAA")) arbedeFxaa = (int)value;
+    else assert(0 && "Unexpected Cvar_SetValue key");
 }
 static void Sys_ADPF_SetTargetFps(int fps, float hz) {
     adpfFps = fps;
@@ -51,17 +65,29 @@ int main(void) {
     Arbede_MenuFrame(MENU_HOME);
     assert(top == 88);
     assert(maxfps == 120 && adpfFps == 120 && adpfHz == 120.0f);
-    assert(quality == 0);
+    assert(quality == 0 && configSync == 1 && legacyBloom == 0);
     Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 0, 144.0f);
     Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(NULL, NULL, 3);
     Arbede_MenuFrame(MENU_HOME);
     assert(maxfps == 0 && adpfFps == 0 && adpfHz == 144.0f);
-    assert(quality == 3);
+    assert(quality == 3 && configSync == 2);
     Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 77, 10.0f);
     Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(NULL, NULL, 99);
     Arbede_MenuFrame(MENU_HOME);
     assert(maxfps == 60 && adpfFps == 60 && adpfHz == 60.0f);
-    assert(quality == 2);
+    assert(quality == 1 && configSync == 3); // Invalid clamps to Standart (1)
+    // Custom (4) with Shadows=0 must turn off contactShadow & cg_shadows and bump r_arbedeConfigSync
+    Java_com_mukocode_arbede_TouchOverlay_setGraphicsConfig(NULL, NULL, 4, 8, 1, 1, 1, 0, 1, 0, 1, 1);
+    Arbede_MenuFrame(MENU_HOME);
+    assert(quality == 4 && configSync == 4 && legacyBloom == 0);
+    assert(arbedeAniso == 8 && arbedeDlight == 1 && arbedeNormalSpec == 1 && arbedeEnvReflect == 1);
+    assert(arbedeParallax == 1 && arbedeShadows == 0 && arbedeContact == 0 && cgShadows == 0);
+    assert(arbedeSoftPart == 1 && arbedeSsao == 0 && arbedeBloom == 1 && arbedeToneMap == 1 && arbedeFxaa == 1);
+    // Custom (4) with Shadows=2 must enable contactShadow & cg_shadows
+    Java_com_mukocode_arbede_TouchOverlay_setGraphicsConfig(NULL, NULL, 4, 16, 0, 0, 2, 2, 0, 2, 0, 0);
+    Arbede_MenuFrame(MENU_HOME);
+    assert(quality == 4 && configSync == 5);
+    assert(arbedeAniso == 16 && arbedeShadows == 2 && arbedeContact == 1 && cgShadows == 1 && arbedeSsao == 2);
     request(MENU_HOME, MENU_READ);
     assert(ARBEDE_STEP > ARBEDE_TEXT + 2);
     assert(top + ARBEDE_LINES * ARBEDE_STEP + 18 < ARBEDE_STATUS(top));

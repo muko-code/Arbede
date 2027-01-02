@@ -220,6 +220,7 @@ typedef struct {
 	char lastBloomPreSrc[4096];
 	char lastCompositeSrc[4096];
 	char lastFxaaSrc[4096];
+	int glQueryCalls;
 	GLuint nextId;
 } MockGL;
 
@@ -246,6 +247,7 @@ static void glDisable(GLenum cap) {
 	else if (cap == GL_CULL_FACE) mgl.cullEnabled = GL_FALSE;
 }
 static GLboolean glIsEnabled(GLenum cap) {
+	mgl.glQueryCalls++;
 	if (cap == GL_SCISSOR_TEST) return mgl.scissorEnabled;
 	if (cap == GL_BLEND) return mgl.blendEnabled;
 	if (cap == GL_DEPTH_TEST) return mgl.depthEnabled;
@@ -253,6 +255,7 @@ static GLboolean glIsEnabled(GLenum cap) {
 	return GL_FALSE;
 }
 static void glGetBooleanv(GLenum pname, GLboolean *params) {
+	mgl.glQueryCalls++;
 	if (pname == GL_COLOR_WRITEMASK) {
 		memcpy(params, mgl.colorMask, 4);
 	} else if (pname == GL_DEPTH_WRITEMASK) {
@@ -260,6 +263,7 @@ static void glGetBooleanv(GLenum pname, GLboolean *params) {
 	}
 }
 static void glGetIntegerv(GLenum pname, GLint *params) {
+	mgl.glQueryCalls++;
 	if (pname == 0x87FE /* GL_NUM_PROGRAM_BINARY_FORMATS */) {
 		*params = mgl.numBinaryFormats;
 	} else if (pname == GL_SCISSOR_BOX) {
@@ -937,7 +941,7 @@ int main(void) {
 	                                   1, 0, 0.42f, modelOrg, modelAxis) == 1);
 	assert(fabsf(mgl.lastBacklerp - 0.42f) < 1e-5f);
 	assert(mgl.genBuffersCalls == genBeforeMd3 + 3); // Reuses existing MD3 GPU VBO cache
-	GLES2_Shadow_EndPass();
+	GLES2_Shadow_EndPass(0, 0, 1920, 1080);
 	assert(GLES2_Shadow_IsActive() == 1);
 	assert(mgl.boundFramebuffer == 0);
 	assert(mgl.colorMask[0] == GL_TRUE && mgl.viewportBox[2] == 1920 && mgl.viewportBox[3] == 1080);
@@ -956,7 +960,7 @@ int main(void) {
 	assert(GLES2_Shadow_BeginPass(2048, lightVP, sLightDir, 2) == 1);
 	assert(GLES2_Shadow_Resolution() == 2048);
 	assert(mgl.deleteFramebuffersCalls == delFboBefore + 1);
-	GLES2_Shadow_EndPass();
+	GLES2_Shadow_EndPass(0, 0, 1920, 1080);
 	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
 	                              1, 0, 1.0f, 1.0f, NULL);
 	assert(fabsf(mgl.lastShadowParams[2] - 2.0f) < 1e-5f);
@@ -1090,7 +1094,34 @@ int main(void) {
 	GLES2_SceneFBO_EndAndPostProcess(0, 0, 1280, 720, &post);
 	assert(fabsf(mgl.lastBloomParams[0] - 0.85f) < 1e-4f);
 
-	// Immediate VRAM release helpers (called by R_ApplyArbedeQualityProfile when switching to Hafif/Orta).
+	// 6g. Phase V71: Steady-state Shadow + Scene + CopyDepth + SSAO + PostProcess uses ZERO glGet*/glIsEnabled queries,
+	// and GLES2_SyncAfterFBO preserves dlightSerial & TMU 3/4 caches.
+	{
+		int queriesBefore = mgl.glQueryCalls;
+		unsigned int serialBefore = g2.dlightSerial;
+		GLuint envBefore = g2.boundEnvTex;
+		assert(GLES2_Shadow_BeginPass(2048, lightVP, sLightDir, 2) == 1);
+		GLES2_Shadow_EndPass(0, 0, 1280, 720);
+		GLES2_SyncAfterFBO();
+		assert(g2.dlightSerial == serialBefore);
+		assert(g2.boundEnvTex == envBefore);
+		assert(GLES2_SceneFBO_Begin(1280, 720, 1, 0, 4.0f, 4096.0f, perspProj) == 1);
+		assert(GLES2_SceneFBO_CopyDepth() == 1);
+		GLES2_SceneFBO_ApplySSAO(1);
+		GLES2_SyncAfterFBO();
+		post.bloomUltra = 0;
+		post.fxaaEnabled = 1;
+		GLES2_SceneFBO_EndAndPostProcess(0, 0, 1280, 720, &post);
+		GLES2_SyncAfterFBO();
+		assert(mgl.glQueryCalls == queriesBefore);
+		assert(g2.dlightSerial == serialBefore);
+	}
+
+	// Immediate VRAM release helpers (called by R_SyncArbedeGraphicsState when toggling presets or Custom settings).
+	GLES2_ReleaseBloomFBOs();
+	assert(g2.bloomMipCount == 0);
+	GLES2_ReleaseLdrFBO();
+	assert(g2.ldrFbo == 0);
 	GLES2_ReleaseShadowFBO();
 	GLES2_ReleaseSSAOFBOs();
 	GLES2_ReleasePostProcessFBOs();

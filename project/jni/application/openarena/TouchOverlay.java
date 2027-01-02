@@ -34,6 +34,9 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private static native void safeTop(int top);
     private static native void setDisplayFps(int maxFps, float maxDisplayHz);
     private static native void setGraphicsQuality(int level);
+    private static native void setGraphicsConfig(
+            int quality, int aniso, int dlight, int surfaceDetail, int parallax,
+            int shadows, int softParticles, int ssao, int bloomTone, int fxaa);
     private static native boolean hasStats();
     private static native boolean drainStatsInto(int[] out);
     static native byte[] reply(int serial);
@@ -122,6 +125,16 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         }
     }
 
+    void applyGraphicsConfig(GameSettings.Quality.GraphicsConfig cfg) {
+        if (cfg == null) return;
+        if (MainActivity.ApplicationLibraryLoaded) {
+            setGraphicsConfig(
+                    cfg.quality, cfg.aniso, cfg.dlight, cfg.surfaceDetail, cfg.parallax,
+                    cfg.shadows, cfg.softParticles, cfg.ssao, cfg.bloomTone, cfg.fxaa);
+            graphicsQualitySynced = true;
+        }
+    }
+
     private float applyDisplayRefreshPolicy(int fpsLimit) {
         float maxHz = 60f;
         Display display = resolveDisplay();
@@ -206,7 +219,8 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         }
         if (value) {
             applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
-            applyGraphicsQuality(GameSettings.Quality.load(activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
+            applyGraphicsConfig(GameSettings.Quality.loadConfig(
+                    activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
         }
     }
 
@@ -291,7 +305,8 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     void syncAfterResume() {
         reset();
         applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
-        applyGraphicsQuality(GameSettings.Quality.load(activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
+        applyGraphicsConfig(GameSettings.Quality.loadConfig(
+                activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
         if (MainActivity.ApplicationLibraryLoaded && !framePending) {
             framePending = true;
             post(this);
@@ -305,7 +320,8 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
             applyDisplayFps(DisplayFps.load(activity.getSharedPreferences(DisplayFps.PREFS, 0)));
         }
         if (!graphicsQualitySynced) {
-            applyGraphicsQuality(GameSettings.Quality.load(activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
+            applyGraphicsConfig(GameSettings.Quality.loadConfig(
+                    activity.getSharedPreferences(GameSettings.Quality.PREFS, 0)));
         }
         if (hasStats() && drainStatsInto(statScratch)) {
             CareerStats.record(activity.getSharedPreferences(CareerStats.PREFS, 0),
