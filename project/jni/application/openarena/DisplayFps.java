@@ -52,9 +52,22 @@ final class DisplayFps {
         return normalized;
     }
 
-    /** VSync swap interval: 1 (tear-free) for fixed 60/90/120 Hz targets, 0 for Unlimited. */
+    /**
+     * Swap interval for Android SurfaceFlinger: always 0 so EGL never hard-stalls onto a 60->30->20 FPS
+     * VSync halving cliff when a frame slightly exceeds budget; SurfaceFlinger still composites tear-free
+     * on VSync while Com_Frame's CLOCK_MONOTONIC pacer and Surface.setFrameRate/Display.Mode hold the
+     * exact user FPS target without double pacing.
+     */
     static int preferredSwapInterval(int fpsLimit) {
-        return normalize(fpsLimit) == FPS_UNLIMITED ? 0 : 1;
+        normalize(fpsLimit);
+        return 0;
+    }
+
+    /** True when hardware VSync (swapInterval >= 1) already matches target FPS within +-2 Hz. */
+    static boolean shouldBypassSoftwarePacing(int swapInterval, int fpsLimit, float actualDisplayHz) {
+        if (swapInterval <= 0 || fpsLimit <= 0) return false;
+        if (actualDisplayHz < 30f || actualDisplayHz > 360f) return false;
+        return Math.abs(actualDisplayHz - (float) fpsLimit) <= 2.0f;
     }
 
     /** Fixed-source frame rate hint for 60/90/120 so LTPO panels lock cleanly; default for Unlimited. */

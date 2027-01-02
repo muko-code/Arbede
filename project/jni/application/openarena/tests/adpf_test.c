@@ -83,10 +83,12 @@ static void reset_counters(void) {
 }
 
 int main(void) {
-    // 1. Target duration math for 60 / 90 / 120 / Unlimited across refresh rates.
+    // 1. Target duration math for 60 / 90 / 120 / Unlimited across refresh rates (clamped to active display Hz).
     assert(Sys_ADPF_ComputeTargetNanos(60, 120.0f) == 16666666LL);
     assert(Sys_ADPF_ComputeTargetNanos(90, 120.0f) == 11111111LL);
     assert(Sys_ADPF_ComputeTargetNanos(120, 120.0f) == 8333333LL);
+    assert(Sys_ADPF_ComputeTargetNanos(120, 60.0f) == 16666666LL);
+    assert(Sys_ADPF_ComputeTargetNanos(90, 60.0f) == 16666666LL);
     assert(Sys_ADPF_ComputeTargetNanos(0, 120.0f) == 8333333LL);
     assert(Sys_ADPF_ComputeTargetNanos(0, 144.0f) == 6944444LL);
     assert(Sys_ADPF_ComputeTargetNanos(0, 0.0f) == 16666666LL);
@@ -116,8 +118,17 @@ int main(void) {
     assert(mockUpdateTargetCalls == 0);
     Sys_ADPF_SetTargetFps(120, 120.0f);
     assert(mockUpdateTargetCalls == 1 && mockLastTargetNanos == 8333333LL);
+    // Live display refresh drop (e.g., thermal 120 Hz -> 60 Hz) immediately relaxes ADPF target to 16.67 ms.
+    Sys_ADPF_SetDisplayRefreshHz(60.0f);
+    assert(mockUpdateTargetCalls == 2 && mockLastTargetNanos == 16666666LL);
+    assert(Sys_ADPF_GetTargetNanos() == 16666666LL);
+    Sys_ADPF_SetDisplayRefreshHz(120.0f);
+    assert(mockUpdateTargetCalls == 3 && mockLastTargetNanos == 8333333LL);
     Sys_ADPF_SetTargetFps(0, 144.0f);
-    assert(mockUpdateTargetCalls == 2 && mockLastTargetNanos == 6944444LL);
+    assert(mockUpdateTargetCalls == 4 && mockLastTargetNanos == 6944444LL);
+    // ReportWorkDuration2 falls back cleanly to reportActualWorkDuration when API 34+ hooks are absent.
+    Sys_ADPF_ReportWorkDuration2(12500000LL, 6200000LL, 6300000LL);
+    assert(mockReportCalls == 2 && mockLastReportedNanos == 12500000LL);
 
     // 4. Render thread TID change recreates session cleanly without leaking the old one.
     mockCurrentTid = 5150;
@@ -129,10 +140,10 @@ int main(void) {
     Sys_ADPF_Pause();
     assert(Sys_ADPF_IsActive() == 0 && mockCloseCalls == 2);
     Sys_ADPF_ReportWorkDuration(2000000LL);
-    assert(mockCreateCalls == 2 && mockReportCalls == 2);
+    assert(mockCreateCalls == 2 && mockReportCalls == 3);
     Sys_ADPF_Resume();
     Sys_ADPF_ReportWorkDuration(2800000LL);
-    assert(Sys_ADPF_IsActive() == 1 && mockCreateCalls == 3 && mockReportCalls == 3);
+    assert(Sys_ADPF_IsActive() == 1 && mockCreateCalls == 3 && mockReportCalls == 4);
     assert(mockLastReportedNanos == 2800000LL);
 
     // 6. Shutdown closes active session cleanly.

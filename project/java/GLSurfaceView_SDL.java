@@ -1415,7 +1415,7 @@ public class GLSurfaceView_SDL extends SurfaceView implements SurfaceHolder.Call
 	private GLWrapper mGLWrapper;
 	private int mDebugFlags;
 	private KeyguardManager mKeyguardManager;
-	private volatile int mTargetSwapInterval = 1;
+	private volatile int mTargetSwapInterval = 0;
 	private int mAppliedSwapInterval = -1;
 	private volatile float mTargetFrameRate = 60f;
 	private volatile boolean mFrameRateFixed = true;

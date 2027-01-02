@@ -65,6 +65,8 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
     private volatile boolean gyroZoomed;
     private volatile boolean displayFpsSynced;
     private volatile boolean graphicsQualitySynced;
+    private volatile int lastAppliedFps = DisplayFps.FPS_60;
+    private volatile float lastReportedDisplayHz = 0f;
     private Dialog panel;
     private final ArenaHud hud = new ArenaHud();
     private volatile int mode;
@@ -82,7 +84,7 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         displayListener = new DisplayManager.DisplayListener() {
             @Override public void onDisplayAdded(int displayId) {}
             @Override public void onDisplayRemoved(int displayId) {}
-            @Override public void onDisplayChanged(int displayId) { refreshDisplayRotation(); }
+            @Override public void onDisplayChanged(int displayId) { handleDisplayChanged(displayId); }
         };
         axes = loadControls();
         refreshDisplayRotation();
@@ -103,16 +105,42 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
         return display;
     }
 
+    private static float sanitizeDisplayHz(float hz) {
+        return (hz >= 30f && hz <= 360f) ? hz : 60f;
+    }
+
+    private float readActualDisplayHz(Display display) {
+        if (display == null) return 60f;
+        return sanitizeDisplayHz(display.getRefreshRate());
+    }
+
     private void refreshDisplayRotation() {
         Display display = resolveDisplay();
         if (display != null) displayRotation = display.getRotation();
     }
 
+    private void handleDisplayChanged(int displayId) {
+        Display display = resolveDisplay();
+        if (display == null) return;
+        if (display.getDisplayId() != displayId) return;
+        displayRotation = display.getRotation();
+        float actualHz = readActualDisplayHz(display);
+        if (Math.abs(actualHz - lastReportedDisplayHz) >= 0.5f) {
+            lastReportedDisplayHz = actualHz;
+            if (MainActivity.ApplicationLibraryLoaded) {
+                setDisplayFps(lastAppliedFps, actualHz);
+                displayFpsSynced = true;
+            }
+        }
+    }
+
     void applyDisplayFps(int fpsLimit) {
         int normalized = DisplayFps.normalize(fpsLimit);
-        float maxDisplayHz = applyDisplayRefreshPolicy(normalized);
+        lastAppliedFps = normalized;
+        float actualDisplayHz = applyDisplayRefreshPolicy(normalized);
+        lastReportedDisplayHz = actualDisplayHz;
         if (MainActivity.ApplicationLibraryLoaded) {
-            setDisplayFps(normalized, maxDisplayHz);
+            setDisplayFps(normalized, actualDisplayHz);
             displayFpsSynced = true;
         }
     }
@@ -137,9 +165,11 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
 
     private float applyDisplayRefreshPolicy(int fpsLimit) {
         float maxHz = 60f;
+        float actualHz = 60f;
         Display display = resolveDisplay();
         if (display != null) {
-            maxHz = Math.max(maxHz, display.getRefreshRate());
+            actualHz = readActualDisplayHz(display);
+            maxHz = Math.max(maxHz, actualHz);
             Display.Mode active = display.getMode();
             Display.Mode[] modes = display.getSupportedModes();
             if (modes != null && modes.length > 0) {
@@ -169,13 +199,14 @@ final class TouchOverlay extends View implements Runnable, GyroAim.Source, Senso
                     }
                 }
             }
+            actualHz = readActualDisplayHz(display);
         }
         if (activity.mGLView != null) {
             float targetHz = DisplayFps.targetFrameRateHz(fpsLimit, maxHz);
             activity.mGLView.setPreferredFrameRate(targetHz, DisplayFps.isFixedSourceFrameRate(fpsLimit));
             activity.mGLView.setSwapInterval(DisplayFps.preferredSwapInterval(fpsLimit));
         }
-        return maxHz;
+        return actualHz;
     }
 
     private TouchAxes loadControls() {

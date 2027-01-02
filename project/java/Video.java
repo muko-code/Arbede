@@ -677,9 +677,8 @@ class DemoRenderer extends GLSurfaceView_SDL.Renderer
 		accelerometer = new AccelerometerReader(context);
 		if( Globals.MoveMouseWithGyroscope )
 			startAccelerometerGyroscope(1);
-		// Tweak video thread priority, if user selected big audio buffer
-		if( Globals.AudioBufferConfig >= 2 )
-			Thread.currentThread().setPriority( (Thread.NORM_PRIORITY + Thread.MIN_PRIORITY) / 2 ); // Lower than normal
+		// Keep render/game thread at normal priority for stable 60/90/120 FPS frame pacing
+		// (downgrading priority for AudioBufferConfig >= 2 starved rendering on modern Android schedulers).
 		// Calls main() and never returns, hehe - we'll call eglSwapBuffers() from native code
 		String commandline = Globals.CommandLine;
 		if( context.getIntent() != null && context.getIntent().getScheme() != null &&

@@ -1355,7 +1355,7 @@ index 00566ae..51aed98 100644
  }
  
 diff --git a/code/qcommon/common.c b/code/qcommon/common.c
-index 25bb1c1..d97be3c 100644
+index 25bb1c1..2b24cc6 100644
 --- a/code/qcommon/common.c
 +++ b/code/qcommon/common.c
 @@ -37,9 +37,12 @@ int demo_protocols[] =
@@ -1454,7 +1454,7 @@ index 25bb1c1..d97be3c 100644
   
  	int		timeBeforeFirstEvents;
  	int		timeBeforeServer;
-@@ -3096,60 +3110,99 @@ void Com_Frame( void ) {
+@@ -3096,60 +3110,118 @@ void Com_Frame( void ) {
  		timeBeforeFirstEvents = Sys_Milliseconds ();
  	}
  
@@ -1504,6 +1504,19 @@ index 25bb1c1..d97be3c 100644
 +				// Unlimited mode: keep a 250 FPS (4 ms) floor so Q3 integer-msec physics & netcode stay stable.
 +				minUsec = 4000LL;
 +			}
++#ifndef DEDICATED
++			if ( maxfps > 0 && Sys_GetSwapInterval() >= 1 ) {
++				float displayHz = Sys_ADPF_GetDisplayRefreshHz();
++				float diffHz = displayHz - (float)maxfps;
++				if ( diffHz < 0.0f ) {
++					diffHz = -diffHz;
++				}
++				if ( diffHz <= 2.0f ) {
++					// Hardware VSync already matches target refresh rate: skip software sleep to avoid double pacing.
++					minUsec = 0;
++				}
++			}
++#endif
  		}
 +	} else {
 +		minUsec = 1000LL;
@@ -1524,8 +1537,22 @@ index 25bb1c1..d97be3c 100644
 +		lastFrameUsec = nowUsec;
 +		biasUsec = 0;
 +	}
-+
+ 
+-			if(timeValSV < timeVal)
+-				timeVal = timeValSV;
 +	if ( minUsec > 0 ) {
++		int64_t maxBias = minUsec / 2;
++		if ( maxBias > 4000LL ) {
++			maxBias = 4000LL;
+ 		}
+-		else
+-			timeVal = Com_TimeVal(minMsec);
+-		
+-		if(com_busyWait->integer || timeVal < 1)
+-			NET_Sleep(0);
+-		else
+-			NET_Sleep(timeVal - 1);
+-	} while(Com_TimeVal(minMsec));
 +		targetUsec = lastFrameUsec + minUsec - biasUsec;
 +		for ( ;; ) {
 +			int64_t remUsec, waitUsec;
@@ -1535,12 +1562,10 @@ index 25bb1c1..d97be3c 100644
 +			if ( svRunning ) {
 +				timeValSV = SV_SendQueuedPackets();
 +			}
- 
--			if(timeValSV < timeVal)
--				timeVal = timeValSV;
++
 +			nowUsec = Sys_Microseconds();
 +			remUsec = targetUsec - nowUsec;
-+			if ( remUsec <= 0 ) {
++			if ( remUsec <= 0 || ( !com_busyWait->integer && remUsec <= 80LL ) ) {
 +				break;
 +			}
 +
@@ -1552,29 +1577,23 @@ index 25bb1c1..d97be3c 100644
 +				}
 +			}
 +
-+			if ( com_busyWait->integer || waitUsec <= 350LL ) {
++			if ( com_busyWait->integer ) {
 +				NET_Sleep( 0 );
-+			} else if ( waitUsec >= 2000LL ) {
++			} else if ( svRunning && waitUsec >= 2000LL ) {
 +				NET_Sleep( (int)( ( waitUsec - 1000LL ) / 1000LL ) );
++			} else if ( waitUsec > 100LL ) {
++				Sys_SleepMicroseconds( waitUsec - 80LL );
 +			} else {
-+				Sys_SleepMicroseconds( waitUsec - 250LL );
++				Sys_SleepMicroseconds( 80LL );
 +			}
- 		}
--		else
--			timeVal = Com_TimeVal(minMsec);
--		
--		if(com_busyWait->integer || timeVal < 1)
--			NET_Sleep(0);
--		else
--			NET_Sleep(timeVal - 1);
--	} while(Com_TimeVal(minMsec));
++		}
 +
 +		nowUsec = Sys_Microseconds();
 +		biasUsec += ( nowUsec - lastFrameUsec ) - minUsec;
-+		if ( biasUsec > minUsec ) {
-+			biasUsec = minUsec;
-+		} else if ( biasUsec < -minUsec ) {
-+			biasUsec = -minUsec;
++		if ( biasUsec > maxBias ) {
++			biasUsec = maxBias;
++		} else if ( biasUsec < -maxBias ) {
++			biasUsec = -maxBias;
 +		}
 +	} else {
 +		if ( com_sv_running->integer ) {
@@ -1598,25 +1617,52 @@ index 25bb1c1..d97be3c 100644
  
  	Cbuf_Execute ();
  
-@@ -3259,6 +3312,24 @@ void Com_Frame( void ) {
+@@ -3259,6 +3331,51 @@ void Com_Frame( void ) {
  
  	Com_ReadFromPipe( );
  
 +#ifndef DEDICATED
 +	if ( !com_dedicated->integer ) {
 +		int64_t swapWaitUsec = Sys_ConsumeSwapWaitUsec();
-+		int64_t activeWorkUsec = ( Sys_Microseconds() - workStartUsec ) - swapWaitUsec;
++		int64_t frameWorkUsec = Sys_Microseconds() - workStartUsec;
++		int64_t cpuWorkUsec = frameWorkUsec - swapWaitUsec;
++		int64_t activeWorkUsec;
++		int64_t gpuWorkUsec = 0;
++		int swapInt = Sys_GetSwapInterval();
 +		int cfgMaxFps = com_maxfps ? com_maxfps->integer : 60;
 +		if ( cfgMaxFps != lastAdpfMaxFps ) {
 +			lastAdpfMaxFps = cfgMaxFps;
 +			Sys_ADPF_SetTargetFps( cfgMaxFps, Sys_ADPF_GetDisplayRefreshHz() );
++		}
++		if ( cpuWorkUsec < 100LL ) {
++			cpuWorkUsec = 100LL;
++		}
++		if ( swapInt == 0 ) {
++			// With swapInterval=0 on SurfaceFlinger, swapWaitUsec is GPU backpressure (never VSync idle).
++			activeWorkUsec = frameWorkUsec;
++			gpuWorkUsec = swapWaitUsec;
++		} else {
++			// With hardware VSync, exclude idle VSync wait when early, but report real overrun when late.
++			int64_t targetUsecAdpf = Sys_ADPF_GetTargetNanos() / 1000LL;
++			if ( frameWorkUsec > targetUsecAdpf + 500LL ) {
++				activeWorkUsec = frameWorkUsec;
++				gpuWorkUsec = swapWaitUsec;
++			} else {
++				activeWorkUsec = cpuWorkUsec;
++			}
 +		}
 +		if ( activeWorkUsec < 100LL ) {
 +			activeWorkUsec = 100LL;
 +		} else if ( activeWorkUsec > 250000LL ) {
 +			activeWorkUsec = 250000LL;
 +		}
-+		Sys_ADPF_ReportWorkDuration( activeWorkUsec * 1000LL );
++		if ( cpuWorkUsec > activeWorkUsec ) {
++			cpuWorkUsec = activeWorkUsec;
++		}
++		if ( gpuWorkUsec > activeWorkUsec ) {
++			gpuWorkUsec = activeWorkUsec;
++		}
++		Sys_ADPF_ReportWorkDuration2( activeWorkUsec * 1000LL, cpuWorkUsec * 1000LL, gpuWorkUsec * 1000LL );
 +	}
 +#endif
 +
@@ -1637,7 +1683,7 @@ index ffcbe3c..78a640a 100644
  #define	MAX_GLOBAL_SERVERS				4096
  #define	MAX_OTHER_SERVERS					128
 diff --git a/code/qcommon/qcommon.h b/code/qcommon/qcommon.h
-index 71d3ccc..0cf1880 100644
+index 71d3ccc..9b94ae4 100644
 --- a/code/qcommon/qcommon.h
 +++ b/code/qcommon/qcommon.h
 @@ -811,7 +811,6 @@ typedef enum {
@@ -1656,7 +1702,7 @@ index 71d3ccc..0cf1880 100644
  
  void CL_JoystickEvent( int axis, int value, int time );
  
-@@ -1122,6 +1120,14 @@ void	Sys_Print( const char *msg );
+@@ -1122,6 +1120,16 @@ void	Sys_Print( const char *msg );
  // Sys_Milliseconds should only be used for profiling purposes,
  // any game related timing information should come from event timestamps
  int		Sys_Milliseconds (void);
@@ -1666,12 +1712,14 @@ index 71d3ccc..0cf1880 100644
 +qboolean Sys_ConsumeClockResumed (void);
 +void	Sys_RecordSwapWaitUsec (int64_t usec);
 +int64_t	Sys_ConsumeSwapWaitUsec (void);
++void	Sys_SetSwapInterval (int interval);
++int		Sys_GetSwapInterval (void);
 +
 +#include "../sys/sys_adpf.h"
  
  void	Sys_SnapVector( float *v );
  
-@@ -1161,6 +1167,7 @@ char *Sys_ConsoleInput(void);
+@@ -1161,6 +1169,7 @@ char *Sys_ConsoleInput(void);
  char **Sys_ListFiles( const char *directory, const char *extension, char *filter, int *numfiles, qboolean wantsubs );
  void	Sys_FreeFileList( char **list );
  void	Sys_Sleep(int msec);
@@ -9468,7 +9516,7 @@ index 8c0891f..e50298e 100644
  #	include <GLES/glext.h>
  typedef GLchar GLcharARB;
 diff --git a/code/renderer_oa/tr_backend.c b/code/renderer_oa/tr_backend.c
-index a3867f9..971fb88 100644
+index a3867f9..9916633 100644
 --- a/code/renderer_oa/tr_backend.c
 +++ b/code/renderer_oa/tr_backend.c
 @@ -460,10 +460,18 @@ static void SetViewportAndScissor( void ) {
@@ -9510,7 +9558,7 @@ index a3867f9..971fb88 100644
  
  	//
  	// set the modelview matrix for the viewer
-@@ -555,11 +570,1190 @@ void RB_BeginDrawingView (void) {
+@@ -555,11 +570,1218 @@ void RB_BeginDrawingView (void) {
  	} else {
  		qglDisable (GL_CLIP_PLANE0);
  	}
@@ -10133,15 +10181,34 @@ index a3867f9..971fb88 100644
 +#define ARBEDE_MAX_CONTACT_CHARS   16
 +#define ARBEDE_MAX_CONTACT_VERTS   768
 +#define ARBEDE_MAX_CONTACT_INDICES 2048
++#define ARBEDE_MAX_CONTACT_POLYS   128
++#define ARBEDE_CONTACT_MAX_DIST_SQ ( 1600.0f * 1600.0f )
 +
-+static gles2Vert_t s_csVerts[ARBEDE_MAX_CONTACT_VERTS];
-+static GLushort    s_csIndices[ARBEDE_MAX_CONTACT_INDICES];
-+static vec3_t      s_csCharPos[ARBEDE_MAX_CONTACT_CHARS];
-+static float       s_csCharDistSq[ARBEDE_MAX_CONTACT_CHARS];
-+static int         s_csCharEntNum[ARBEDE_MAX_CONTACT_CHARS];
-+static int         s_csVertCount = 0;
-+static int         s_csIndexCount = 0;
-+static int         s_csCharCount = 0;
++typedef struct {
++	const srfPoly_t *poly;
++	float            cx;
++	float            cy;
++} arbedeContactPolyRef_t;
++
++static gles2Vert_t            s_csVerts[ARBEDE_MAX_CONTACT_VERTS];
++static GLushort               s_csIndices[ARBEDE_MAX_CONTACT_INDICES];
++static vec3_t                 s_csCharPos[ARBEDE_MAX_CONTACT_CHARS];
++static float                  s_csCharDistSq[ARBEDE_MAX_CONTACT_CHARS];
++static arbedeContactPolyRef_t s_csPolyRefs[ARBEDE_MAX_CONTACT_POLYS];
++static int                    s_csMd3EntNum[ARBEDE_MAX_CONTACT_CHARS];
++static float                  s_csMd3DistSq[ARBEDE_MAX_CONTACT_CHARS];
++static int                    s_csVertCount = 0;
++static int                    s_csIndexCount = 0;
++static int                    s_csCharCount = 0;
++static int                    s_csPolyRefCount = 0;
++static int                    s_csMd3Count = 0;
++static const shader_t        *s_markShadowShader = NULL;
++static int                    s_markShadowShaderIndex = -1;
++
++void RB_ResetMarkShadowShaderCache( void ) {
++	s_markShadowShader = NULL;
++	s_markShadowShaderIndex = -1;
++}
 +
 +static void RB_SyncGLStateAfterFBO( void ) {
 +	glState.currenttextures[0] = 0;
@@ -10374,15 +10441,38 @@ index a3867f9..971fb88 100644
 +	RB_SyncGLStateAfterFBO();
 +}
 +
++static ID_INLINE void RB_ValidateMarkShadowShaderCache( void ) {
++	if ( s_markShadowShader != NULL ) {
++		if ( s_markShadowShaderIndex < 0 || s_markShadowShaderIndex >= tr.numShaders ||
++		     tr.shaders[s_markShadowShaderIndex] != s_markShadowShader ) {
++			s_markShadowShader = NULL;
++			s_markShadowShaderIndex = -1;
++		}
++	}
++}
++
 +static ID_INLINE qboolean RB_IsMarkShadowShader( const shader_t *shader ) {
-+	return ( shader && ( shader->name[0] == 'm' || shader->name[0] == 'M' ) &&
-+	         !Q_stricmp( shader->name, "markShadow" ) ) ? qtrue : qfalse;
++	if ( !shader ) {
++		return qfalse;
++	}
++	if ( s_markShadowShader != NULL ) {
++		return ( shader == s_markShadowShader ) ? qtrue : qfalse;
++	}
++	if ( ( shader->name[0] == 'm' || shader->name[0] == 'M' ) &&
++	     !Q_stricmp( shader->name, "markShadow" ) ) {
++		s_markShadowShader = shader;
++		s_markShadowShaderIndex = shader->index;
++		return qtrue;
++	}
++	return qfalse;
 +}
 +
 +static void RB_ResetContactShadows( void ) {
 +	s_csVertCount = 0;
 +	s_csIndexCount = 0;
 +	s_csCharCount = 0;
++	s_csPolyRefCount = 0;
++	s_csMd3Count = 0;
 +}
 +
 +static int RB_FindOrAddContactCharSlot( const vec3_t pos, float distSq ) {
@@ -10456,50 +10546,20 @@ index a3867f9..971fb88 100644
 +static void RB_CollectAllContactShadows( drawSurf_t *drawSurfs, int numDrawSurfs ) {
 +	int i, k;
 +	RB_ResetContactShadows();
++	RB_ValidateMarkShadowShaderCache();
 +
-+	/* Pass 1: select up to 16 closest character contact shadows from cgame ground-clipped markShadow polys */
++	/* Phase V74: Single pass over drawSurfs collecting both markShadow polys and fallback MD3 candidates */
 +	for ( i = 0; i < numDrawSurfs; i++ ) {
 +		const drawSurf_t *ds = &drawSurfs[i];
++		surfaceType_t surfType = *ds->surface;
 +		int entityNum, fogNum, dlighted;
 +		shader_t *shader;
-+		const srfPoly_t *poly;
-+		vec3_t center, delta;
-+		float invN;
 +
-+		if ( *ds->surface != SF_POLY ) {
-+			continue;
-+		}
-+		R_DecomposeSort( ds->sort, &entityNum, &shader, &fogNum, &dlighted );
-+		if ( !RB_IsMarkShadowShader( shader ) ) {
-+			continue;
-+		}
-+		poly = (const srfPoly_t *)ds->surface;
-+		if ( !poly || poly->numVerts < 3 || !poly->verts ) {
-+			continue;
-+		}
-+		VectorClear( center );
-+		for ( k = 0; k < poly->numVerts; k++ ) {
-+			VectorAdd( center, poly->verts[k].xyz, center );
-+		}
-+		invN = 1.0f / (float)poly->numVerts;
-+		VectorScale( center, invN, center );
-+		VectorSubtract( center, backEnd.viewParms.or.origin, delta );
-+		RB_FindOrAddContactCharSlot( center, DotProduct( delta, delta ) );
-+	}
-+
-+	/* Pass 2: emit clipped stair/slope triangles belonging to those closest 16 characters */
-+	if ( s_csCharCount > 0 ) {
-+		for ( i = 0; i < numDrawSurfs; i++ ) {
-+			const drawSurf_t *ds = &drawSurfs[i];
-+			int entityNum, fogNum, dlighted, slot;
-+			shader_t *shader;
++		if ( surfType == SF_POLY ) {
 +			const srfPoly_t *poly;
-+			vec3_t center;
-+			float invN;
++			vec3_t center, delta;
++			float invN, distSq;
 +
-+			if ( *ds->surface != SF_POLY ) {
-+				continue;
-+			}
 +			R_DecomposeSort( ds->sort, &entityNum, &shader, &fogNum, &dlighted );
 +			if ( !RB_IsMarkShadowShader( shader ) ) {
 +				continue;
@@ -10514,12 +10574,79 @@ index a3867f9..971fb88 100644
 +			}
 +			invN = 1.0f / (float)poly->numVerts;
 +			VectorScale( center, invN, center );
++			VectorSubtract( center, backEnd.viewParms.or.origin, delta );
++			distSq = DotProduct( delta, delta );
++			if ( distSq > ARBEDE_CONTACT_MAX_DIST_SQ ) {
++				continue;
++			}
++			RB_FindOrAddContactCharSlot( center, distSq );
++			if ( s_csPolyRefCount < ARBEDE_MAX_CONTACT_POLYS ) {
++				s_csPolyRefs[s_csPolyRefCount].poly = poly;
++				s_csPolyRefs[s_csPolyRefCount].cx = center[0];
++				s_csPolyRefs[s_csPolyRefCount].cy = center[1];
++				s_csPolyRefCount++;
++			}
++		} else if ( surfType == SF_MD3 && s_csPolyRefCount == 0 ) {
++			const trRefEntity_t *ent;
++			vec3_t delta;
++			float distSq;
++			int j, found = 0;
 +
++			R_DecomposeSort( ds->sort, &entityNum, &shader, &fogNum, &dlighted );
++			if ( entityNum == REFENTITYNUM_WORLD ) {
++				continue;
++			}
++			ent = &backEnd.refdef.entities[entityNum];
++			if ( ent->e.reType != RT_MODEL || ent->e.shadowPlane <= 0.0f ||
++			     ( ent->e.renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK ) ) ) {
++				continue;
++			}
++			VectorSubtract( ent->e.origin, backEnd.viewParms.or.origin, delta );
++			distSq = DotProduct( delta, delta );
++			if ( distSq > ARBEDE_CONTACT_MAX_DIST_SQ ) {
++				continue;
++			}
++			for ( j = 0; j < s_csMd3Count; j++ ) {
++				if ( s_csMd3EntNum[j] == entityNum ) {
++					found = 1;
++					break;
++				}
++			}
++			if ( found ) {
++				continue;
++			}
++			if ( s_csMd3Count < ARBEDE_MAX_CONTACT_CHARS ) {
++				int slot = s_csMd3Count++;
++				s_csMd3EntNum[slot] = entityNum;
++				s_csMd3DistSq[slot] = distSq;
++			} else {
++				int worstIdx = 0;
++				float worstDist = -1.0f;
++				for ( j = 0; j < ARBEDE_MAX_CONTACT_CHARS; j++ ) {
++					if ( s_csMd3DistSq[j] > worstDist ) {
++						worstDist = s_csMd3DistSq[j];
++						worstIdx = j;
++					}
++				}
++				if ( distSq < worstDist ) {
++					s_csMd3EntNum[worstIdx] = entityNum;
++					s_csMd3DistSq[worstIdx] = distSq;
++				}
++			}
++		}
++	}
++
++	/* Emit clipped stair/slope triangles belonging to the closest 16 characters from tiny cached ref list */
++	if ( s_csCharCount > 0 ) {
++		for ( i = 0; i < s_csPolyRefCount; i++ ) {
++			int slot;
++			float cx = s_csPolyRefs[i].cx;
++			float cy = s_csPolyRefs[i].cy;
 +			for ( slot = 0; slot < s_csCharCount; slot++ ) {
-+				float dx = center[0] - s_csCharPos[slot][0];
-+				float dy = center[1] - s_csCharPos[slot][1];
++				float dx = cx - s_csCharPos[slot][0];
++				float dy = cy - s_csCharPos[slot][1];
 +				if ( dx * dx + dy * dy < 36.0f * 36.0f ) {
-+					RB_AppendContactShadowPoly( poly );
++					RB_AppendContactShadowPoly( s_csPolyRefs[i].poly );
 +					break;
 +				}
 +			}
@@ -10527,60 +10654,9 @@ index a3867f9..971fb88 100644
 +		return;
 +	}
 +
-+	/* Fallback when cg_shadows != 1 (no markShadow polys): build up to 16 quads from entity shadowPlane */
-+	for ( i = 0; i < numDrawSurfs; i++ ) {
-+		const drawSurf_t *ds = &drawSurfs[i];
-+		int entityNum, fogNum, dlighted, j, found = 0;
-+		shader_t *shader;
-+		const trRefEntity_t *ent;
-+		vec3_t delta;
-+		float distSq;
-+
-+		if ( *ds->surface != SF_MD3 ) {
-+			continue;
-+		}
-+		R_DecomposeSort( ds->sort, &entityNum, &shader, &fogNum, &dlighted );
-+		if ( entityNum == REFENTITYNUM_WORLD ) {
-+			continue;
-+		}
-+		ent = &backEnd.refdef.entities[entityNum];
-+		if ( ent->e.reType != RT_MODEL || ent->e.shadowPlane <= 0.0f ||
-+		     ( ent->e.renderfx & ( RF_FIRST_PERSON | RF_DEPTHHACK ) ) ) {
-+			continue;
-+		}
-+		for ( j = 0; j < s_csCharCount; j++ ) {
-+			if ( s_csCharEntNum[j] == entityNum ) {
-+				found = 1;
-+				break;
-+			}
-+		}
-+		if ( found ) {
-+			continue;
-+		}
-+		VectorSubtract( ent->e.origin, backEnd.viewParms.or.origin, delta );
-+		distSq = DotProduct( delta, delta );
-+		if ( s_csCharCount < ARBEDE_MAX_CONTACT_CHARS ) {
-+			int slot = s_csCharCount++;
-+			s_csCharEntNum[slot] = entityNum;
-+			s_csCharDistSq[slot] = distSq;
-+		} else {
-+			int worstIdx = 0;
-+			float worstDist = -1.0f;
-+			for ( j = 0; j < ARBEDE_MAX_CONTACT_CHARS; j++ ) {
-+				if ( s_csCharDistSq[j] > worstDist ) {
-+					worstDist = s_csCharDistSq[j];
-+					worstIdx = j;
-+				}
-+			}
-+			if ( distSq < worstDist ) {
-+				s_csCharEntNum[worstIdx] = entityNum;
-+				s_csCharDistSq[worstIdx] = distSq;
-+			}
-+		}
-+	}
-+
-+	for ( i = 0; i < s_csCharCount; i++ ) {
-+		const trRefEntity_t *ent = &backEnd.refdef.entities[s_csCharEntNum[i]];
++	/* Fallback when cg_shadows != 1 (no markShadow polys): emit up to 16 quads from entity shadowPlane */
++	for ( i = 0; i < s_csMd3Count; i++ ) {
++		const trRefEntity_t *ent = &backEnd.refdef.entities[s_csMd3EntNum[i]];
 +		float height = ent->e.origin[2] - ent->e.shadowPlane;
 +		float fade, r;
 +		byte aByte;
@@ -10701,7 +10777,7 @@ index a3867f9..971fb88 100644
  /*
  ==================
  RB_RenderDrawSurfList
-@@ -575,10 +1769,65 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -575,10 +1797,65 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	drawSurf_t		*drawSurf;
  	int				oldSort;
  	float			originalTime;
@@ -10767,7 +10843,7 @@ index a3867f9..971fb88 100644
  	// clear the z buffer, set the modelview, etc
  	RB_BeginDrawingView ();
  
-@@ -598,18 +1847,78 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -598,18 +1875,78 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
  		if ( drawSurf->sort == oldSort ) {
  			// fast path, same as previous sort
@@ -10846,7 +10922,7 @@ index a3867f9..971fb88 100644
  			if (oldShader != NULL) {
  				RB_EndSurface();
  			}
-@@ -623,6 +1932,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -623,6 +1960,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		// change the modelview matrix if needed
  		//
  		if ( entityNum != oldEntityNum ) {
@@ -10856,7 +10932,7 @@ index a3867f9..971fb88 100644
  			depthRange = isCrosshair = qfalse;
  
  			if ( entityNum != REFENTITYNUM_WORLD ) {
-@@ -658,6 +1970,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -658,6 +1998,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
  			}
  
@@ -10867,7 +10943,7 @@ index a3867f9..971fb88 100644
  			qglLoadMatrixf( backEnd.or.modelMatrix );
  
  			Matrix4Copy(backEnd.or.modelMatrix, glState.currentModelViewMatrix);
-@@ -724,12 +2040,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -724,12 +2068,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		}
  
  		// add the triangles for this surface
@@ -10892,7 +10968,7 @@ index a3867f9..971fb88 100644
  	if (oldShader != NULL) {
  		RB_EndSurface();
  	}
-@@ -742,6 +2070,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -742,6 +2098,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		qglDepthRange (0, 1);
  	}
  
@@ -10917,7 +10993,7 @@ index a3867f9..971fb88 100644
  #if 0
  	RB_DrawSun();
  #endif
-@@ -750,6 +2096,30 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -750,6 +2124,30 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  
  	// add light flares on lights that aren't obscured
  	RB_RenderFlares();
@@ -10948,7 +11024,7 @@ index a3867f9..971fb88 100644
  }
  
  
-@@ -770,6 +2140,16 @@ RB_SetGL2D
+@@ -770,6 +2168,16 @@ RB_SetGL2D
  
  void	RB_SetGL2D (void) {
  	backEnd.projection2D = qtrue;
@@ -10965,7 +11041,7 @@ index a3867f9..971fb88 100644
  
  	// set 2D virtual screen size
  	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-@@ -876,6 +2256,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+@@ -876,6 +2284,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
  							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
  							0.5f / cols, ( rows - 0.5f ) / rows };
  	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
@@ -10973,7 +11049,7 @@ index a3867f9..971fb88 100644
  	qglEnableClientState (GL_VERTEX_ARRAY);
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
-@@ -1106,12 +2487,13 @@ void RB_ShowImages( void ) {
+@@ -1106,12 +2515,13 @@ void RB_ShowImages( void ) {
  		qglVertex2f( x, y + h );
  		qglEnd();
  		*/
@@ -10989,7 +11065,7 @@ index a3867f9..971fb88 100644
  		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
  	}
  
-@@ -1203,7 +2585,7 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1203,7 +2613,7 @@ const void	*RB_SwapBuffers( const void *data ) {
  	}
  #endif
  
@@ -10998,7 +11074,7 @@ index a3867f9..971fb88 100644
  		qglFinish();
  	}
  
-@@ -1226,6 +2608,14 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1226,6 +2636,14 @@ const void	*RB_SwapBuffers( const void *data ) {
  	glState.texEnv[glState.currenttmu] = GL_MODULATE;
  	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
  	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
@@ -11013,7 +11089,7 @@ index a3867f9..971fb88 100644
  #endif
  
  	backEnd.projection2D = qfalse;
-@@ -1266,7 +2656,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
+@@ -1266,7 +2684,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
  		case RC_STRETCH_PIC:
  			//Check if it's time for BLOOM!
  			R_PostprocessScreen();
@@ -11027,7 +11103,7 @@ index a3867f9..971fb88 100644
  			data = RB_StretchPic( data );
  			break;
  		case RC_DRAW_SURFS:
-@@ -1278,7 +2674,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
+@@ -1278,7 +2702,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
  		case RC_SWAP_BUFFERS:
  			//Check if it's time for BLOOM!
  			R_PostprocessScreen();
@@ -11830,7 +11906,7 @@ index 6e120a0..9dbee5c 100644
  	// modify the light by dynamic lights
  	//
 diff --git a/code/renderer_oa/tr_local.h b/code/renderer_oa/tr_local.h
-index 30cc078..1a419ab 100644
+index 30cc078..2aa0cd7 100644
 --- a/code/renderer_oa/tr_local.h
 +++ b/code/renderer_oa/tr_local.h
 @@ -76,6 +76,8 @@ typedef struct {
@@ -11927,7 +12003,17 @@ index 30cc078..1a419ab 100644
  image_t		*R_CreateImage( const char *name, const byte *pic, int width, int height, qboolean mipmap
  					, qboolean allowPicmip, int wrapClampMode );
  qboolean	R_GetModeInfo( int *width, int *height, float *windowAspect, int mode );
-@@ -1516,6 +1560,9 @@ void RB_StageIteratorGeneric( void );
+@@ -1429,6 +1473,9 @@ shader_t	*R_GetShaderByHandle( qhandle_t hShader );
+ shader_t	*R_GetShaderByState( int index, long *cycleTime );
+ shader_t *R_FindShaderByName( const char *name );
+ void		R_InitShaders( void );
++#ifdef USE_GLES2
++void		RB_ResetMarkShadowShaderCache( void );
++#endif
+ void		R_ShaderList_f( void );
+ void    R_RemapShader(const char *oldShader, const char *newShader, const char *timeOffset);
+ 
+@@ -1516,6 +1563,9 @@ void RB_StageIteratorGeneric( void );
  void RB_StageIteratorSky( void );
  void RB_StageIteratorVertexLitTexture( void );
  void RB_StageIteratorLightmappedMultitexture( void );
@@ -12253,7 +12339,7 @@ index 359e32d..4beccfb 100644
  	// log this call
  	//
 diff --git a/code/renderer_oa/tr_shader.c b/code/renderer_oa/tr_shader.c
-index 5a883bd..fdafa98 100644
+index 5a883bd..35dac78 100644
 --- a/code/renderer_oa/tr_shader.c
 +++ b/code/renderer_oa/tr_shader.c
 @@ -2623,6 +2623,8 @@ static void ParseSkyParms( char **text ) {
@@ -12309,6 +12395,17 @@ index 5a883bd..fdafa98 100644
  	}
  
  	//
+@@ -4470,6 +4501,10 @@ R_InitShaders
+ void R_InitShaders( void ) {
+ 	ri.Printf( PRINT_ALL, "Initializing Shaders\n" );
+ 
++#ifdef USE_GLES2
++	RB_ResetMarkShadowShaderCache();
++#endif
++
+ 	Com_Memset(hashTable, 0, sizeof(hashTable));
+ 
+ 	CreateInternalShaders();
 diff --git a/code/renderer_oa/tr_surface.c b/code/renderer_oa/tr_surface.c
 index 006cdd3..9c8681c 100644
 --- a/code/renderer_oa/tr_surface.c
@@ -12397,7 +12494,7 @@ index 006cdd3..9c8681c 100644
  		for ( i = 0 ; i < rows ; i++ ) {
  			for ( j = 0 ; j < lodWidth ; j++ ) {
 diff --git a/code/sdl/sdl_glimp.c b/code/sdl/sdl_glimp.c
-index 4ad71dc..14439b3 100644
+index 4ad71dc..43b9724 100644
 --- a/code/sdl/sdl_glimp.c
 +++ b/code/sdl/sdl_glimp.c
 @@ -662,6 +662,13 @@ static void GLimp_InitExtensions( void )
@@ -12440,11 +12537,12 @@ index 4ad71dc..14439b3 100644
  				ri.Printf( PRINT_ALL, "...using GL_EXT_texture_filter_anisotropic (max: %i)\n", maxAnisotropy );
  				textureFilterAnisotropic = qtrue;
  			}
-@@ -814,7 +828,9 @@ void GLimp_EndFrame( void )
+@@ -814,7 +828,10 @@ void GLimp_EndFrame( void )
  	// don't flip if drawing to front buffer
  	if ( Q_stricmp( r_drawBuffer->string, "GL_FRONT" ) != 0 )
  	{
 +		int64_t swapStart = Sys_Microseconds();
++		Sys_SetSwapInterval( ( r_swapInterval && r_swapInterval->integer > 0 ) ? 1 : 0 );
  		SDL_GL_SwapBuffers();
 +		Sys_RecordSwapWaitUsec( Sys_Microseconds() - swapStart );
  	}
@@ -12931,10 +13029,10 @@ index 363051a..e3d7fa5 100644
  	}
 diff --git a/code/sys/sys_adpf.c b/code/sys/sys_adpf.c
 new file mode 100644
-index 0000000..257ea82
+index 0000000..307ff1a
 --- /dev/null
 +++ b/code/sys/sys_adpf.c
-@@ -0,0 +1,271 @@
+@@ -0,0 +1,335 @@
 +/*
 +===========================================================================
 +Copyright (C) 2026 MeydanArbedesi contributors
@@ -12972,12 +13070,17 @@ index 0000000..257ea82
 +
 +typedef struct APerformanceHintManager APerformanceHintManager;
 +typedef struct APerformanceHintSession APerformanceHintSession;
++typedef struct AWorkDuration AWorkDuration;
 +
 +typedef APerformanceHintManager *( *pfnGetManager_t )( void );
 +typedef APerformanceHintSession *( *pfnCreateSession_t )(
 +	APerformanceHintManager *manager, const int32_t *threadIds, size_t size, int64_t initialTargetWorkDurationNanos );
 +typedef int ( *pfnUpdateTarget_t )( APerformanceHintSession *session, int64_t targetDurationNanos );
 +typedef int ( *pfnReportActual_t )( APerformanceHintSession *session, int64_t actualDurationNanos );
++typedef int ( *pfnReportActual2_t )( APerformanceHintSession *session, AWorkDuration *workDuration );
++typedef AWorkDuration *( *pfnWorkDurationCreate_t )( void );
++typedef void ( *pfnWorkDurationRelease_t )( AWorkDuration *workDuration );
++typedef void ( *pfnWorkDurationSetNanos_t )( AWorkDuration *workDuration, int64_t nanos );
 +typedef void ( *pfnCloseSession_t )( APerformanceHintSession *session );
 +
 +static pthread_mutex_t adpf_lock = PTHREAD_MUTEX_INITIALIZER;
@@ -12988,17 +13091,25 @@ index 0000000..257ea82
 +static int adpf_supported = 0;
 +static int adpf_paused = 0;
 +
-+static pfnGetManager_t    pfnGetManager = NULL;
-+static pfnCreateSession_t pfnCreateSession = NULL;
-+static pfnUpdateTarget_t  pfnUpdateTarget = NULL;
-+static pfnReportActual_t  pfnReportActual = NULL;
-+static pfnCloseSession_t  pfnCloseSession = NULL;
++static pfnGetManager_t          pfnGetManager = NULL;
++static pfnCreateSession_t       pfnCreateSession = NULL;
++static pfnUpdateTarget_t        pfnUpdateTarget = NULL;
++static pfnReportActual_t        pfnReportActual = NULL;
++static pfnReportActual2_t       pfnReportActual2 = NULL;
++static pfnWorkDurationCreate_t  pfnWorkDurationCreate = NULL;
++static pfnWorkDurationRelease_t pfnWorkDurationRelease = NULL;
++static pfnWorkDurationSetNanos_t pfnWorkDurationSetTotal = NULL;
++static pfnWorkDurationSetNanos_t pfnWorkDurationSetCpu = NULL;
++static pfnWorkDurationSetNanos_t pfnWorkDurationSetGpu = NULL;
++static pfnCloseSession_t        pfnCloseSession = NULL;
 +
 +static APerformanceHintManager *adpf_manager = NULL;
 +static APerformanceHintSession *adpf_session = NULL;
++static AWorkDuration           *adpf_workDuration = NULL;
 +static int32_t adpf_tid = 0;
-+static int64_t adpf_targetNanos = 16666667LL; /* default 60 Hz */
++static int64_t adpf_targetNanos = 16666666LL; /* default 60 Hz */
 +static float   adpf_displayHz = 60.0f;
++static int     adpf_maxFps = 60;
 +
 +static int32_t Sys_ADPF_CurrentTid( void ) {
 +#ifdef ADPF_TEST_MOCK
@@ -13033,6 +13144,13 @@ index 0000000..257ea82
 +	pfnUpdateTarget = (pfnUpdateTarget_t)dlsym( adpf_lib, "APerformanceHint_updateTargetWorkDuration" );
 +	pfnReportActual = (pfnReportActual_t)dlsym( adpf_lib, "APerformanceHint_reportActualWorkDuration" );
 +	pfnCloseSession = (pfnCloseSession_t)dlsym( adpf_lib, "APerformanceHint_closeSession" );
++	/* Optional API 34+ CPU/GPU split duration reporting (Zero-GC via single reusable AWorkDuration) */
++	pfnReportActual2 = (pfnReportActual2_t)dlsym( adpf_lib, "APerformanceHint_reportActualWorkDuration2" );
++	pfnWorkDurationCreate = (pfnWorkDurationCreate_t)dlsym( adpf_lib, "AWorkDuration_create" );
++	pfnWorkDurationRelease = (pfnWorkDurationRelease_t)dlsym( adpf_lib, "AWorkDuration_release" );
++	pfnWorkDurationSetTotal = (pfnWorkDurationSetNanos_t)dlsym( adpf_lib, "AWorkDuration_setActualTotalDurationNanos" );
++	pfnWorkDurationSetCpu = (pfnWorkDurationSetNanos_t)dlsym( adpf_lib, "AWorkDuration_setActualCpuDurationNanos" );
++	pfnWorkDurationSetGpu = (pfnWorkDurationSetNanos_t)dlsym( adpf_lib, "AWorkDuration_setActualGpuDurationNanos" );
 +#else
 +	return;
 +#endif
@@ -13043,6 +13161,9 @@ index 0000000..257ea82
 +	adpf_manager = pfnGetManager();
 +	if ( !adpf_manager ) {
 +		return;
++	}
++	if ( pfnReportActual2 && pfnWorkDurationCreate && pfnWorkDurationRelease && pfnWorkDurationSetTotal ) {
++		adpf_workDuration = pfnWorkDurationCreate();
 +	}
 +	adpf_supported = 1;
 +}
@@ -13056,16 +13177,39 @@ index 0000000..257ea82
 +}
 +
 +int64_t Sys_ADPF_ComputeTargetNanos( int maxfps, float displayRefreshHz ) {
++	float panelHz = ( displayRefreshHz >= 30.0f && displayRefreshHz <= 360.0f ) ? displayRefreshHz : 60.0f;
 +	float effectiveHz;
 +	if ( maxfps > 0 ) {
 +		if ( maxfps > 250 ) {
 +			maxfps = 250;
 +		}
-+		return 1000000000LL / (int64_t)maxfps;
++		effectiveHz = ( (float)maxfps < panelHz ) ? (float)maxfps : panelHz;
++	} else {
++		/* Unlimited mode: align ADPF work target to the active display refresh rate */
++		effectiveHz = panelHz;
 +	}
-+	/* Unlimited mode: align ADPF work target to the panel's maximum supported refresh rate */
-+	effectiveHz = ( displayRefreshHz >= 30.0f && displayRefreshHz <= 360.0f ) ? displayRefreshHz : 60.0f;
 +	return (int64_t)( 1000000000.0 / (double)effectiveHz );
++}
++
++int64_t Sys_ADPF_GetTargetNanos( void ) {
++	int64_t target;
++	pthread_mutex_lock( &adpf_lock );
++	target = adpf_targetNanos;
++	pthread_mutex_unlock( &adpf_lock );
++	return target;
++}
++
++static void Sys_ADPF_UpdateTargetLocked( void ) {
++	int64_t nextTarget = Sys_ADPF_ComputeTargetNanos( adpf_maxFps, adpf_displayHz );
++	if ( nextTarget < 2000000LL ) {
++		nextTarget = 2000000LL;
++	}
++	if ( nextTarget != adpf_targetNanos ) {
++		adpf_targetNanos = nextTarget;
++		if ( adpf_session && pfnUpdateTarget ) {
++			pfnUpdateTarget( adpf_session, adpf_targetNanos );
++		}
++	}
 +}
 +
 +void Sys_ADPF_Init( void ) {
@@ -13080,6 +13224,7 @@ index 0000000..257ea82
 +	}
 +	pthread_mutex_lock( &adpf_lock );
 +	adpf_displayHz = hz;
++	Sys_ADPF_UpdateTargetLocked();
 +	pthread_mutex_unlock( &adpf_lock );
 +}
 +
@@ -13092,52 +13237,30 @@ index 0000000..257ea82
 +}
 +
 +void Sys_ADPF_SetTargetFps( int maxfps, float displayRefreshHz ) {
-+	int64_t nextTarget;
-+
-+	if ( displayRefreshHz >= 30.0f && displayRefreshHz <= 360.0f ) {
-+		pthread_mutex_lock( &adpf_lock );
-+		adpf_displayHz = displayRefreshHz;
-+		pthread_mutex_unlock( &adpf_lock );
-+	}
-+	nextTarget = Sys_ADPF_ComputeTargetNanos( maxfps, Sys_ADPF_GetDisplayRefreshHz() );
-+	if ( nextTarget < 2000000LL ) {
-+		nextTarget = 2000000LL;
-+	}
-+
 +	pthread_mutex_lock( &adpf_lock );
-+	if ( nextTarget != adpf_targetNanos ) {
-+		adpf_targetNanos = nextTarget;
-+		if ( adpf_session && pfnUpdateTarget ) {
-+			pfnUpdateTarget( adpf_session, adpf_targetNanos );
-+		}
++	adpf_maxFps = maxfps;
++	if ( displayRefreshHz >= 30.0f && displayRefreshHz <= 360.0f ) {
++		adpf_displayHz = displayRefreshHz;
 +	}
++	Sys_ADPF_UpdateTargetLocked();
 +	pthread_mutex_unlock( &adpf_lock );
 +}
 +
-+void Sys_ADPF_ReportWorkDuration( int64_t activeWorkNanos ) {
++static int Sys_ADPF_EnsureSessionLocked( void ) {
 +	int32_t tid;
-+
-+	if ( activeWorkNanos <= 0 ) {
-+		return;
-+	}
-+
-+	pthread_mutex_lock( &adpf_lock );
 +	if ( adpf_paused ) {
-+		pthread_mutex_unlock( &adpf_lock );
-+		return;
++		return 0;
 +	}
 +	if ( !adpf_probed ) {
 +		Sys_ADPF_ProbeLocked();
 +	}
 +	if ( !adpf_supported || !adpf_manager ) {
-+		pthread_mutex_unlock( &adpf_lock );
-+		return;
++		return 0;
 +	}
 +
 +	tid = Sys_ADPF_CurrentTid();
 +	if ( tid <= 0 ) {
-+		pthread_mutex_unlock( &adpf_lock );
-+		return;
++		return 0;
 +	}
 +
 +	if ( !adpf_session || adpf_tid != tid ) {
@@ -13146,14 +13269,43 @@ index 0000000..257ea82
 +		if ( !adpf_session ) {
 +			/* Device reported manager but refused session creation; disable cleanly. */
 +			adpf_supported = 0;
-+			pthread_mutex_unlock( &adpf_lock );
-+			return;
++			return 0;
 +		}
 +		adpf_tid = tid;
 +	}
++	return 1;
++}
 +
-+	pfnReportActual( adpf_session, activeWorkNanos );
++void Sys_ADPF_ReportWorkDuration2( int64_t totalWorkNanos, int64_t cpuWorkNanos, int64_t gpuWorkNanos ) {
++	if ( totalWorkNanos <= 0 ) {
++		return;
++	}
++
++	pthread_mutex_lock( &adpf_lock );
++	if ( !Sys_ADPF_EnsureSessionLocked() ) {
++		pthread_mutex_unlock( &adpf_lock );
++		return;
++	}
++
++	if ( adpf_workDuration && pfnReportActual2 && pfnWorkDurationSetTotal ) {
++		pfnWorkDurationSetTotal( adpf_workDuration, totalWorkNanos );
++		if ( pfnWorkDurationSetCpu && cpuWorkNanos > 0 ) {
++			pfnWorkDurationSetCpu( adpf_workDuration, cpuWorkNanos );
++		}
++		if ( pfnWorkDurationSetGpu && gpuWorkNanos > 0 ) {
++			pfnWorkDurationSetGpu( adpf_workDuration, gpuWorkNanos );
++		}
++		if ( pfnReportActual2( adpf_session, adpf_workDuration ) != 0 ) {
++			pfnReportActual( adpf_session, totalWorkNanos );
++		}
++	} else {
++		pfnReportActual( adpf_session, totalWorkNanos );
++	}
 +	pthread_mutex_unlock( &adpf_lock );
++}
++
++void Sys_ADPF_ReportWorkDuration( int64_t activeWorkNanos ) {
++	Sys_ADPF_ReportWorkDuration2( activeWorkNanos, 0, 0 );
 +}
 +
 +void Sys_ADPF_Pause( void ) {
@@ -13173,6 +13325,10 @@ index 0000000..257ea82
 +void Sys_ADPF_Shutdown( void ) {
 +	pthread_mutex_lock( &adpf_lock );
 +	Sys_ADPF_CloseSessionLocked();
++	if ( adpf_workDuration && pfnWorkDurationRelease ) {
++		pfnWorkDurationRelease( adpf_workDuration );
++	}
++	adpf_workDuration = NULL;
 +	adpf_paused = 0;
 +	adpf_manager = NULL;
 +	adpf_supported = 0;
@@ -13187,6 +13343,12 @@ index 0000000..257ea82
 +	pfnCreateSession = NULL;
 +	pfnUpdateTarget = NULL;
 +	pfnReportActual = NULL;
++	pfnReportActual2 = NULL;
++	pfnWorkDurationCreate = NULL;
++	pfnWorkDurationRelease = NULL;
++	pfnWorkDurationSetTotal = NULL;
++	pfnWorkDurationSetCpu = NULL;
++	pfnWorkDurationSetGpu = NULL;
 +	pfnCloseSession = NULL;
 +	pthread_mutex_unlock( &adpf_lock );
 +}
@@ -13208,10 +13370,10 @@ index 0000000..257ea82
 +}
 diff --git a/code/sys/sys_adpf.h b/code/sys/sys_adpf.h
 new file mode 100644
-index 0000000..3b00098
+index 0000000..7d76361
 --- /dev/null
 +++ b/code/sys/sys_adpf.h
-@@ -0,0 +1,31 @@
+@@ -0,0 +1,33 @@
 +/*
 +===========================================================================
 +Copyright (C) 2026 MeydanArbedesi contributors
@@ -13234,8 +13396,10 @@ index 0000000..3b00098
 +void    Sys_ADPF_SetDisplayRefreshHz( float hz );
 +float   Sys_ADPF_GetDisplayRefreshHz( void );
 +int64_t Sys_ADPF_ComputeTargetNanos( int maxfps, float displayRefreshHz );
++int64_t Sys_ADPF_GetTargetNanos( void );
 +void    Sys_ADPF_SetTargetFps( int maxfps, float displayRefreshHz );
 +void    Sys_ADPF_ReportWorkDuration( int64_t activeWorkNanos );
++void    Sys_ADPF_ReportWorkDuration2( int64_t totalWorkNanos, int64_t cpuWorkNanos, int64_t gpuWorkNanos );
 +void    Sys_ADPF_Pause( void );
 +void    Sys_ADPF_Resume( void );
 +void    Sys_ADPF_Shutdown( void );
@@ -13277,7 +13441,7 @@ index dac7301..1ab2b86 100644
  	// Concatenate the command line for passing to Com_Init
  	for( i = 1; i < argc; i++ )
 diff --git a/code/sys/sys_unix.c b/code/sys/sys_unix.c
-index f372413..77bb668 100644
+index f372413..dc4c247 100644
 --- a/code/sys/sys_unix.c
 +++ b/code/sys/sys_unix.c
 @@ -33,6 +33,8 @@ Foundation, Inc., 51 Franklin St, Fifth Floor, Boston, MA  02110-1301  USA
@@ -13289,7 +13453,7 @@ index f372413..77bb668 100644
  #include <pwd.h>
  #include <libgen.h>
  #include <fcntl.h>
-@@ -80,33 +82,127 @@ char *Sys_DefaultHomePath(void)
+@@ -80,33 +82,160 @@ char *Sys_DefaultHomePath(void)
  
  /*
  ================
@@ -13301,6 +13465,7 @@ index f372413..77bb668 100644
 -   timeval:tv_sec is an int:
 -   assuming this wraps every 0x7fffffff - ~68 years since the Epoch (1970) - we're safe till 2038 */
 +static pthread_mutex_t sys_clockLock = PTHREAD_MUTEX_INITIALIZER;
++static uint32_t sys_clockSeq = 0;
 +static int64_t sys_monoBaseUsec = 0;
 +static int64_t sys_pauseOffsetUsec = 0;
 +static int64_t sys_pauseStartUsec = 0;
@@ -13309,6 +13474,7 @@ index f372413..77bb668 100644
 +static int sys_clockPaused = 0;
 +static int sys_clockResumed = 0;
 +static int64_t sys_swapWaitUsec = 0;
++static int sys_swapInterval = 0;
 +
  unsigned long sys_timeBase = 0;
 -/* current time in ms, using sys_timeBase as origin
@@ -13320,7 +13486,8 @@ index f372413..77bb668 100644
 -int Sys_Milliseconds (void)
 +
 +static int64_t Sys_RawMonotonicUsec( void )
-+{
+ {
+-	struct timeval tp;
 +#ifdef CLOCK_MONOTONIC
 +	struct timespec ts;
 +	if ( clock_gettime( CLOCK_MONOTONIC, &ts ) == 0 ) {
@@ -13333,55 +13500,63 @@ index f372413..77bb668 100644
 +		return (int64_t)tp.tv_sec * 1000000LL + (int64_t)tp.tv_usec;
 +	}
 +}
-+
-+void Sys_PauseClock( void )
- {
--	struct timeval tp;
-+	int64_t raw = Sys_RawMonotonicUsec();
-+	pthread_mutex_lock( &sys_clockLock );
-+	if ( !sys_monoInitialized ) {
-+		sys_monoBaseUsec = raw;
-+		sys_monoInitialized = 1;
-+	}
-+	if ( !sys_clockPaused ) {
-+		sys_pauseStartUsec = raw;
-+		sys_clockPaused = 1;
-+	}
-+	pthread_mutex_unlock( &sys_clockLock );
-+}
  
 -	gettimeofday(&tp, NULL);
-+void Sys_ResumeClock( void )
++static void Sys_InitClockLocked( int64_t raw )
 +{
-+	int64_t raw = Sys_RawMonotonicUsec();
-+	pthread_mutex_lock( &sys_clockLock );
-+	if ( !sys_monoInitialized ) {
-+		sys_monoBaseUsec = raw;
-+		sys_monoInitialized = 1;
++	if ( !__atomic_load_n( &sys_monoInitialized, __ATOMIC_RELAXED ) ) {
++		__atomic_store_n( &sys_monoBaseUsec, raw, __ATOMIC_RELAXED );
++		sys_timeBase = (unsigned long)( raw / 1000000LL );
++		__atomic_store_n( &sys_monoInitialized, 1, __ATOMIC_RELEASE );
 +	}
-+	if ( sys_clockPaused ) {
-+		int64_t pausedFor = raw - sys_pauseStartUsec;
-+		if ( pausedFor > 0 ) {
-+			sys_pauseOffsetUsec += pausedFor;
-+		}
-+		sys_clockPaused = 0;
-+		sys_clockResumed = 1;
-+	}
-+	pthread_mutex_unlock( &sys_clockLock );
 +}
  
 -	if (!sys_timeBase)
 -	{
 -		sys_timeBase = tp.tv_sec;
 -		return tp.tv_usec/1000;
++void Sys_PauseClock( void )
++{
++	int64_t raw = Sys_RawMonotonicUsec();
++	pthread_mutex_lock( &sys_clockLock );
++	Sys_InitClockLocked( raw );
++	if ( !__atomic_load_n( &sys_clockPaused, __ATOMIC_RELAXED ) ) {
++		uint32_t seq = __atomic_load_n( &sys_clockSeq, __ATOMIC_RELAXED );
++		__atomic_store_n( &sys_clockSeq, seq + 1u, __ATOMIC_RELAXED );
++		__atomic_thread_fence( __ATOMIC_RELEASE );
++		__atomic_store_n( &sys_pauseStartUsec, raw, __ATOMIC_RELAXED );
++		__atomic_store_n( &sys_clockPaused, 1, __ATOMIC_RELAXED );
++		__atomic_store_n( &sys_clockSeq, seq + 2u, __ATOMIC_RELEASE );
+ 	}
++	pthread_mutex_unlock( &sys_clockLock );
++}
+ 
+-	curtime = (tp.tv_sec - sys_timeBase)*1000 + tp.tv_usec/1000;
++void Sys_ResumeClock( void )
++{
++	int64_t raw = Sys_RawMonotonicUsec();
++	pthread_mutex_lock( &sys_clockLock );
++	Sys_InitClockLocked( raw );
++	if ( __atomic_load_n( &sys_clockPaused, __ATOMIC_RELAXED ) ) {
++		uint32_t seq = __atomic_load_n( &sys_clockSeq, __ATOMIC_RELAXED );
++		int64_t pauseStart = __atomic_load_n( &sys_pauseStartUsec, __ATOMIC_RELAXED );
++		int64_t pausedFor = raw - pauseStart;
++		int64_t pauseOffset = __atomic_load_n( &sys_pauseOffsetUsec, __ATOMIC_RELAXED );
++		__atomic_store_n( &sys_clockSeq, seq + 1u, __ATOMIC_RELAXED );
++		__atomic_thread_fence( __ATOMIC_RELEASE );
++		if ( pausedFor > 0 ) {
++			__atomic_store_n( &sys_pauseOffsetUsec, pauseOffset + pausedFor, __ATOMIC_RELAXED );
++		}
++		__atomic_store_n( &sys_clockPaused, 0, __ATOMIC_RELAXED );
++		__atomic_store_n( &sys_clockSeq, seq + 2u, __ATOMIC_RELEASE );
++		__atomic_store_n( &sys_clockResumed, 1, __ATOMIC_RELEASE );
++	}
++	pthread_mutex_unlock( &sys_clockLock );
++}
++
 +qboolean Sys_ConsumeClockResumed( void )
 +{
-+	int resumed;
-+	pthread_mutex_lock( &sys_clockLock );
-+	resumed = sys_clockResumed;
-+	sys_clockResumed = 0;
-+	pthread_mutex_unlock( &sys_clockLock );
-+	return resumed ? qtrue : qfalse;
++	return __atomic_exchange_n( &sys_clockResumed, 0, __ATOMIC_ACQ_REL ) ? qtrue : qfalse;
 +}
 +
 +void Sys_RecordSwapWaitUsec( int64_t usec )
@@ -13389,52 +13564,74 @@ index f372413..77bb668 100644
 +	if ( usec <= 0 ) {
 +		return;
 +	}
-+	pthread_mutex_lock( &sys_clockLock );
-+	sys_swapWaitUsec += usec;
-+	pthread_mutex_unlock( &sys_clockLock );
++	__atomic_fetch_add( &sys_swapWaitUsec, usec, __ATOMIC_RELAXED );
 +}
-+
+ 
 +int64_t Sys_ConsumeSwapWaitUsec( void )
 +{
-+	int64_t wait;
-+	pthread_mutex_lock( &sys_clockLock );
-+	wait = sys_swapWaitUsec;
-+	sys_swapWaitUsec = 0;
-+	pthread_mutex_unlock( &sys_clockLock );
-+	return wait;
++	return __atomic_exchange_n( &sys_swapWaitUsec, 0, __ATOMIC_ACQ_REL );
++}
++
++void Sys_SetSwapInterval( int interval )
++{
++	__atomic_store_n( &sys_swapInterval, interval > 0 ? 1 : 0, __ATOMIC_RELAXED );
++}
++
++int Sys_GetSwapInterval( void )
++{
++	return __atomic_load_n( &sys_swapInterval, __ATOMIC_RELAXED );
 +}
 +
 +int64_t Sys_Microseconds( void )
 +{
 +	int64_t raw = Sys_RawMonotonicUsec();
-+	int64_t effective, elapsed;
++	int64_t baseUsec, pauseOffset, pauseStart, effective, elapsed, last;
++	uint32_t seq;
++	int paused;
 +
-+	pthread_mutex_lock( &sys_clockLock );
-+	if ( !sys_monoInitialized ) {
-+		sys_monoBaseUsec = raw;
-+		sys_timeBase = (unsigned long)( raw / 1000000LL );
-+		sys_monoInitialized = 1;
- 	}
-+	effective = sys_clockPaused ? sys_pauseStartUsec : raw;
-+	elapsed = ( effective - sys_monoBaseUsec ) - sys_pauseOffsetUsec;
-+	if ( elapsed < sys_lastReturnedUsec ) {
-+		elapsed = sys_lastReturnedUsec;
-+	} else {
-+		sys_lastReturnedUsec = elapsed;
++	if ( !__atomic_load_n( &sys_monoInitialized, __ATOMIC_ACQUIRE ) ) {
++		pthread_mutex_lock( &sys_clockLock );
++		Sys_InitClockLocked( raw );
++		pthread_mutex_unlock( &sys_clockLock );
 +	}
-+	pthread_mutex_unlock( &sys_clockLock );
- 
--	curtime = (tp.tv_sec - sys_timeBase)*1000 + tp.tv_usec/1000;
-+	return elapsed;
++
++	do {
++		seq = __atomic_load_n( &sys_clockSeq, __ATOMIC_ACQUIRE );
++		if ( seq & 1u ) {
++			continue;
++		}
++		paused = __atomic_load_n( &sys_clockPaused, __ATOMIC_RELAXED );
++		baseUsec = __atomic_load_n( &sys_monoBaseUsec, __ATOMIC_RELAXED );
++		pauseOffset = __atomic_load_n( &sys_pauseOffsetUsec, __ATOMIC_RELAXED );
++		pauseStart = __atomic_load_n( &sys_pauseStartUsec, __ATOMIC_RELAXED );
++		__atomic_thread_fence( __ATOMIC_ACQUIRE );
++	} while ( __atomic_load_n( &sys_clockSeq, __ATOMIC_RELAXED ) != seq );
++
++	effective = paused ? pauseStart : raw;
++	elapsed = ( effective - baseUsec ) - pauseOffset;
++	if ( elapsed < 0 ) {
++		elapsed = 0;
++	}
++
++	last = __atomic_load_n( &sys_lastReturnedUsec, __ATOMIC_RELAXED );
++	for ( ;; ) {
++		if ( elapsed <= last ) {
++			return last;
++		}
++		if ( __atomic_compare_exchange_n( &sys_lastReturnedUsec, &last, elapsed, 1,
++		                                  __ATOMIC_RELAXED, __ATOMIC_RELAXED ) ) {
++			return elapsed;
++		}
++	}
 +}
- 
++
 +int Sys_Milliseconds( void )
 +{
 +	curtime = (int)( Sys_Microseconds() / 1000LL );
  	return curtime;
  }
  
-@@ -449,6 +545,20 @@ Sys_Sleep
+@@ -449,6 +578,26 @@ Sys_Sleep
  Block execution for msec or until input is recieved.
  ==================
  */
@@ -13447,15 +13644,21 @@ index f372413..77bb668 100644
 +	}
 +	req.tv_sec = (time_t)( usec / 1000000LL );
 +	req.tv_nsec = (long)( ( usec % 1000000LL ) * 1000LL );
++#if defined(CLOCK_MONOTONIC) && !defined(__APPLE__)
++	while ( clock_nanosleep( CLOCK_MONOTONIC, 0, &req, &rem ) == EINTR ) {
++		req = rem;
++	}
++#else
 +	while ( nanosleep( &req, &rem ) == -1 && errno == EINTR ) {
 +		req = rem;
 +	}
++#endif
 +}
 +
  void Sys_Sleep( int msec )
  {
  	if( msec == 0 )
-@@ -479,7 +589,7 @@ void Sys_Sleep( int msec )
+@@ -479,7 +628,7 @@ void Sys_Sleep( int msec )
  		if( msec < 0 )
  			msec = 10;
  

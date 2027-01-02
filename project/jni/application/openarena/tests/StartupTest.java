@@ -312,10 +312,15 @@ public final class StartupTest {
         assert DisplayFps.load(fpsPrefs) == DisplayFps.FPS_UNLIMITED;
         assert DisplayFps.normalize(77) == DisplayFps.FPS_60;
         assert DisplayFps.indexOf(DisplayFps.FPS_90) == 1 && DisplayFps.fromIndex(3) == DisplayFps.FPS_UNLIMITED;
-        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_60) == 1;
-        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_90) == 1;
-        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_120) == 1;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_60) == 0;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_90) == 0;
+        assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_120) == 0;
         assert DisplayFps.preferredSwapInterval(DisplayFps.FPS_UNLIMITED) == 0;
+        assert DisplayFps.shouldBypassSoftwarePacing(1, 60, 60f);
+        assert DisplayFps.shouldBypassSoftwarePacing(1, 120, 120f);
+        assert !DisplayFps.shouldBypassSoftwarePacing(1, 60, 120f);
+        assert !DisplayFps.shouldBypassSoftwarePacing(0, 60, 60f);
+        assert !DisplayFps.shouldBypassSoftwarePacing(1, 0, 120f);
         assert DisplayFps.isFixedSourceFrameRate(DisplayFps.FPS_90);
         assert !DisplayFps.isFixedSourceFrameRate(DisplayFps.FPS_UNLIMITED);
         assert DisplayFps.targetFrameRateHz(DisplayFps.FPS_90, 120f) == 90f;
@@ -502,6 +507,23 @@ public final class StartupTest {
                 && enginePatch.contains("highp mat2 rot")
                 && enginePatch.contains("longEdge > 960")
                 && enginePatch.contains("if (done1 && done2) break;");
+
+        // Phase V74: single-owner pacing, live DisplayListener refresh sync, lock-free clock, 350us spin removal, ADPF GPU backpressure, single-pass contact shadows, Video.java priority fix.
+        String videoSrc = Files.readString(Path.of("../../../java/Video.java"));
+        assert !videoSrc.contains("(Thread.NORM_PRIORITY + Thread.MIN_PRIORITY) / 2")
+                : "Video.java must not downgrade render thread priority below normal";
+        assert glView.contains("mTargetSwapInterval = 0;");
+        assert overlaySrc.contains("handleDisplayChanged") && overlaySrc.contains("readActualDisplayHz");
+        assert enginePatch.contains("sys_clockSeq")
+                && enginePatch.contains("clock_nanosleep")
+                && enginePatch.contains("Sys_GetSwapInterval")
+                && enginePatch.contains("Sys_SetSwapInterval")
+                && enginePatch.contains("Sys_ADPF_ReportWorkDuration2")
+                && enginePatch.contains("Sys_ADPF_GetTargetNanos")
+                && enginePatch.contains("RB_ResetMarkShadowShaderCache")
+                && enginePatch.contains("RB_ValidateMarkShadowShaderCache")
+                && enginePatch.contains("ARBEDE_MAX_CONTACT_POLYS")
+                && !enginePatch.contains("waitUsec <= 350LL");
     }
 
     public static void main(String[] args) throws Exception {
@@ -510,6 +532,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D, V71, V72, V73 and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D, V71, V72, V73, V74 and catalog checks passed");
     }
 }
