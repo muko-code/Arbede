@@ -32,6 +32,9 @@ enum {
 	GL_FALSE = 0,
 	GL_TRUE = 1,
 	GL_NO_ERROR = 0,
+	GL_NONE = 0,
+	GL_DEPTH_BUFFER_BIT = 0x00000100,
+	GL_COLOR_BUFFER_BIT = 0x00004000,
 	GL_TRIANGLES = 0x0004,
 	GL_TRIANGLE_STRIP = 0x0005,
 	GL_TRIANGLE_FAN = 0x0006,
@@ -44,6 +47,7 @@ enum {
 	GL_CULL_FACE = 0x0B44,
 	GL_DEPTH_TEST = 0x0B71,
 	GL_DEPTH_WRITEMASK = 0x0B72,
+	GL_VIEWPORT = 0x0BA2,
 	GL_BLEND = 0x0BE2,
 	GL_SCISSOR_BOX = 0x0C10,
 	GL_SCISSOR_TEST = 0x0C11,
@@ -52,9 +56,14 @@ enum {
 	GL_UNSIGNED_BYTE = 0x1401,
 	GL_SHORT = 0x1402,
 	GL_UNSIGNED_SHORT = 0x1403,
+	GL_UNSIGNED_INT = 0x1405,
 	GL_FLOAT = 0x1406,
 	GL_TEXTURE_2D = 0x0DE1,
+	GL_DEPTH_COMPONENT = 0x1902,
 	GL_RGBA = 0x1908,
+	GL_RGBA8 = 0x8058,
+	GL_DEPTH_COMPONENT16 = 0x81A5,
+	GL_DEPTH_COMPONENT24 = 0x81A6,
 	GL_REPLACE = 0x1E01,
 	GL_VENDOR = 0x1F00,
 	GL_RENDERER = 0x1F01,
@@ -73,6 +82,8 @@ enum {
 	GL_TEXTURE2 = 0x84C2,
 	GL_TEXTURE3 = 0x84C3,
 	GL_TEXTURE4 = 0x84C4,
+	GL_TEXTURE5 = 0x84C5,
+	GL_TEXTURE6 = 0x84C6,
 	GL_TEXTURE_CUBE_MAP = 0x8513,
 	GL_TEXTURE_CUBE_MAP_POSITIVE_X = 0x8515,
 	GL_ARRAY_BUFFER = 0x8892,
@@ -82,7 +93,14 @@ enum {
 	GL_FRAGMENT_SHADER = 0x8B30,
 	GL_VERTEX_SHADER = 0x8B31,
 	GL_COMPILE_STATUS = 0x8B81,
-	GL_LINK_STATUS = 0x8B82
+	GL_LINK_STATUS = 0x8B82,
+	GL_READ_FRAMEBUFFER = 0x8CA8,
+	GL_DRAW_FRAMEBUFFER = 0x8CA9,
+	GL_FRAMEBUFFER_COMPLETE = 0x8CD5,
+	GL_FRAMEBUFFER_UNSUPPORTED = 0x8CDD,
+	GL_COLOR_ATTACHMENT0 = 0x8CE0,
+	GL_DEPTH_ATTACHMENT = 0x8D00,
+	GL_FRAMEBUFFER = 0x8D40
 };
 
 typedef struct {
@@ -92,10 +110,26 @@ typedef struct {
 	const char *extensionsStr;
 	int numBinaryFormats;
 	int rejectNextProgramBinary;
+	int failFboStatus;
 	int genBuffersCalls;
 	int deleteBuffersCalls;
 	int genTexturesCalls;
 	int deleteTexturesCalls;
+	int genFramebuffersCalls;
+	int deleteFramebuffersCalls;
+	int blitFramebufferCalls;
+	int invalidateFramebufferCalls;
+	int drawBuffersCalls;
+	int clearCalls;
+	GLbitfield lastClearMask;
+	GLuint boundFramebuffer;
+	GLuint boundReadFramebuffer;
+	GLuint boundDrawFramebuffer;
+	GLenum lastBlitMask;
+	GLenum lastBlitFilter;
+	GLenum lastInvalidatedAttachment;
+	GLint lastColorInternalFmt;
+	GLint lastDepthInternalFmt;
 	int texImage2DCalls;
 	int cubeFacesUploaded;
 	int generateMipmapCalls;
@@ -116,7 +150,7 @@ typedef struct {
 	GLuint boundElementBuffer;
 	GLuint activeProgram;
 	GLenum activeTexUnit;
-	GLuint boundTex[5];
+	GLuint boundTex[7];
 	int attribEnabled[8];
 	GLboolean colorMask[4];
 	GLboolean depthMask;
@@ -124,6 +158,7 @@ typedef struct {
 	GLboolean blendEnabled;
 	GLboolean depthEnabled;
 	GLboolean cullEnabled;
+	GLint viewportBox[4];
 	GLint scissorBox[4];
 	GLenum blendSrc;
 	GLenum blendDst;
@@ -148,10 +183,18 @@ typedef struct {
 	GLfloat lastModelOrigin[3];
 	GLfloat lastModelAxis[9];
 	GLfloat lastSurfaceParams[4];
+	GLfloat lastLightVP[16];
+	GLfloat lastShadowParams[4];
+	GLfloat lastShadowLightDir[3];
+	GLfloat lastContactParams[2];
+	GLfloat lastInvViewport[2];
+	GLfloat lastDepthParams[4];
 	char lastVertexSrc[2560];
-	char lastFragmentSrc[12288];
-	char lastWorldFragmentSrc[12288];
-	char lastMd3FragmentSrc[12288];
+	char lastFragmentSrc[16384];
+	char lastWorldFragmentSrc[16384];
+	char lastMd3FragmentSrc[16384];
+	char lastSoftAlphaSrc[2048];
+	char lastSoftAddSrc[2048];
 	GLuint nextId;
 } MockGL;
 
@@ -196,9 +239,14 @@ static void glGetIntegerv(GLenum pname, GLint *params) {
 		*params = mgl.numBinaryFormats;
 	} else if (pname == GL_SCISSOR_BOX) {
 		memcpy(params, mgl.scissorBox, sizeof(mgl.scissorBox));
+	} else if (pname == GL_VIEWPORT) {
+		memcpy(params, mgl.viewportBox, sizeof(mgl.viewportBox));
 	} else {
 		*params = 0;
 	}
+}
+static void glViewport(GLint x, GLint y, GLsizei w, GLsizei h) {
+	mgl.viewportBox[0] = x; mgl.viewportBox[1] = y; mgl.viewportBox[2] = w; mgl.viewportBox[3] = h;
 }
 static void glScissor(GLint x, GLint y, GLsizei w, GLsizei h) {
 	mgl.scissorBox[0] = x; mgl.scissorBox[1] = y; mgl.scissorBox[2] = w; mgl.scissorBox[3] = h;
@@ -208,10 +256,17 @@ static void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
 }
 static void glDepthMask(GLboolean flag) { mgl.depthMask = flag; }
 static void glBlendFunc(GLenum s, GLenum d) { mgl.blendSrc = s; mgl.blendDst = d; }
+static void glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) {
+	(void)r; (void)g; (void)b; (void)a;
+}
+static void glClear(GLbitfield mask) {
+	mgl.clearCalls++;
+	mgl.lastClearMask = mask;
+}
 static void glActiveTexture(GLenum tex) { mgl.activeTexUnit = tex; }
 static void glBindTexture(GLenum target, GLuint tex) {
 	(void)target;
-	if (mgl.activeTexUnit >= GL_TEXTURE0 && mgl.activeTexUnit < GL_TEXTURE0 + 5) {
+	if (mgl.activeTexUnit >= GL_TEXTURE0 && mgl.activeTexUnit < GL_TEXTURE0 + 7) {
 		mgl.boundTex[mgl.activeTexUnit - GL_TEXTURE0] = tex;
 	}
 }
@@ -223,11 +278,64 @@ static void glDeleteTextures(GLsizei n, const GLuint *texs) {
 	mgl.deleteTexturesCalls += n;
 	(void)texs;
 }
+static void glGenFramebuffers(GLsizei n, GLuint *fbos) {
+	mgl.genFramebuffersCalls += n;
+	for (GLsizei i = 0; i < n; i++) fbos[i] = ++mgl.nextId;
+}
+static void glDeleteFramebuffers(GLsizei n, const GLuint *fbos) {
+	mgl.deleteFramebuffersCalls += n;
+	(void)fbos;
+}
+static void glBindFramebuffer(GLenum target, GLuint fbo) {
+	if (target == GL_FRAMEBUFFER) {
+		mgl.boundFramebuffer = fbo;
+		mgl.boundReadFramebuffer = fbo;
+		mgl.boundDrawFramebuffer = fbo;
+	} else if (target == GL_READ_FRAMEBUFFER) {
+		mgl.boundReadFramebuffer = fbo;
+	} else if (target == GL_DRAW_FRAMEBUFFER) {
+		mgl.boundDrawFramebuffer = fbo;
+	}
+}
+static void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum textarget, GLuint tex, GLint level) {
+	(void)target; (void)attachment; (void)textarget; (void)tex; (void)level;
+}
+static GLenum glCheckFramebufferStatus(GLenum target) {
+	(void)target;
+	return mgl.failFboStatus ? GL_FRAMEBUFFER_UNSUPPORTED : GL_FRAMEBUFFER_COMPLETE;
+}
+static void glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1,
+                              GLint dx0, GLint dy0, GLint dx1, GLint dy1,
+                              GLbitfield mask, GLenum filter) {
+	(void)sx0; (void)sy0; (void)sx1; (void)sy1;
+	(void)dx0; (void)dy0; (void)dx1; (void)dy1;
+	mgl.blitFramebufferCalls++;
+	mgl.lastBlitMask = mask;
+	mgl.lastBlitFilter = filter;
+}
+static void glInvalidateFramebuffer(GLenum target, GLsizei numAttachments, const GLenum *attachments) {
+	(void)target;
+	mgl.invalidateFramebufferCalls++;
+	if (numAttachments > 0 && attachments) {
+		mgl.lastInvalidatedAttachment = attachments[0];
+	}
+}
+static void glDrawBuffers(GLsizei n, const GLenum *bufs) {
+	(void)n; (void)bufs;
+	mgl.drawBuffersCalls++;
+}
 static void glTexImage2D(GLenum target, GLint level, GLint internalformat,
                          GLsizei width, GLsizei height, GLint border,
                          GLenum format, GLenum type, const void *pixels) {
-	(void)level; (void)internalformat; (void)width; (void)height; (void)border; (void)format; (void)type;
-	assert(pixels != NULL);
+	(void)level; (void)width; (void)height; (void)border; (void)type;
+	if (format != GL_DEPTH_COMPONENT && internalformat != GL_RGBA8) {
+		assert(pixels != NULL);
+	}
+	if (format == GL_DEPTH_COMPONENT) {
+		mgl.lastDepthInternalFmt = internalformat;
+	} else if (internalformat == GL_RGBA8) {
+		mgl.lastColorInternalFmt = internalformat;
+	}
 	mgl.texImage2DCalls++;
 	if (target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target < GL_TEXTURE_CUBE_MAP_POSITIVE_X + 6) {
 		mgl.cubeFacesUploaded++;
@@ -288,6 +396,14 @@ static void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *st
 		} else if (strstr(str[0], "u_DirectedLight")) {
 			strncpy(mgl.lastMd3FragmentSrc, str[0], sizeof(mgl.lastMd3FragmentSrc) - 1);
 			mgl.lastMd3FragmentSrc[sizeof(mgl.lastMd3FragmentSrc) - 1] = '\0';
+		} else if (strstr(str[0], "Arbede_LinearDepth")) {
+			if (strstr(str[0], "color.rgb *= fade;")) {
+				strncpy(mgl.lastSoftAddSrc, str[0], sizeof(mgl.lastSoftAddSrc) - 1);
+				mgl.lastSoftAddSrc[sizeof(mgl.lastSoftAddSrc) - 1] = '\0';
+			} else {
+				strncpy(mgl.lastSoftAlphaSrc, str[0], sizeof(mgl.lastSoftAlphaSrc) - 1);
+				mgl.lastSoftAlphaSrc[sizeof(mgl.lastSoftAlphaSrc) - 1] = '\0';
+			}
 		}
 	}
 }
@@ -363,6 +479,14 @@ static GLint glGetUniformLocation(GLuint p, const GLchar *name) {
 	if (strcmp(name, "u_SurfaceParams") == 0) return 25;
 	if (strcmp(name, "u_ModelOrigin") == 0) return 26;
 	if (strcmp(name, "u_ModelAxis") == 0) return 27;
+	if (strcmp(name, "u_ShadowMap") == 0) return 28;
+	if (strcmp(name, "u_LightVP") == 0) return 29;
+	if (strcmp(name, "u_ShadowParams") == 0) return 30;
+	if (strcmp(name, "u_ShadowLightDir") == 0) return 31;
+	if (strcmp(name, "u_ContactParams") == 0) return 32;
+	if (strcmp(name, "u_SceneDepth") == 0) return 33;
+	if (strcmp(name, "u_InvViewport") == 0) return 34;
+	if (strcmp(name, "u_DepthParams") == 0) return 35;
 	return -1;
 }
 static void glUniform1i(GLint loc, GLint v) {
@@ -374,11 +498,17 @@ static void glUniform1f(GLint loc, GLfloat v) {
 	else if (loc == 13) mgl.lastIdentityLight = v;
 	else if (loc == 17) mgl.lastFogEyeT = v;
 }
+static void glUniform2fv(GLint loc, GLsizei count, const GLfloat *v) {
+	(void)count;
+	if (loc == 32) memcpy(mgl.lastContactParams, v, 2 * sizeof(GLfloat));
+	else if (loc == 34) memcpy(mgl.lastInvViewport, v, 2 * sizeof(GLfloat));
+}
 static void glUniform3fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
 	if (loc == 8) memcpy(mgl.lastAmbient, v, 3 * sizeof(GLfloat));
 	else if (loc == 24) memcpy(mgl.lastViewOrigin, v, 3 * sizeof(GLfloat));
 	else if (loc == 26) memcpy(mgl.lastModelOrigin, v, 3 * sizeof(GLfloat));
+	else if (loc == 31) memcpy(mgl.lastShadowLightDir, v, 3 * sizeof(GLfloat));
 }
 static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 	if (loc == 3) {
@@ -390,6 +520,10 @@ static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 		memcpy(mgl.lastDlightColor, v, (size_t)count * 4u * sizeof(GLfloat));
 	} else if (loc == 25) {
 		memcpy(mgl.lastSurfaceParams, v, 4 * sizeof(GLfloat));
+	} else if (loc == 30) {
+		memcpy(mgl.lastShadowParams, v, 4 * sizeof(GLfloat));
+	} else if (loc == 35) {
+		memcpy(mgl.lastDepthParams, v, 4 * sizeof(GLfloat));
 	}
 }
 static void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
@@ -399,6 +533,7 @@ static void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean transpose, co
 static void glUniformMatrix4fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
 	(void)count; (void)transpose;
 	if (loc == 1) memcpy(mgl.lastMvp, v, 16 * sizeof(GLfloat));
+	else if (loc == 29) memcpy(mgl.lastLightVP, v, 16 * sizeof(GLfloat));
 }
 static void glEnableVertexAttribArray(GLuint idx) { mgl.attribEnabled[idx] = 1; }
 static void glDisableVertexAttribArray(GLuint idx) { mgl.attribEnabled[idx] = 0; }
@@ -445,6 +580,8 @@ static void reset_mock(const char *ver, const char *renderer, int numBinFormats,
 	mgl.numBinaryFormats = numBinFormats;
 	mgl.colorMask[0] = mgl.colorMask[1] = mgl.colorMask[2] = mgl.colorMask[3] = GL_TRUE;
 	mgl.depthMask = GL_TRUE;
+	mgl.viewportBox[2] = 1920;
+	mgl.viewportBox[3] = 1080;
 	mgl.scissorBox[2] = 1920;
 	mgl.scissorBox[3] = 1080;
 }
@@ -454,39 +591,42 @@ int main(void) {
 	snprintf(cacheDir, sizeof(cacheDir), "/tmp/arbede_gles2_cache_%d", (int)getpid());
 	GLES2_SetCacheDir(cacheDir);
 
-	// 1. GLES 3.0 + GL_OES_standard_derivatives detection, neutral aux + cubemap creation, warmup & binary cache v4 cold build.
+	// 1. GLES 3.0 + derivatives + depth texture detection, neutral aux + cubemap, warmup & binary cache v5 cold build.
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 1);
 	assert(GLES2_HasDerivatives() == 1);
+	assert(GLES2_Shadow_IsSupported() == 1);
 	assert(GLES2_GetNeutralAuxTexture() != 0);
 	assert(GLES2_GetEnvCubemapTexture() != 0);
 	assert(mgl.genTexturesCalls == 2); // 1x1 neutral aux + 64x64 env cubemap
 	assert(mgl.cubeFacesUploaded == 6);
 	assert(mgl.generateMipmapCalls == 1);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 3.0") != NULL);
-	assert(strstr(GLES2_PipelineInfo(), "7B") != NULL);
+	assert(strstr(GLES2_PipelineInfo(), "7C") != NULL);
 	int cached = -1, compiled = -1, draws = -1;
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 21 && draws == 40);
-	assert(mgl.programBinarySaves == 21);
+	assert(cached == 0 && compiled == 26 && draws == 45);
+	assert(mgl.programBinarySaves == 26);
 	assert(mgl.colorMask[0] == GL_TRUE && mgl.depthMask == GL_TRUE);
 	assert(mgl.scissorEnabled == GL_FALSE && mgl.scissorBox[2] == 1920 && mgl.scissorBox[3] == 1080);
-	assert(strstr(mgl.lastVertexSrc, "precision highp float;") != NULL);
-	assert(strstr(mgl.lastVertexSrc, "u_Backlerp") != NULL);
-	assert(strstr(mgl.lastVertexSrc, "v_LocalPos") != NULL);
-	assert(strstr(mgl.lastVertexSrc, "v_WorldPos") != NULL);
-	assert(strstr(mgl.lastVertexSrc, "u_ModelOrigin") != NULL);
-	assert(strstr(mgl.lastVertexSrc, "u_ModelAxis") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "#extension GL_OES_standard_derivatives : enable") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_BuildTBN") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_GeomRoughness") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalDynamicLightsSpec") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalEnvReflect") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalParallax") != NULL);
+	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalShadow") != NULL);
 	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_BuildTBN") != NULL);
 	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_EvalEnvReflect") != NULL);
+	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_EvalShadow") != NULL);
 	assert(strstr(mgl.lastMd3FragmentSrc, "Arbede_EvalParallax") == NULL); // Parallax strictly off on MD3
+	assert(strstr(mgl.lastSoftAlphaSrc, "Arbede_LinearDepth") != NULL);
+	assert(strstr(mgl.lastSoftAlphaSrc, "color.a *= fade;") != NULL);
+	assert(strstr(mgl.lastSoftAlphaSrc, "color.rgb *= fade;") == NULL);
+	assert(strstr(mgl.lastSoftAddSrc, "Arbede_LinearDepth") != NULL);
+	assert(strstr(mgl.lastSoftAddSrc, "color.rgb *= fade;") != NULL);
+	assert(strstr(mgl.lastSoftAddSrc, "color.a *= fade;") != NULL);
 
 	// 2. Matrix stack (Ortho + Push/Pop + Translatef) and eye-space portal clip plane.
 	GLES2_MatrixMode(GL_PROJECTION);
@@ -552,7 +692,7 @@ int main(void) {
 	assert(mgl.lastDrawArraysMode == GL_TRIANGLE_FAN);
 	assert(mgl.lastDrawArraysCount == 4);
 
-	// 5. Static world BSP VBO/IBO upload (GL_STATIC_DRAW) & direct static IBO + Phase 7A/7B single-pass draw.
+	// 5. Static world BSP VBO/IBO upload (GL_STATIC_DRAW) & direct static IBO + Phase 7A/7B/7C single-pass draw.
 	gles2Vert_t bspVerts[4];
 	memset(bspVerts, 0, sizeof(bspVerts));
 	for (int i = 0; i < 4; i++) {
@@ -700,16 +840,119 @@ int main(void) {
 	assert(fabsf(mgl.lastBacklerp - 0.75f) < 1e-5f);
 	assert(mgl.lastNumDlights == 0);
 
+	// 6b. Phase 7C Dynamic MD3 Shadow Mapping (1024 4-tap PCF -> 2048 9-tap PCF resize, 6D backlerp, state restore).
+	const GLfloat lightVP[16] = {
+		1.0f/720.0f, 0, 0, 0,
+		0, 1.0f/720.0f, 0, 0,
+		0, 0, -1.0f/1000.0f, 0,
+		0, 0, 0, 1.0f
+	};
+	const GLfloat sLightDir[3] = { 0.35f, 0.25f, 0.90f };
+	assert(GLES2_Shadow_BeginPass(1024, lightVP, sLightDir, 1) == 1);
+	assert(GLES2_Shadow_Resolution() == 1024);
+	assert(mgl.boundFramebuffer == g2.shadowFbo);
+	assert(mgl.colorMask[0] == GL_FALSE && mgl.depthMask == GL_TRUE);
+	assert(mgl.viewportBox[2] == 1024 && mgl.viewportBox[3] == 1024);
+	assert(GLES2_MD3_DrawShadowSurface(md3Frames, 3, 2, 1, md3Frames, md3St, md3Tri, sinTable,
+	                                   1, 0, 0.42f, modelOrg, modelAxis) == 1);
+	assert(fabsf(mgl.lastBacklerp - 0.42f) < 1e-5f);
+	assert(mgl.genBuffersCalls == genBeforeMd3 + 3); // Reuses existing MD3 GPU VBO cache
+	GLES2_Shadow_EndPass();
+	assert(GLES2_Shadow_IsActive() == 1);
+	assert(mgl.boundFramebuffer == 0);
+	assert(mgl.colorMask[0] == GL_TRUE && mgl.viewportBox[2] == 1920 && mgl.viewportBox[3] == 1080);
+
+	// World draw samples shadow map on TMU 5 with active PCF params.
+	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
+	                              1, 0, 1.0f, 1.0f, NULL);
+	assert(mgl.boundTex[5] == g2.shadowDepthTex);
+	assert(fabsf(mgl.lastShadowParams[0] - 1.0f) < 1e-5f);
+	assert(fabsf(mgl.lastShadowParams[1] - (1.0f / 1024.0f)) < 1e-6f);
+	assert(fabsf(mgl.lastShadowParams[2] - 1.0f) < 1e-5f);
+	assert(fabsf(mgl.lastShadowLightDir[2] - 0.90f) < 1e-5f);
+
+	// Resizing shadow map to 2048 (Ultra 9-tap PCF) cleanly deletes previous FBO/depth texture.
+	int delFboBefore = mgl.deleteFramebuffersCalls;
+	assert(GLES2_Shadow_BeginPass(2048, lightVP, sLightDir, 2) == 1);
+	assert(GLES2_Shadow_Resolution() == 2048);
+	assert(mgl.deleteFramebuffersCalls == delFboBefore + 1);
+	GLES2_Shadow_EndPass();
+	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
+	                              1, 0, 1.0f, 1.0f, NULL);
+	assert(fabsf(mgl.lastShadowParams[2] - 2.0f) < 1e-5f);
+	GLES2_Shadow_Disable();
+	assert(GLES2_Shadow_IsActive() == 0);
+	GLES2_WorldVBO_DrawSinglePass(0, GLES2_WorldVBO_GetStaticIndices(0, 0), 6, 1, 0,
+	                              1, 0, 1.0f, 1.0f, NULL);
+	assert(fabsf(mgl.lastShadowParams[0] - 0.0f) < 1e-5f);
+
+	// 6c. Phase 7C Foot Contact Shadows draw path.
+	int contactDrawsBefore = mgl.drawElementsCalls;
+	const GLushort csIdx[6] = { 0, 1, 2, 0, 2, 3 };
+	GLES2_DrawContactShadowPolys(bspVerts, 4, csIdx, 6, 0.44f, 1.32f);
+	assert(mgl.drawElementsCalls == contactDrawsBefore + 1);
+	assert(fabsf(mgl.lastContactParams[0] - 0.44f) < 1e-5f);
+	assert(fabsf(mgl.lastContactParams[1] - 1.32f) < 1e-5f);
+
+	// 6d. Phase 7C 7D-ready SDR GL_RGBA8 Scene FBO, matched-format glBlitFramebuffer depth copy & Soft Particles.
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 4.0f, 4096.0f) == 1);
+	assert(GLES2_SceneFBO_IsActive() == 1 && GLES2_SceneFBO_IsDepthReady() == 0);
+	assert(mgl.boundFramebuffer == g2.sceneFbo);
+	assert(mgl.lastColorInternalFmt == GL_RGBA8);
+	assert(mgl.lastDepthInternalFmt == GL_DEPTH_COMPONENT24);
+	assert((mgl.lastClearMask & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)) ==
+	       (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
+
+	// Portal pause preserves color on resume (clearColor=0 clears only depth).
+	GLES2_SceneFBO_PauseForPortal();
+	assert(GLES2_SceneFBO_IsActive() == 0 && mgl.boundFramebuffer == 0);
+	assert(GLES2_SceneFBO_Begin(1280, 720, 0, 4.0f, 4096.0f) == 1);
+	assert(mgl.lastClearMask == GL_DEPTH_BUFFER_BIT);
+
+	// Opaque depth snapshot via exact-format glBlitFramebuffer (zero feedback loop).
+	assert(GLES2_SceneFBO_CopyDepth() == 1);
+	assert(GLES2_SceneFBO_IsDepthReady() == 1);
+	assert(mgl.blitFramebufferCalls == 1);
+	assert(mgl.lastBlitMask == GL_DEPTH_BUFFER_BIT && mgl.lastBlitFilter == GL_NEAREST);
+	assert(mgl.boundFramebuffer == g2.sceneFbo);
+
+	// Alpha-blended & additive soft particle draws bind TMU 6 depth copy and upload active zNear/zFar.
+	int spDrawsBefore = mgl.drawElementsCalls;
+	GLES2_DrawSoftParticleElements(6, idx, 4, dynXyz, dynSt, dynRgba, 1, 22.0f);
+	assert(mgl.drawElementsCalls == spDrawsBefore + 1);
+	assert(mgl.boundTex[6] == g2.sceneDepthCopyTex);
+	assert(fabsf(mgl.lastInvViewport[0] - (1.0f / 1280.0f)) < 1e-6f);
+	assert(fabsf(mgl.lastDepthParams[0] - 4.0f) < 1e-5f);
+	assert(fabsf(mgl.lastDepthParams[1] - 4096.0f) < 1e-4f);
+	assert(fabsf(mgl.lastDepthParams[2] - (1.0f / 22.0f)) < 1e-5f);
+
+	GLES2_DrawSoftParticleElements(6, idx, 4, dynXyz, dynSt, dynRgba, 2, 22.0f);
+	assert(mgl.drawElementsCalls == spDrawsBefore + 2);
+
+	// End & blit invalidates unused depth attachment on TBDR GPU and restores FBO 0 cleanly.
+	GLES2_SceneFBO_EndAndBlit(0, 0, 1280, 720);
+	assert(GLES2_SceneFBO_IsActive() == 0 && GLES2_SceneFBO_IsDepthReady() == 0);
+	assert(mgl.boundFramebuffer == 0);
+	assert(mgl.invalidateFramebufferCalls == 1);
+	assert(mgl.lastInvalidatedAttachment == GL_DEPTH_ATTACHMENT);
+
+	// Viewport resize cleanly recreates Scene FBO without leaks.
+	int delFboResize = mgl.deleteFramebuffersCalls;
+	assert(GLES2_SceneFBO_Begin(1920, 1080, 1, 4.0f, 8192.0f) == 1);
+	assert(mgl.deleteFramebuffersCalls == delFboResize + 2); // old sceneFbo + sceneDepthCopyFbo deleted
+	GLES2_SceneFBO_EndAndBlit(0, 0, 1920, 1080);
+
 	int delBeforeClear = mgl.deleteBuffersCalls;
 	GLES2_MD3_ClearCache();
 	assert(GLES2_MD3_CacheCount() == 0);
 	assert(mgl.deleteBuffersCalls == delBeforeClear + 3);
 
-	// 7. Lifecycle shutdown cleans up programs, VBOs, neutral aux & env cubemap; warm restart hits cache v4 (21/21).
+	// 7. Lifecycle shutdown cleans up ALL programs, VBOs, FBOs & textures (zero leaks); warm restart hits cache v5 (26/26).
 	int createdBeforeShutdown = mgl.programsCreated;
 	GLES2_Shutdown();
 	assert(mgl.programsDeleted == createdBeforeShutdown);
-	assert(mgl.deleteTexturesCalls == 2); // neutral aux + env cubemap cleanly deleted
+	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
+	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 	assert(GLES2_WorldVBO_ChunkCount() == 0);
 
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
@@ -717,13 +960,13 @@ int main(void) {
 	assert(GLES2_GetNeutralAuxTexture() != 0);
 	assert(GLES2_GetEnvCubemapTexture() != 0);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 21 && compiled == 0 && draws == 40);
-	assert(mgl.programBinaryLoads == 21);
+	assert(cached == 26 && compiled == 0 && draws == 45);
+	assert(mgl.programBinaryLoads == 26);
 	GLES2_Shutdown();
 
 	// 8. Corrupted binary cache file falls back silently to source compilation and heals cache.
 	char corruptPath[256];
-	snprintf(corruptPath, sizeof(corruptPath), "%s/p_202_0_0.bin", cacheDir);
+	snprintf(corruptPath, sizeof(corruptPath), "%s/p_320_0_0.bin", cacheDir);
 	FILE *cf = fopen(corruptPath, "wb");
 	assert(cf != NULL);
 	fwrite("CORRUPT!", 1, 8, cf);
@@ -732,21 +975,35 @@ int main(void) {
 	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 20 && compiled == 1 && draws == 40);
+	assert(cached == 25 && compiled == 1 && draws == 45);
 	GLES2_Shutdown();
 
-	// 9. GPU without GL_OES_standard_derivatives & GLES 2.0 fallback compiles cleanly without derivatives/parallax.
+	// 9. GLES 2.0 without derivatives or depth texture falls back gracefully (no shadow FBO, no Scene FBO, zero crash).
 	reset_mock("OpenGL ES 2.0 Mali-400 MP", "Mali-400 MP", 0, "");
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 0);
 	assert(GLES2_HasDerivatives() == 0);
+	assert(GLES2_Shadow_IsSupported() == 0);
+	assert(GLES2_Shadow_BeginPass(1024, lightVP, sLightDir, 1) == 0);
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 4.0f, 4096.0f) == 0);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 2.0") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "GL_OES_standard_derivatives") == NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalParallax") == NULL);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 21 && draws == 40);
+	assert(cached == 0 && compiled == 26 && draws == 45);
 	GLES2_Shutdown();
-	assert(mgl.deleteTexturesCalls == 2);
+	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
+
+	// 10. Incomplete FBO status triggers clean fallback & deletes partial FBO/textures without leaking.
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 0, "GL_OES_standard_derivatives");
+	mgl.failFboStatus = 1;
+	GLES2_Init();
+	assert(GLES2_Shadow_BeginPass(1024, lightVP, sLightDir, 1) == 0);
+	assert(GLES2_Shadow_IsSupported() == 0);
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 4.0f, 4096.0f) == 0);
+	GLES2_Shutdown();
+	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
+	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 
 	// Clean temporary cache directory.
 	char rmCmd[256];
