@@ -2192,10 +2192,10 @@ index e107a1f..28443b5 100644
  	// gamma stuff
 diff --git a/code/renderer/tr_gles2.c b/code/renderer/tr_gles2.c
 new file mode 100644
-index 0000000..8e0f333
+index 0000000..d0213e9
 --- /dev/null
 +++ b/code/renderer/tr_gles2.c
-@@ -0,0 +1,6214 @@
+@@ -0,0 +1,6454 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -2276,7 +2276,7 @@ index 0000000..8e0f333
 +#define GLES2_MD3_XYZ_SCALE     (1.0f / 64.0f)
 +
 +#define GLES2_BIN_CACHE_MAGIC    0x43534241u /* "ABSC" */
-+#define GLES2_BIN_CACHE_VERSION  6u
++#define GLES2_BIN_CACHE_VERSION  7u
 +#define GLES2_BIN_CACHE_MAX_LEN  (4u * 1024u * 1024u)
 +#define GLES2_TEXMODE_MD3        100
 +#define GLES2_TEXMODE_WORLD      200
@@ -2363,7 +2363,17 @@ index 0000000..8e0f333
 +	GLint  uLightVP;
 +	GLint  uShadowParams;
 +	GLint  uShadowLightDir;
++	unsigned int uploadedMvpSerial;
++	unsigned int uploadedViewOriginSerial;
++	unsigned int uploadedShadowSerial;
 +	unsigned int uploadedDlightSerial;
++	unsigned int uploadedDlightArraysSerial;
++	int          uploadedDlightCount;
++	int          hasUploadedSurfParams;
++	GLfloat      uploadedSurfParams[4];
++	int          hasUploadedLighting;
++	GLfloat      uploadedLightmapScale;
++	GLfloat      uploadedIdentityLight;
 +} gles2WorldProgram_t;
 +
 +typedef struct {
@@ -2387,7 +2397,15 @@ index 0000000..8e0f333
 +	GLint  uLightVP;
 +	GLint  uShadowParams;
 +	GLint  uShadowLightDir;
++	unsigned int uploadedMvpSerial;
++	unsigned int uploadedViewOriginSerial;
++	unsigned int uploadedShadowSerial;
 +	unsigned int uploadedDlightSerial;
++	unsigned int uploadedDlightArraysSerial;
++	int          uploadedDlightCount;
++	int          hasUploadedSurfParams;
++	GLfloat      uploadedSurfParams[4];
++	int          hasUploadedXyzScale;
 +} gles2Md3Program_t;
 +
 +typedef struct {
@@ -2533,6 +2551,7 @@ index 0000000..8e0f333
 +
 +	/* Phase 7A active per-pixel dynamic lights (in current object/model space) */
 +	int numDlights;
++	int surfaceAllowDlights;
 +	GLfloat dlightPosRad[GLES2_MAX_DLIGHTS * 4];
 +	GLfloat dlightColor[GLES2_MAX_DLIGHTS * 4];
 +	unsigned int dlightSerial;
@@ -2542,6 +2561,7 @@ index 0000000..8e0f333
 +	int     envReflectEnabled;
 +	int     parallaxMode;
 +	GLfloat viewOrigin[3];
++	unsigned int viewOriginSerial;
 +	GLfloat modelOrigin[3];
 +	GLfloat modelAxis[9];
 +	GLuint  currentAuxTex;
@@ -2563,6 +2583,7 @@ index 0000000..8e0f333
 +	GLfloat shadowLightVP[16];
 +	GLfloat shadowLightDir[3];
 +	GLuint  boundShadowTex;
++	unsigned int shadowUniformSerial;
 +
 +	/* Phase 7C/7D HDR-capable Scene FBO + matched-format depth copy + post-processing FBOs */
 +	GLuint  sceneFbo;
@@ -2619,6 +2640,7 @@ index 0000000..8e0f333
 +	int mvTop;
 +	GLfloat mvp[16];
 +	int mvpDirty;
++	unsigned int mvpSerial;
 +
 +	/* Clip plane in eye space */
 +	int clipEnabled;
@@ -3075,16 +3097,16 @@ index 0000000..8e0f333
 +	return p;
 +}
 +
-+/* Shared Phase 7A/7B modular GLSL ES 1.00 surface, dynamic light, Fresnel & soft roll-off helpers */
++/* Shared Phase 7A/7B/V72 modular GLSL ES 1.00 surface, dynamic light, Fresnel & soft roll-off helpers (mediump default + highp positions/distances) */
 +static const char s_dlightGlsl[] =
 +	"uniform int u_NumDlights;\n"
-+	"uniform vec4 u_DlightPosRad[8];\n"
++	"uniform highp vec4 u_DlightPosRad[8];\n"
 +	"uniform vec4 u_DlightColor[8];\n"
 +	"uniform sampler2D u_AuxTex;\n"
 +	"uniform samplerCube u_EnvMap;\n"
 +	"uniform highp vec3 u_ViewOrigin;\n"
 +	"uniform vec4 u_SurfaceParams;\n"
-+	"void Arbede_EvalDynamicLightsSpec(highp vec3 surfPos, vec3 surfNormal, highp vec3 viewDir,\n"
++	"void Arbede_EvalDynamicLightsSpec(highp vec3 surfPos, vec3 surfNormal, vec3 viewDir,\n"
 +	"                                  float specMask, float shininess, float roughScale,\n"
 +	"                                  out vec3 outDiff, out vec3 outSpec) {\n"
 +	"  outDiff = vec3(0.0);\n"
@@ -3092,26 +3114,26 @@ index 0000000..8e0f333
 +	"  if (u_NumDlights <= 0) return;\n"
 +	"  for (int i = 0; i < 8; i++) {\n"
 +	"    if (i >= u_NumDlights) break;\n"
-+	"    vec4 pr = u_DlightPosRad[i];\n"
++	"    highp vec4 pr = u_DlightPosRad[i];\n"
 +	"    highp vec3 toLight = pr.xyz - surfPos;\n"
 +	"    highp float distSq = dot(toLight, toLight);\n"
-+	"    float invRad = pr.w;\n"
-+	"    float normDistSq = distSq * invRad * invRad;\n"
++	"    highp float invRad = pr.w;\n"
++	"    highp float normDistSq = distSq * invRad * invRad;\n"
 +	"    if (normDistSq < 1.0) {\n"
 +	"      highp float invDist = inversesqrt(max(distSq, 1.0));\n"
 +	"      vec3 ldir = toLight * invDist;\n"
 +	"      float ndl = max(dot(surfNormal, ldir), 0.0);\n"
-+	"      float atten = 1.0 - normDistSq;\n"
-+	"      atten = atten * atten;\n"
++	"      highp float attenH = 1.0 - normDistSq;\n"
++	"      float atten = attenH * attenH;\n"
 +	"      float diffuse = ndl * 0.85 + 0.15 * atten;\n"
 +	"      vec3 lcol = u_DlightColor[i].rgb;\n"
 +	"      outDiff += lcol * (atten * diffuse);\n"
 +	"      if (specMask > 0.03 && ndl > 0.001) {\n"
-+	"        highp vec3 hSum = ldir + viewDir;\n"
-+	"        highp float hLenSq = dot(hSum, hSum);\n"
-+	"        if (hLenSq > 1e-8) {\n"
++	"        vec3 hSum = ldir + viewDir;\n"
++	"        float hLenSq = dot(hSum, hSum);\n"
++	"        if (hLenSq > 0.0001) {\n"
 +	"          vec3 hdir = hSum * inversesqrt(hLenSq);\n"
-+	"          float ndh = max(dot(surfNormal, hdir), 0.0001);\n"
++	"          float ndh = max(dot(surfNormal, hdir), 0.001);\n"
 +	"          float specPow = pow(ndh, shininess) * roughScale;\n"
 +	"          outSpec += lcol * (atten * specMask * specPow * 0.55);\n"
 +	"        }\n"
@@ -3129,11 +3151,11 @@ index 0000000..8e0f333
 +	"    outSpec *= (sComp / sPeak);\n"
 +	"  }\n"
 +	"}\n"
-+	"vec3 Arbede_EvalEnvReflect(vec3 worldN, highp vec3 viewWorld, float specMask, float roughness, vec3 localLight) {\n"
++	"vec3 Arbede_EvalEnvReflect(vec3 worldN, vec3 viewWorld, float specMask, float roughness, vec3 localLight) {\n"
 +	"  if (u_SurfaceParams.y < 0.5 || specMask < 0.04) return vec3(0.0);\n"
 +	"  float ndv = max(dot(worldN, viewWorld), 0.0);\n"
 +	"  float f0 = mix(0.02, 0.28, specMask);\n"
-+	"  float fresnel = f0 + (1.0 - f0) * pow(max(1.0 - ndv, 0.0001), 5.0);\n"
++	"  float fresnel = f0 + (1.0 - f0) * pow(max(1.0 - ndv, 0.001), 5.0);\n"
 +	"  vec3 reflDir = reflect(-viewWorld, worldN);\n"
 +	"  vec3 envCol = textureCube(u_EnvMap, reflDir, roughness * 3.5).rgb;\n"
 +	"  float localLum = clamp(dot(localLight, vec3(0.30, 0.59, 0.11)), 0.0, 1.0);\n"
@@ -3156,8 +3178,9 @@ index 0000000..8e0f333
 +	"  highp vec3 dp2 = dFdy(surfPos);\n"
 +	"  highp vec2 duv1 = dFdx(uv);\n"
 +	"  highp vec2 duv2 = dFdy(uv);\n"
-+	"  highp vec3 dp2perp = cross(dp2, baseN);\n"
-+	"  highp vec3 dp1perp = cross(baseN, dp1);\n"
++	"  highp vec3 bn = baseN;\n"
++	"  highp vec3 dp2perp = cross(dp2, bn);\n"
++	"  highp vec3 dp1perp = cross(bn, dp1);\n"
 +	"  outT = dp2perp * duv1.x + dp1perp * duv2.x;\n"
 +	"  outB = dp2perp * duv1.y + dp1perp * duv2.y;\n"
 +	"  highp float maxLenSq = max(dot(outT, outT), dot(outB, outB));\n"
@@ -3165,15 +3188,19 @@ index 0000000..8e0f333
 +	"}\n"
 +	"vec3 Arbede_PerturbFromTBN(vec3 baseN, highp vec3 T, highp vec3 B, highp float invMax, vec2 mapXY) {\n"
 +	"  if (invMax <= 0.0) return baseN;\n"
-+	"  highp float zSq = max(0.0, 1.0 - dot(mapXY, mapXY));\n"
-+	"  highp vec3 p = T * (mapXY.x * invMax) + B * (mapXY.y * invMax) + baseN * sqrt(zSq);\n"
++	"  highp vec2 mxy = mapXY;\n"
++	"  highp vec3 bn = baseN;\n"
++	"  highp float zSq = max(0.0, 1.0 - dot(mxy, mxy));\n"
++	"  highp vec3 p = T * (mxy.x * invMax) + B * (mxy.y * invMax) + bn * sqrt(zSq);\n"
 +	"  highp float pLenSq = dot(p, p);\n"
 +	"  return (pLenSq > 1e-8) ? (p * inversesqrt(pLenSq)) : baseN;\n"
 +	"}\n"
 +	"float Arbede_GeomRoughness(vec3 nrm) {\n"
-+	"  highp vec3 dnx = dFdx(nrm);\n"
-+	"  highp vec3 dny = dFdy(nrm);\n"
-+	"  return clamp(sqrt(max(dot(dnx, dnx) + dot(dny, dny), 0.0)) * 0.75, 0.0, 0.65);\n"
++	"  highp vec3 hn = nrm;\n"
++	"  highp vec3 dnx = dFdx(hn);\n"
++	"  highp vec3 dny = dFdy(hn);\n"
++	"  highp float g = sqrt(max(dot(dnx, dnx) + dot(dny, dny), 0.0));\n"
++	"  return clamp(g * 0.75, 0.0, 0.65);\n"
 +	"}\n";
 +
 +static const char s_tbnFallbackGlsl[] =
@@ -3187,13 +3214,15 @@ index 0000000..8e0f333
 +	"float Arbede_GeomRoughness(vec3 nrm) { return 0.15; }\n";
 +
 +static const char s_parallaxGlsl[] =
-+	"highp vec2 Arbede_EvalParallax(highp vec2 uv, highp vec3 toEye, highp float eyeDist,\n"
-+	"                               vec3 baseN, highp vec3 T, highp vec3 B, highp float invMax) {\n"
++	"highp vec2 Arbede_EvalParallax(highp vec2 uv, highp vec3 viewDir, highp float eyeDist,\n"
++	"                               vec3 baseN, highp vec3 T, highp vec3 B, highp float invMax,\n"
++	"                               out vec4 outAux, out float outHaveAux) {\n"
++	"  outAux = vec4(0.5, 0.5, 0.0, 0.5);\n"
++	"  outHaveAux = 0.0;\n"
 +	"  if (u_SurfaceParams.z < 0.5 || invMax <= 0.0) return uv;\n"
-+	"  float distFade = 1.0 - smoothstep(180.0, 360.0, eyeDist);\n"
++	"  highp float distFade = 1.0 - smoothstep(180.0, 360.0, eyeDist);\n"
 +	"  if (distFade <= 0.001) return uv;\n"
-+	"  highp vec3 V = toEye * inversesqrt(max(eyeDist * eyeDist, 1e-8));\n"
-+	"  float ndv = dot(V, baseN);\n"
++	"  float ndv = dot(vec3(viewDir), baseN);\n"
 +	"  float angleFade = smoothstep(0.18, 0.55, ndv);\n"
 +	"  if (angleFade <= 0.001) return uv;\n"
 +	"  highp float tLenSq = dot(T, T);\n"
@@ -3201,11 +3230,16 @@ index 0000000..8e0f333
 +	"  if (tLenSq < 1e-8 || bLenSq < 1e-8) return uv;\n"
 +	"  highp vec3 tUnit = T * inversesqrt(tLenSq);\n"
 +	"  highp vec3 bUnit = B * inversesqrt(bLenSq);\n"
-+	"  highp vec2 viewTS = vec2(dot(V, tUnit), dot(V, bUnit));\n"
-+	"  float scale = 0.022 * distFade * angleFade;\n"
++	"  highp vec2 viewTS = vec2(dot(viewDir, tUnit), dot(viewDir, bUnit));\n"
++	"  highp float scale = 0.022 * distFade * angleFade;\n"
 +	"  if (u_SurfaceParams.z < 1.5) {\n"
-+	"    float h = texture2D(u_AuxTex, uv).a - 0.5;\n"
-+	"    return uv + viewTS * (h * scale);\n"
++	"    vec4 aux0 = texture2D(u_AuxTex, uv);\n"
++	"    highp vec2 deltaUV = viewTS * ((aux0.a - 0.5) * scale);\n"
++	"    if (dot(deltaUV, deltaUV) <= 1e-6) {\n"
++	"      outAux = aux0;\n"
++	"      outHaveAux = 1.0;\n"
++	"    }\n"
++	"    return uv + deltaUV;\n"
 +	"  }\n"
 +	"  highp vec2 stepUV = viewTS * (scale * 0.2);\n"
 +	"  highp vec2 curUV = uv + viewTS * (scale * 0.5);\n"
@@ -3230,14 +3264,15 @@ index 0000000..8e0f333
 +
 +/* Phase 7C driver-safe manual highp PCF shadow map sampling with normal-offset bias and edge fade */
 +static const char s_shadowGlsl[] =
-+	"uniform sampler2D u_ShadowMap;\n"
++	"uniform highp sampler2D u_ShadowMap;\n"
 +	"uniform highp mat4 u_LightVP;\n"
-+	"uniform vec4 u_ShadowParams;\n"
++	"uniform highp vec4 u_ShadowParams;\n"
 +	"uniform vec3 u_ShadowLightDir;\n"
 +	"float Arbede_EvalShadow(highp vec3 worldPos, vec3 worldN) {\n"
 +	"  if (u_ShadowParams.x < 0.5) return 1.0;\n"
 +	"  float ndl = max(dot(worldN, u_ShadowLightDir), 0.0);\n"
-+	"  highp vec3 biasedPos = worldPos + worldN * (2.2 + 2.8 * (1.0 - ndl));\n"
++	"  highp vec3 wnH = worldN;\n"
++	"  highp vec3 biasedPos = worldPos + wnH * (2.2 + 2.8 * (1.0 - ndl));\n"
 +	"  highp vec4 sc = u_LightVP * vec4(biasedPos, 1.0);\n"
 +	"  highp vec3 proj = sc.xyz / max(sc.w, 1e-6) * 0.5 + 0.5;\n"
 +	"  if (proj.x <= 0.002 || proj.x >= 0.998 || proj.y <= 0.002 || proj.y >= 0.998 || proj.z <= 0.0 || proj.z >= 1.0) {\n"
@@ -3267,7 +3302,7 @@ index 0000000..8e0f333
 +	"  highp vec2 edge = abs(proj.xy * 2.0 - 1.0);\n"
 +	"  float edgeDist = max(edge.x, edge.y);\n"
 +	"  float edgeFade = 1.0 - smoothstep(0.82, 0.98, edgeDist);\n"
-+	"  return mix(1.0, vis, edgeFade * u_ShadowParams.w);\n"
++	"  return mix(1.0, vis, edgeFade * float(u_ShadowParams.w));\n"
 +	"}\n";
 +
 +static uint64_t GLES2_ComputeFingerprint( const char *vsrc, const char *fsrc ) {
@@ -3409,6 +3444,9 @@ index 0000000..8e0f333
 +	if ( count < 0 ) count = 0;
 +	if ( count > GLES2_MAX_DLIGHTS ) count = GLES2_MAX_DLIGHTS;
 +	if ( !posInvRad4 || !color4 ) count = 0;
++	if ( count == 0 && g2.numDlights == 0 ) {
++		return;
++	}
 +	g2.numDlights = count;
 +	if ( count > 0 ) {
 +		memcpy( g2.dlightPosRad, posInvRad4, (size_t)count * 4u * sizeof( GLfloat ) );
@@ -3424,6 +3462,10 @@ index 0000000..8e0f333
 +	return g2.numDlights;
 +}
 +
++void GLES2_SetSurfaceDlightMask( int allowDlights ) {
++	g2.surfaceAllowDlights = allowDlights ? 1 : 0;
++}
++
 +void GLES2_SetSurfaceParams( int normalSpecEnabled, int envReflectEnabled, int parallaxMode ) {
 +	g2.normalSpecEnabled = normalSpecEnabled ? 1 : 0;
 +	g2.envReflectEnabled = envReflectEnabled ? 1 : 0;
@@ -3434,9 +3476,19 @@ index 0000000..8e0f333
 +
 +void GLES2_SetViewOrigin( const GLfloat viewOrigin[3] ) {
 +	if ( !viewOrigin ) return;
++	if ( g2.viewOriginSerial != 0 &&
++	     g2.viewOrigin[0] == viewOrigin[0] &&
++	     g2.viewOrigin[1] == viewOrigin[1] &&
++	     g2.viewOrigin[2] == viewOrigin[2] ) {
++		return;
++	}
 +	g2.viewOrigin[0] = viewOrigin[0];
 +	g2.viewOrigin[1] = viewOrigin[1];
 +	g2.viewOrigin[2] = viewOrigin[2];
++	g2.viewOriginSerial++;
++	if ( g2.viewOriginSerial == 0 ) {
++		g2.viewOriginSerial = 1;
++	}
 +}
 +
 +void GLES2_SetModelTransform( const GLfloat origin[3], const GLfloat axis3x3[9] ) {
@@ -3654,8 +3706,12 @@ index 0000000..8e0f333
 +	}
 +}
 +
-+static void GLES2_UploadShadowUniforms( GLint uLightVP, GLint uShadowParams, GLint uShadowLightDir ) {
++static void GLES2_UploadShadowUniforms( GLint uLightVP, GLint uShadowParams, GLint uShadowLightDir,
++                                        unsigned int *uploadedShadowSerial ) {
 +	if ( uShadowParams < 0 ) {
++		return;
++	}
++	if ( uploadedShadowSerial && *uploadedShadowSerial == g2.shadowUniformSerial && g2.shadowUniformSerial != 0 ) {
 +		return;
 +	}
 +	if ( g2.shadowActive && g2.shadowDepthTex && g2.shadowRes > 0 ) {
@@ -3675,24 +3731,42 @@ index 0000000..8e0f333
 +		static const GLfloat offParams[4] = { 0.0f, 0.0f, 1.0f, 0.0f };
 +		glUniform4fv( uShadowParams, 1, offParams );
 +	}
++	if ( uploadedShadowSerial ) {
++		*uploadedShadowSerial = g2.shadowUniformSerial;
++	}
 +}
 +
-+static void GLES2_UploadDlightUniforms( GLint uNum, GLint uPosRad, GLint uColor, unsigned int *uploadedSerial ) {
++static void GLES2_UploadDlightUniforms( GLint uNum, GLint uPosRad, GLint uColor,
++                                        unsigned int *uploadedSerial, unsigned int *uploadedArraysSerial,
++                                        int *uploadedCount, int allowDlights ) {
++	int wantCount;
 +	if ( uNum < 0 ) {
 +		return;
 +	}
-+	if ( *uploadedSerial == g2.dlightSerial && g2.dlightSerial != 0 ) {
++	wantCount = allowDlights ? g2.numDlights : 0;
++	if ( wantCount == 0 ) {
++		if ( *uploadedCount == 0 && *uploadedSerial != 0 ) {
++			return;
++		}
++		glUniform1i( uNum, 0 );
++		*uploadedCount = 0;
++		*uploadedSerial = g2.dlightSerial;
 +		return;
 +	}
-+	glUniform1i( uNum, g2.numDlights );
-+	if ( g2.numDlights > 0 ) {
++	if ( *uploadedSerial == g2.dlightSerial && *uploadedCount == wantCount && g2.dlightSerial != 0 ) {
++		return;
++	}
++	glUniform1i( uNum, wantCount );
++	if ( *uploadedArraysSerial != g2.dlightSerial || g2.dlightSerial == 0 ) {
 +		if ( uPosRad >= 0 ) {
-+			glUniform4fv( uPosRad, g2.numDlights, g2.dlightPosRad );
++			glUniform4fv( uPosRad, wantCount, g2.dlightPosRad );
 +		}
 +		if ( uColor >= 0 ) {
-+			glUniform4fv( uColor, g2.numDlights, g2.dlightColor );
++			glUniform4fv( uColor, wantCount, g2.dlightColor );
 +		}
++		*uploadedArraysSerial = g2.dlightSerial;
 +	}
++	*uploadedCount = wantCount;
 +	*uploadedSerial = g2.dlightSerial;
 +}
 +
@@ -3771,10 +3845,8 @@ index 0000000..8e0f333
 +
 +	snprintf( fsrc, sizeof( fsrc ),
 +		"%s"
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
@@ -3796,28 +3868,23 @@ index 0000000..8e0f333
 +		"void main() {\n"
 +		"%s"
 +		"  float nLenSq = dot(v_Normal, v_Normal);\n"
-+		"  vec3 baseN = (nLenSq > 1e-6) ? (v_Normal * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  vec3 baseN = (nLenSq > 0.0001) ? (v_Normal * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
 +		"  highp vec3 toEye = u_ViewOrigin - v_ObjPos;\n"
 +		"  highp float eyeDistSq = max(dot(toEye, toEye), 1e-8);\n"
 +		"  highp float eyeDist = sqrt(eyeDistSq);\n"
-+		"  highp vec3 viewDir = toEye * inversesqrt(eyeDistSq);\n"
-+		"  highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
-+		"  Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
-+		"%s"
-+		"  vec4 albedo = texture2D(u_Tex0, pUV);\n"
-+		"%s"
-+		"  vec4 aux = texture2D(u_AuxTex, pUV);\n"
++		"  highp vec3 viewDirH = toEye * inversesqrt(eyeDistSq);\n"
++		"  vec3 viewDir = viewDirH;\n"
 +		"  float useAux = u_SurfaceParams.x * u_SurfaceParams.w;\n"
-+		"  vec2 mapXY = (aux.rg * 2.0 - 1.0) * useAux;\n"
-+		"  vec3 nrm = (useAux > 0.5) ? Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY) : baseN;\n"
-+		"  float specMask = aux.b * useAux;\n"
-+		"  float geomRough = Arbede_GeomRoughness(nrm);\n"
++		"  vec3 nrm = baseN;\n"
++		"  float specMask = 0.0;\n"
++		"  float geomRough = 0.0;\n"
++		"%s"
 +		"  float roughness = clamp(1.0 - specMask * 0.72 + geomRough, 0.16, 0.96);\n"
 +		"  float shininess = mix(44.0, 7.0, roughness);\n"
 +		"  float roughScale = 1.0 - roughness * 0.55;\n"
 +		"%s"
 +		"  vec3 reliefDir = normalize(baseN + vec3(0.18, 0.12, 0.48));\n"
-+		"  float reliefMod = mix(1.0, clamp(0.84 + 0.24 * dot(nrm, reliefDir), 0.78, 1.14), useAux);\n"
++		"  float reliefMod = (useAux > 0.5) ? clamp(0.84 + 0.24 * dot(nrm, reliefDir), 0.78, 1.14) : 1.0;\n"
 +		"  float shadowVis = Arbede_EvalShadow(v_ObjPos, baseN);\n"
 +		"  float baseLum = clamp(dot(baseLight, vec3(0.30, 0.59, 0.11)) * 1.75, 0.18, 1.0);\n"
 +		"  float worldShadow = mix(1.0, shadowVis, 0.58 * baseLum);\n"
@@ -3842,15 +3909,72 @@ index 0000000..8e0f333
 +		s_shadowGlsl,
 +		clipMode ? "  if (v_ClipDist < 0.0) discard;\n" : "",
 +		enableParallaxCode
-+			? "  highp vec2 pUV = Arbede_EvalParallax(v_Tex0, toEye, eyeDist, baseN, tVec, bVec, invMax);\n"
-+			: "  highp vec2 pUV = v_Tex0;\n",
-+		alphaExpr,
++			? "  highp vec2 pUV = v_Tex0;\n"
++			  "  if (useAux > 0.5) {\n"
++			  "    highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++			  "    Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
++			  "    vec4 aux0; float haveAux;\n"
++			  "    pUV = Arbede_EvalParallax(v_Tex0, viewDirH, eyeDist, baseN, tVec, bVec, invMax, aux0, haveAux);\n"
++			  "    vec4 aux = (haveAux > 0.5) ? aux0 : texture2D(u_AuxTex, pUV);\n"
++			  "    vec2 mapXY = aux.rg * 2.0 - 1.0;\n"
++			  "    nrm = Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY);\n"
++			  "    specMask = aux.b;\n"
++			  "    if (specMask > 0.04) geomRough = Arbede_GeomRoughness(nrm);\n"
++			  "  }\n"
++			  "  vec4 albedo = texture2D(u_Tex0, pUV);\n"
++			: ( alphaMode == ATEST_NONE
++				? "  vec4 albedo = texture2D(u_Tex0, v_Tex0);\n"
++				  "  if (useAux > 0.5) {\n"
++				  "    highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++				  "    Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
++				  "    vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++				  "    vec2 mapXY = aux.rg * 2.0 - 1.0;\n"
++				  "    nrm = Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY);\n"
++				  "    specMask = aux.b;\n"
++				  "    if (specMask > 0.04) geomRough = Arbede_GeomRoughness(nrm);\n"
++				  "  }\n"
++				: ( alphaMode == ATEST_GT_0
++					? "  vec4 albedo = texture2D(u_Tex0, v_Tex0);\n"
++					  "  if (albedo.a <= 0.002) discard;\n"
++					  "  if (useAux > 0.5) {\n"
++					  "    highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++					  "    Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
++					  "    vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++					  "    vec2 mapXY = aux.rg * 2.0 - 1.0;\n"
++					  "    nrm = Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY);\n"
++					  "    specMask = aux.b;\n"
++					  "    if (specMask > 0.04) geomRough = Arbede_GeomRoughness(nrm);\n"
++					  "  }\n"
++					: ( alphaMode == ATEST_LT_80
++						? "  vec4 albedo = texture2D(u_Tex0, v_Tex0);\n"
++						  "  if (albedo.a >= 0.5) discard;\n"
++						  "  if (useAux > 0.5) {\n"
++						  "    highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++						  "    Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
++						  "    vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++						  "    vec2 mapXY = aux.rg * 2.0 - 1.0;\n"
++						  "    nrm = Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY);\n"
++						  "    specMask = aux.b;\n"
++						  "    if (specMask > 0.04) geomRough = Arbede_GeomRoughness(nrm);\n"
++						  "  }\n"
++						: "  vec4 albedo = texture2D(u_Tex0, v_Tex0);\n"
++						  "  if (albedo.a < 0.5) discard;\n"
++						  "  if (useAux > 0.5) {\n"
++						  "    highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++						  "    Arbede_BuildTBN(v_ObjPos, v_Tex0, baseN, tVec, bVec, invMax);\n"
++						  "    vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++						  "    vec2 mapXY = aux.rg * 2.0 - 1.0;\n"
++						  "    nrm = Arbede_PerturbFromTBN(baseN, tVec, bVec, invMax, mapXY);\n"
++						  "    specMask = aux.b;\n"
++						  "    if (specMask > 0.04) geomRough = Arbede_GeomRoughness(nrm);\n"
++						  "  }\n" ) ) ),
 +		lmMode
 +			? "  vec3 baseLight = texture2D(u_Tex1, v_Tex1).rgb * u_LightmapScale * v_Color.rgb * u_IdentityLight;\n"
 +			: "  vec3 baseLight = v_Color.rgb * u_IdentityLight;\n",
 +		fogMode
 +			? "  float fogA = texture2D(u_FogTex, v_FogTC).a;\n  lit = mix(lit, u_FogColor.rgb, fogA);\n"
 +			: "" );
++	(void)alphaExpr;
 +
 +	fp = GLES2_ComputeFingerprint( vsrc, fsrc );
 +	prog = GLES2_TryLoadBinaryCache( cacheTexMode, alphaMode, clipMode, fp );
@@ -3912,7 +4036,14 @@ index 0000000..8e0f333
 +	out->uLightVP = glGetUniformLocation( prog, "u_LightVP" );
 +	out->uShadowParams = glGetUniformLocation( prog, "u_ShadowParams" );
 +	out->uShadowLightDir = glGetUniformLocation( prog, "u_ShadowLightDir" );
++	out->uploadedMvpSerial = 0;
++	out->uploadedViewOriginSerial = 0;
++	out->uploadedShadowSerial = 0;
 +	out->uploadedDlightSerial = 0;
++	out->uploadedDlightArraysSerial = 0;
++	out->uploadedDlightCount = -1;
++	out->hasUploadedSurfParams = 0;
++	out->hasUploadedLighting = 0;
 +
 +	glUseProgram( prog );
 +	g2.currentProgram = prog;
@@ -3948,9 +4079,9 @@ index 0000000..8e0f333
 +	return p;
 +}
 +
-+/* Phase 7B+7C GPU MD3 Shader: 6D vertex morphing + highp TBN normal/spec + lightgrid + dynamic shadow + 7A local dlights + world cubemap Fresnel (NO parallax) */
++/* Phase 7B+7C+V72 GPU MD3 Shader: 6D vertex morphing + VS world-normal/view transforms + mediump FS + highp TBN/dlights/shadows */
 +static int GLES2_BuildMd3Program( int alphaMode, int clipMode, gles2Md3Program_t *out ) {
-+	char vsrc[2048];
++	char vsrc[2560];
 +	char fsrc[16384];
 +	const char *alphaExpr;
 +	GLuint vs, fs, prog;
@@ -3985,32 +4116,46 @@ index 0000000..8e0f333
 +		"uniform float u_XyzScale;\n"
 +		"uniform vec3 u_ModelOrigin;\n"
 +		"uniform mat3 u_ModelAxis;\n"
++		"uniform vec3 u_ViewOrigin;\n"
 +		"varying highp vec3 v_LocalPos;\n"
 +		"varying highp vec3 v_WorldPos;\n"
 +		"varying mediump vec3 v_LocalNorm;\n"
++		"varying mediump vec3 v_WorldNorm;\n"
++		"varying mediump vec3 v_ViewWorld;\n"
++		"varying mediump vec3 v_ViewLocal;\n"
 +		"varying highp vec2 v_Tex0;\n"
 +		"%s"
 +		"void main() {\n"
 +		"  vec3 pos = mix(a_PosNew, a_PosOld, u_Backlerp) * u_XyzScale;\n"
 +		"  vec3 rawNrm = mix(a_NormNew, a_NormOld, u_Backlerp);\n"
 +		"  float nLenSq = dot(rawNrm, rawNrm);\n"
-+		"  v_LocalNorm = (nLenSq > 1e-8) ? (rawNrm * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  vec3 localN = (nLenSq > 1e-8) ? (rawNrm * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  v_LocalNorm = localN;\n"
 +		"  v_LocalPos = pos;\n"
-+		"  v_WorldPos = u_ModelOrigin + u_ModelAxis * pos;\n"
++		"  vec3 worldPos = u_ModelOrigin + u_ModelAxis * pos;\n"
++		"  v_WorldPos = worldPos;\n"
++		"  vec3 rawWN = u_ModelAxis * localN;\n"
++		"  float wnLenSq = dot(rawWN, rawWN);\n"
++		"  v_WorldNorm = (wnLenSq > 1e-8) ? (rawWN * inversesqrt(wnLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  vec3 toEyeW = u_ViewOrigin - worldPos;\n"
++		"  float ewLenSq = dot(toEyeW, toEyeW);\n"
++		"  vec3 viewW = (ewLenSq > 1e-8) ? (toEyeW * inversesqrt(ewLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  v_ViewWorld = viewW;\n"
++		"  vec3 rawVL = viewW * u_ModelAxis;\n"
++		"  float vlLenSq = dot(rawVL, rawVL);\n"
++		"  v_ViewLocal = (vlLenSq > 1e-8) ? (rawVL * inversesqrt(vlLenSq)) : vec3(0.0, 0.0, 1.0);\n"
 +		"  v_Tex0 = a_Tex0;\n"
 +		"%s"
 +		"  gl_Position = u_MVP * vec4(pos, 1.0);\n"
 +		"}\n",
 +		clipMode ? "uniform mat4 u_MV;\nuniform vec4 u_ClipPlane;\n" : "",
-+		clipMode ? "varying float v_ClipDist;\n" : "",
++		clipMode ? "varying highp float v_ClipDist;\n" : "",
 +		clipMode ? "  vec4 eyePos = u_MV * vec4(pos, 1.0);\n  v_ClipDist = dot(eyePos, u_ClipPlane);\n" : "" );
 +
 +	snprintf( fsrc, sizeof( fsrc ),
 +		"%s"
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
@@ -4022,6 +4167,9 @@ index 0000000..8e0f333
 +		"varying highp vec3 v_LocalPos;\n"
 +		"varying highp vec3 v_WorldPos;\n"
 +		"varying mediump vec3 v_LocalNorm;\n"
++		"varying mediump vec3 v_WorldNorm;\n"
++		"varying mediump vec3 v_ViewWorld;\n"
++		"varying mediump vec3 v_ViewLocal;\n"
 +		"varying highp vec2 v_Tex0;\n"
 +		"%s"
 +		"%s"
@@ -4031,24 +4179,33 @@ index 0000000..8e0f333
 +		"%s"
 +		"  vec4 tex = texture2D(u_Tex0, v_Tex0);\n"
 +		"  float nLenSq = dot(v_LocalNorm, v_LocalNorm);\n"
-+		"  vec3 baseLocalN = (nLenSq > 1e-6) ? (v_LocalNorm * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
-+		"  vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++		"  vec3 baseLocalN = (nLenSq > 0.0001) ? (v_LocalNorm * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  float wnLenSq = dot(v_WorldNorm, v_WorldNorm);\n"
++		"  vec3 baseWorldN = (wnLenSq > 0.0001) ? (v_WorldNorm * inversesqrt(wnLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  float vwLenSq = dot(v_ViewWorld, v_ViewWorld);\n"
++		"  vec3 viewWorld = (vwLenSq > 0.0001) ? (v_ViewWorld * inversesqrt(vwLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  float vlLenSq = dot(v_ViewLocal, v_ViewLocal);\n"
++		"  vec3 viewLocal = (vlLenSq > 0.0001) ? (v_ViewLocal * inversesqrt(vlLenSq)) : vec3(0.0, 0.0, 1.0);\n"
 +		"  float useAux = u_SurfaceParams.x * u_SurfaceParams.w;\n"
-+		"  vec2 mapXY = (aux.rg * 2.0 - 1.0) * useAux;\n"
-+		"  highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
-+		"  Arbede_BuildTBN(v_LocalPos, v_Tex0, baseLocalN, tVec, bVec, invMax);\n"
-+		"  vec3 localN = (useAux > 0.5) ? Arbede_PerturbFromTBN(baseLocalN, tVec, bVec, invMax, mapXY) : baseLocalN;\n"
-+		"  highp vec3 toEyeW = u_ViewOrigin - v_WorldPos;\n"
-+		"  highp float eyeWSq = max(dot(toEyeW, toEyeW), 1e-8);\n"
-+		"  highp vec3 viewWorld = toEyeW * inversesqrt(eyeWSq);\n"
-+		"  highp vec3 rawViewL = viewWorld * u_ModelAxis;\n"
-+		"  highp vec3 viewLocal = (dot(rawViewL, rawViewL) > 1e-8) ? normalize(rawViewL) : vec3(0.0, 0.0, 1.0);\n"
-+		"  highp vec3 rawBaseWN = u_ModelAxis * baseLocalN;\n"
-+		"  vec3 baseWorldN = (dot(rawBaseWN, rawBaseWN) > 1e-8) ? normalize(rawBaseWN) : vec3(0.0, 0.0, 1.0);\n"
-+		"  highp vec3 rawWN = u_ModelAxis * localN;\n"
-+		"  vec3 worldN = (dot(rawWN, rawWN) > 1e-8) ? normalize(rawWN) : vec3(0.0, 0.0, 1.0);\n"
-+		"  float specMask = aux.b * useAux;\n"
-+		"  float geomRough = Arbede_GeomRoughness(worldN);\n"
++		"  vec3 localN = baseLocalN;\n"
++		"  vec3 worldN = baseWorldN;\n"
++		"  float specMask = 0.0;\n"
++		"  float geomRough = 0.0;\n"
++		"  if (useAux > 0.5) {\n"
++		"    vec4 aux = texture2D(u_AuxTex, v_Tex0);\n"
++		"    vec2 mapXY = aux.rg * 2.0 - 1.0;\n"
++		"    highp vec3 tVec; highp vec3 bVec; highp float invMax;\n"
++		"    Arbede_BuildTBN(v_LocalPos, v_Tex0, baseLocalN, tVec, bVec, invMax);\n"
++		"    localN = Arbede_PerturbFromTBN(baseLocalN, tVec, bVec, invMax, mapXY);\n"
++		"    specMask = aux.b;\n"
++		"    if (specMask > 0.04) {\n"
++		"      highp vec3 lnH = localN;\n"
++		"      highp vec3 rawWN = u_ModelAxis * lnH;\n"
++		"      highp float rwnSq = dot(rawWN, rawWN);\n"
++		"      worldN = (rwnSq > 1e-8) ? (rawWN * inversesqrt(rwnSq)) : baseWorldN;\n"
++		"      geomRough = Arbede_GeomRoughness(worldN);\n"
++		"    }\n"
++		"  }\n"
 +		"  float roughness = clamp(1.0 - specMask * 0.75 + geomRough, 0.14, 0.94);\n"
 +		"  float shininess = mix(52.0, 8.0, roughness);\n"
 +		"  float roughScale = 1.0 - roughness * 0.52;\n"
@@ -4058,11 +4215,11 @@ index 0000000..8e0f333
 +		"  vec3 baseLight = clamp(u_AmbientLight + u_DirectedLight * (ndl * md3Shadow), 0.0, 1.0);\n"
 +		"  vec3 gridSpec = vec3(0.0);\n"
 +		"  if (specMask > 0.03 && ndl > 0.001) {\n"
-+		"    highp vec3 hSum = u_LightDir + viewLocal;\n"
-+		"    highp float hLenSq = dot(hSum, hSum);\n"
-+		"    if (hLenSq > 1e-8) {\n"
++		"    vec3 hSum = u_LightDir + viewLocal;\n"
++		"    float hLenSq = dot(hSum, hSum);\n"
++		"    if (hLenSq > 0.0001) {\n"
 +		"      vec3 hdir = hSum * inversesqrt(hLenSq);\n"
-+		"      float ndh = max(dot(localN, hdir), 0.0001);\n"
++		"      float ndh = max(dot(localN, hdir), 0.001);\n"
 +		"      gridSpec = u_DirectedLight * (specMask * pow(ndh, shininess) * roughScale * 0.55 * md3Shadow);\n"
 +		"    }\n"
 +		"  }\n"
@@ -4150,7 +4307,14 @@ index 0000000..8e0f333
 +	out->uLightVP = glGetUniformLocation( prog, "u_LightVP" );
 +	out->uShadowParams = glGetUniformLocation( prog, "u_ShadowParams" );
 +	out->uShadowLightDir = glGetUniformLocation( prog, "u_ShadowLightDir" );
++	out->uploadedMvpSerial = 0;
++	out->uploadedViewOriginSerial = 0;
++	out->uploadedShadowSerial = 0;
 +	out->uploadedDlightSerial = 0;
++	out->uploadedDlightArraysSerial = 0;
++	out->uploadedDlightCount = -1;
++	out->hasUploadedSurfParams = 0;
++	out->hasUploadedXyzScale = 0;
 +
 +	glUseProgram( prog );
 +	g2.currentProgram = prog;
@@ -4333,14 +4497,12 @@ index 0000000..8e0f333
 +		return out;
 +	}
 +	snprintf( fsrc, sizeof( fsrc ),
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
-+		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp sampler2D u_SceneDepth;\n"
 +		"uniform highp vec2 u_InvViewport;\n"
 +		"uniform highp vec4 u_DepthParams;\n"
 +		"varying lowp vec4 v_Color;\n"
@@ -4355,7 +4517,8 @@ index 0000000..8e0f333
 +		"  highp float sceneD = texture2D(u_SceneDepth, screenUV).r;\n"
 +		"  highp float sceneZ = Arbede_LinearDepth(sceneD, u_DepthParams.x, u_DepthParams.y);\n"
 +		"  highp float fragZ = Arbede_LinearDepth(gl_FragCoord.z, u_DepthParams.x, u_DepthParams.y);\n"
-+		"  float fade = smoothstep(0.0, 1.0, clamp((sceneZ - fragZ) * u_DepthParams.z, 0.0, 1.0));\n"
++		"  highp float rawFade = clamp((sceneZ - fragZ) * u_DepthParams.z, 0.0, 1.0);\n"
++		"  float fade = smoothstep(0.0, 1.0, float(rawFade));\n"
 +		"%s"
 +		"  gl_FragColor = color;\n"
 +		"}\n",
@@ -4546,13 +4709,11 @@ index 0000000..8e0f333
 +		return out;
 +	}
 +	snprintf( fsrc, sizeof( fsrc ),
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
-+		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp sampler2D u_SceneDepth;\n"
 +		"uniform highp vec2 u_TexelSize;\n"
 +		"uniform highp vec4 u_DepthParams;\n" /* x=zNear, y=zFar, z=radius(26), w=bias(1.4) */
 +		"uniform highp vec2 u_ProjParams;\n"  /* x=invProjX, y=invProjY */
@@ -4588,7 +4749,7 @@ index 0000000..8e0f333
 +		"  highp vec3 ddy = (abs(zU - cZ) < abs(zD - cZ)) ? (Arbede_ViewPos(uvU, zU) - cPos) : (cPos - Arbede_ViewPos(uvD, zD));\n"
 +		"  highp vec3 nRaw = cross(ddx, ddy);\n"
 +		"  highp float nLenSq = dot(nRaw, nRaw);\n"
-+		"  highp vec3 N = (nLenSq > 1e-8) ? (nRaw * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
++		"  vec3 N = (nLenSq > 1e-8) ? (nRaw * inversesqrt(nLenSq)) : vec3(0.0, 0.0, 1.0);\n"
 +		"  highp float radius = u_DepthParams.z;\n"
 +		"  highp float bias = u_DepthParams.w;\n"
 +		"  highp vec2 pxRadius = clamp(vec2(radius / max(cZ * u_ProjParams.x, 0.1), radius / max(cZ * u_ProjParams.y, 0.1)) * 0.5, u_TexelSize * 2.0, u_TexelSize * 44.0);\n"
@@ -4599,7 +4760,7 @@ index 0000000..8e0f333
 +		"  for (int i = 0; i < %d; i++) {\n"
 +		"    float fi = float(i);\n"
 +		"    float frac = (fi + 0.5) / float(TAPS);\n"
-+		"    float a = ang + fi * 2.3999632;\n"
++		"    highp float a = ang + fi * 2.3999632;\n"
 +		"    highp vec2 off = vec2(cos(a), sin(a)) * (sqrt(frac) * pxRadius);\n"
 +		"    highp vec2 sUV = v_Tex0 + off;\n"
 +		"    if (sUV.x <= 0.001 || sUV.x >= 0.999 || sUV.y <= 0.001 || sUV.y >= 0.999) continue;\n"
@@ -4610,17 +4771,20 @@ index 0000000..8e0f333
 +		"    highp float distSq = dot(v, v);\n"
 +		"    if (distSq < 0.01) continue;\n"
 +		"    highp float invDist = inversesqrt(distSq);\n"
-+		"    float ndv = dot(N, v * invDist);\n"
-+		"    float rangeCheck = smoothstep(0.0, 1.0, radius / max(abs(cZ - sZ), 0.001));\n"
-+		"    float depthDelta = (cZ - sZ) - bias;\n"
++		"    vec3 vDir = v * invDist;\n"
++		"    float ndv = dot(N, vDir);\n"
++		"    highp float rangeVal = radius / max(abs(cZ - sZ), 0.001);\n"
++		"    float rangeCheck = smoothstep(0.0, 1.0, float(min(rangeVal, 1.0)));\n"
++		"    highp float depthDelta = (cZ - sZ) - bias;\n"
 +		"    if (depthDelta > 0.0 && ndv > 0.08) {\n"
-+		"      occ += clamp(ndv, 0.0, 1.0) * rangeCheck * clamp(depthDelta / max(radius * 0.65, 1.0), 0.0, 1.0);\n"
++		"      highp float depthTerm = clamp(depthDelta / max(radius * 0.65, 1.0), 0.0, 1.0);\n"
++		"      occ += clamp(ndv, 0.0, 1.0) * rangeCheck * float(depthTerm);\n"
 +		"    }\n"
 +		"    valid += 1.0;\n"
 +		"  }\n"
 +		"  float ao = 1.0 - clamp((occ / max(valid, 1.0)) * 2.15, 0.0, 0.85);\n"
-+		"  float distFade = 1.0 - smoothstep(750.0, 1150.0, cZ);\n"
-+		"  ao = mix(1.0, ao, distFade);\n"
++		"  highp float distFadeH = 1.0 - smoothstep(750.0, 1150.0, cZ);\n"
++		"  ao = mix(1.0, ao, float(distFadeH));\n"
 +		"  gl_FragColor = vec4(ao, ao, ao, 1.0);\n"
 +		"}\n",
 +		idx ? 12 : 8, idx ? 12 : 8 );
@@ -4646,14 +4810,12 @@ index 0000000..8e0f333
 +static gles2SsaoBlurProgram_t *GLES2_GetSsaoBlurProgram( void ) {
 +	gles2SsaoBlurProgram_t *out = &g2.ssaoBlurProg;
 +	static const char fsrc[] =
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
-+		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp sampler2D u_SceneDepth;\n"
 +		"uniform highp vec2 u_TexelSize;\n"
 +		"uniform highp vec2 u_BlurDir;\n"
 +		"uniform highp vec2 u_DepthParams;\n" /* x=zNear, y=zFar */
@@ -4678,7 +4840,8 @@ index 0000000..8e0f333
 +		"    if (sD <= 0.305 || sD >= 0.9995) continue;\n"
 +		"    highp float sZ = Arbede_LinearDepth(sD);\n"
 +		"    float spatial = (i == -1 || i == 1) ? 0.23 : 0.12;\n"
-+		"    float w = spatial * exp(-abs(sZ - cZ) * invSigma);\n"
++		"    highp float dz = min(abs(sZ - cZ) * invSigma, 16.0);\n"
++		"    float w = spatial * exp(-float(dz));\n"
 +		"    sum += texture2D(u_Tex0, sUV).r * w;\n"
 +		"    wSum += w;\n"
 +		"  }\n"
@@ -4713,14 +4876,12 @@ index 0000000..8e0f333
 +static gles2SsaoApplyProgram_t *GLES2_GetSsaoApplyProgram( void ) {
 +	gles2SsaoApplyProgram_t *out = &g2.ssaoApplyProg;
 +	static const char fsrc[] =
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
-+		"uniform sampler2D u_SceneDepth;\n"
++		"uniform highp sampler2D u_SceneDepth;\n"
 +		"uniform float u_SsaoStrength;\n"
 +		"varying highp vec2 v_Tex0;\n"
 +		"void main() {\n"
@@ -4756,14 +4917,12 @@ index 0000000..8e0f333
 +static gles2BloomPreProgram_t *GLES2_GetBloomPreProgram( void ) {
 +	gles2BloomPreProgram_t *out = &g2.bloomPreProg;
 +	static const char fsrc[] =
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
-+		"uniform sampler2D u_Tex0;\n"
-+		"uniform sampler2D u_SceneDepth;\n"
++		"uniform mediump sampler2D u_Tex0;\n"
++		"uniform highp sampler2D u_SceneDepth;\n"
 +		"uniform highp vec2 u_TexelSize;\n"
 +		"uniform vec4 u_BloomParams;\n" /* x=threshold, y=knee, z=skyAtten, w=hasDepth */
 +		"varying highp vec2 v_Tex0;\n"
@@ -4905,14 +5064,12 @@ index 0000000..8e0f333
 +static gles2CompositeProgram_t *GLES2_GetCompositeProgram( void ) {
 +	gles2CompositeProgram_t *out = &g2.compositeProg;
 +	static const char fsrc[] =
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
-+		"uniform sampler2D u_Tex0;\n"
-+		"uniform sampler2D u_Tex1;\n"
++		"uniform mediump sampler2D u_Tex0;\n"
++		"uniform mediump sampler2D u_Tex1;\n"
 +		"uniform vec4 u_PostParams;\n" /* x=bloomOn, y=bloomIntensity, z=exposure, w=toneMapOn */
 +		"varying highp vec2 v_Tex0;\n"
 +		"vec3 Arbede_FilmicToneMap(vec3 x) {\n"
@@ -4925,14 +5082,15 @@ index 0000000..8e0f333
 +		"  }\n"
 +		"  vec3 rgb;\n"
 +		"  if (u_PostParams.w > 0.5) {\n"
-+		"    vec3 lin = pow(max(col, vec3(0.00001)), vec3(2.2)) * u_PostParams.z;\n"
++		"    vec3 lin = pow(max(col, vec3(0.0001)), vec3(2.2)) * u_PostParams.z;\n"
 +		"    vec3 mapped = Arbede_FilmicToneMap(lin);\n"
-+		"    rgb = pow(max(mapped, vec3(0.00001)), vec3(1.0 / 2.2));\n"
++		"    rgb = pow(max(mapped, vec3(0.0001)), vec3(1.0 / 2.2));\n"
 +		"  } else {\n"
 +		"    rgb = clamp(col, vec3(0.0), vec3(1.0));\n"
 +		"  }\n"
-+		"  float dither = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;\n"
-+		"  rgb = clamp(rgb + vec3(dither * (1.0 / 255.0)), vec3(0.0), vec3(1.0));\n"
++		"  highp vec2 ditherK = vec2(0.06711056, 0.00583715);\n"
++		"  highp float ditherH = fract(52.9829189 * fract(dot(gl_FragCoord.xy, ditherK))) - 0.5;\n"
++		"  rgb = clamp(rgb + vec3(ditherH * (1.0 / 255.0)), vec3(0.0), vec3(1.0));\n"
 +		"  float luma = dot(rgb, vec3(0.299, 0.587, 0.114));\n"
 +		"  gl_FragColor = vec4(rgb, luma);\n"
 +		"}\n";
@@ -4962,10 +5120,8 @@ index 0000000..8e0f333
 +static gles2TexelProgram_t *GLES2_GetFxaaProgram( void ) {
 +	gles2TexelProgram_t *out = &g2.fxaaProg;
 +	static const char fsrc[] =
-+		"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
-+		"precision highp float;\n"
-+		"#else\n"
 +		"precision mediump float;\n"
++		"#ifndef GL_FRAGMENT_PRECISION_HIGH\n"
 +		"#define highp mediump\n"
 +		"#endif\n"
 +		"uniform sampler2D u_Tex0;\n"
@@ -4999,7 +5155,7 @@ index 0000000..8e0f333
 +		"  float luma2 = isHoriz ? lumaN : lumaE;\n"
 +		"  float grad1 = abs(luma1 - lumaM);\n"
 +		"  float grad2 = abs(luma2 - lumaM);\n"
-+		"  float stepLen = isHoriz ? t.y : t.x;\n"
++		"  highp float stepLen = isHoriz ? t.y : t.x;\n"
 +		"  float lumaLocalAvg;\n"
 +		"  if (grad1 >= grad2) {\n"
 +		"    stepLen = -stepLen;\n"
@@ -5023,11 +5179,13 @@ index 0000000..8e0f333
 +		"  }\n"
 +		"  highp float dist1 = isHoriz ? (v_Tex0.x - uv1.x) : (v_Tex0.y - uv1.y);\n"
 +		"  highp float dist2 = isHoriz ? (uv2.x - v_Tex0.x) : (uv2.y - v_Tex0.y);\n"
-+		"  float minDist = min(dist1, dist2);\n"
++		"  highp float minDist = min(dist1, dist2);\n"
++		"  highp float spanLen = max(dist1 + dist2, 0.00001);\n"
 +		"  bool isDir1 = dist1 < dist2;\n"
 +		"  bool lumaCenterSmaller = lumaM < lumaLocalAvg;\n"
 +		"  bool goodSpan = ((isDir1 ? lEnd1 : lEnd2) < 0.0) != lumaCenterSmaller;\n"
-+		"  float pixelOff = goodSpan ? (0.5 - minDist / max(dist1 + dist2, 0.0001)) : 0.0;\n"
++		"  highp float pixelOffH = goodSpan ? (0.5 - minDist / spanLen) : 0.0;\n"
++		"  float pixelOff = pixelOffH;\n"
 +		"  float lumaAvg = (2.0 * (lumaNS + lumaEW) + (lumaNW + lumaNE + lumaSW + lumaSE)) * (1.0 / 12.0);\n"
 +		"  float subpix = clamp(abs(lumaAvg - lumaM) / max(lumaRange, 0.0001), 0.0, 1.0);\n"
 +		"  subpix = (-2.0 * subpix + 3.0) * subpix * subpix;\n"
@@ -5092,6 +5250,17 @@ index 0000000..8e0f333
 +	}
 +}
 +
++static void GLES2_UpdateMVP( void ) {
++	if ( g2.mvpDirty ) {
++		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
++		g2.mvpDirty = 0;
++		g2.mvpSerial++;
++		if ( g2.mvpSerial == 0 ) {
++			g2.mvpSerial = 1;
++		}
++	}
++}
++
 +static gles2Program_t *GLES2_BindShaderAndUniforms( int useTex0, int useTex1 ) {
 +	int texMode = GLES2_ResolveTexMode( useTex0, useTex1 );
 +	int alphaMode = GLES2_ResolveAlphaMode();
@@ -5109,10 +5278,7 @@ index 0000000..8e0f333
 +		glUseProgram( prog->program );
 +		g2.currentProgram = prog->program;
 +	}
-+	if ( g2.mvpDirty ) {
-+		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
-+		g2.mvpDirty = 0;
-+	}
++	GLES2_UpdateMVP();
 +	if ( prog->uMVP >= 0 ) {
 +		glUniformMatrix4fv( prog->uMVP, 1, GL_FALSE, g2.mvp );
 +	}
@@ -5149,6 +5315,10 @@ index 0000000..8e0f333
 +	g2.shadowActive = 0;
 +	g2.shadowInPass = 0;
 +	g2.boundShadowTex = 0;
++	g2.shadowUniformSerial++;
++	if ( g2.shadowUniformSerial == 0 ) {
++		g2.shadowUniformSerial = 1;
++	}
 +}
 +
 +static void GLES2_DestroySceneFBO( void ) {
@@ -5508,7 +5678,14 @@ index 0000000..8e0f333
 +			g2.warmupDraws++;
 +			glUniform1i( wp->uNumDlights, 0 );
 +		}
++		wp->uploadedMvpSerial = 0;
++		wp->uploadedViewOriginSerial = 0;
++		wp->uploadedShadowSerial = 0;
 +		wp->uploadedDlightSerial = 0;
++		wp->uploadedDlightArraysSerial = 0;
++		wp->uploadedDlightCount = -1;
++		wp->hasUploadedSurfParams = 0;
++		wp->hasUploadedLighting = 0;
 +	}
 +
 +	/* Warm up Phase 7C Contact Shadow, Alpha/Additive Soft Particles & Scene FBO Blit shaders */
@@ -5616,7 +5793,14 @@ index 0000000..8e0f333
 +				g2.warmupDraws++;
 +				glUniform1i( mp->uNumDlights, 0 );
 +			}
++			mp->uploadedMvpSerial = 0;
++			mp->uploadedViewOriginSerial = 0;
++			mp->uploadedShadowSerial = 0;
 +			mp->uploadedDlightSerial = 0;
++			mp->uploadedDlightArraysSerial = 0;
++			mp->uploadedDlightCount = -1;
++			mp->hasUploadedSurfParams = 0;
++			mp->hasUploadedXyzScale = 0;
 +		}
 +		{
 +			gles2Md3ShadowProgram_t *msp = GLES2_GetMd3ShadowProgram();
@@ -5804,6 +5988,11 @@ index 0000000..8e0f333
 +	GLES2_MatIdentity( g2.mvStack[0] );
 +	GLES2_MatIdentity( g2.mvp );
 +	g2.mvpDirty = 1;
++	g2.mvpSerial = 1;
++	g2.dlightSerial = 1;
++	g2.surfaceAllowDlights = 1;
++	g2.viewOriginSerial = 1;
++	g2.shadowUniformSerial = 1;
 +
 +	g2.tex2DEnabled[0] = 1;
 +	g2.tex2DEnabled[1] = 0;
@@ -5986,12 +6175,21 @@ index 0000000..8e0f333
 +	g2.boundSceneDepthTex = 0;
 +	g2.currentAuxTex = 0;
 +	g2.allowParallax = 0;
++	g2.surfaceAllowDlights = 1;
 +	g2.activeTexUnit = 0;
 +	g2.clientTexUnit = 0;
 +	g2.mvpDirty = 1;
-+	g2.dlightSerial++;
-+	if ( g2.dlightSerial == 0 ) {
-+		g2.dlightSerial = 1;
++	g2.mvpSerial++;
++	if ( g2.mvpSerial == 0 ) {
++		g2.mvpSerial = 1;
++	}
++	g2.viewOriginSerial++;
++	if ( g2.viewOriginSerial == 0 ) {
++		g2.viewOriginSerial = 1;
++	}
++	g2.shadowUniformSerial++;
++	if ( g2.shadowUniformSerial == 0 ) {
++		g2.shadowUniformSerial = 1;
 +	}
 +	for ( i = 0; i < GLES2_MAX_ATTRIBS; i++ ) {
 +		g2.attribEnabled[i] = -1;
@@ -6489,12 +6687,10 @@ index 0000000..8e0f333
 +		glUseProgram( prog->program );
 +		g2.currentProgram = prog->program;
 +	}
-+	if ( g2.mvpDirty ) {
-+		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
-+		g2.mvpDirty = 0;
-+	}
-+	if ( prog->uMVP >= 0 ) {
++	GLES2_UpdateMVP();
++	if ( prog->uMVP >= 0 && prog->uploadedMvpSerial != g2.mvpSerial ) {
 +		glUniformMatrix4fv( prog->uMVP, 1, GL_FALSE, g2.mvp );
++		prog->uploadedMvpSerial = g2.mvpSerial;
 +	}
 +	if ( clipMode ) {
 +		if ( prog->uMV >= 0 ) {
@@ -6504,11 +6700,18 @@ index 0000000..8e0f333
 +			glUniform4fv( prog->uClipPlane, 1, g2.clipPlaneEye );
 +		}
 +	}
-+	if ( prog->uLightmapScale >= 0 ) {
-+		glUniform1f( prog->uLightmapScale, lightmapScale );
-+	}
-+	if ( prog->uIdentityLight >= 0 ) {
-+		glUniform1f( prog->uIdentityLight, identityLight );
++	if ( !prog->hasUploadedLighting ||
++	     prog->uploadedLightmapScale != lightmapScale ||
++	     prog->uploadedIdentityLight != identityLight ) {
++		if ( prog->uLightmapScale >= 0 ) {
++			glUniform1f( prog->uLightmapScale, lightmapScale );
++		}
++		if ( prog->uIdentityLight >= 0 ) {
++			glUniform1f( prog->uIdentityLight, identityLight );
++		}
++		prog->uploadedLightmapScale = lightmapScale;
++		prog->uploadedIdentityLight = identityLight;
++		prog->hasUploadedLighting = 1;
 +	}
 +	if ( fogMode ) {
 +		if ( prog->uFogDistVec >= 0 ) glUniform4fv( prog->uFogDistVec, 1, fog->distVec );
@@ -6520,8 +6723,9 @@ index 0000000..8e0f333
 +		glActiveTexture( (GLenum)( GL_TEXTURE0 + g2.activeTexUnit ) );
 +	}
 +	GLES2_BindAuxAndEnv();
-+	if ( prog->uViewOrigin >= 0 ) {
++	if ( prog->uViewOrigin >= 0 && prog->uploadedViewOriginSerial != g2.viewOriginSerial ) {
 +		glUniform3fv( prog->uViewOrigin, 1, g2.viewOrigin );
++		prog->uploadedViewOriginSerial = g2.viewOriginSerial;
 +	}
 +	if ( prog->uSurfaceParams >= 0 ) {
 +		GLfloat surfParams[4];
@@ -6532,11 +6736,24 @@ index 0000000..8e0f333
 +		surfParams[1] = g2.envReflectEnabled ? 1.0f : 0.0f;
 +		surfParams[2] = (GLfloat)pMode;
 +		surfParams[3] = hasAux ? 1.0f : 0.0f;
-+		glUniform4fv( prog->uSurfaceParams, 1, surfParams );
++		if ( !prog->hasUploadedSurfParams ||
++		     prog->uploadedSurfParams[0] != surfParams[0] ||
++		     prog->uploadedSurfParams[1] != surfParams[1] ||
++		     prog->uploadedSurfParams[2] != surfParams[2] ||
++		     prog->uploadedSurfParams[3] != surfParams[3] ) {
++			glUniform4fv( prog->uSurfaceParams, 1, surfParams );
++			prog->uploadedSurfParams[0] = surfParams[0];
++			prog->uploadedSurfParams[1] = surfParams[1];
++			prog->uploadedSurfParams[2] = surfParams[2];
++			prog->uploadedSurfParams[3] = surfParams[3];
++			prog->hasUploadedSurfParams = 1;
++		}
 +	}
-+	GLES2_UploadShadowUniforms( prog->uLightVP, prog->uShadowParams, prog->uShadowLightDir );
-+	GLES2_UploadDlightUniforms( prog->uNumDlights, prog->uDlightPosRad,
-+	                            prog->uDlightColor, &prog->uploadedDlightSerial );
++	GLES2_UploadShadowUniforms( prog->uLightVP, prog->uShadowParams, prog->uShadowLightDir,
++	                            &prog->uploadedShadowSerial );
++	GLES2_UploadDlightUniforms( prog->uNumDlights, prog->uDlightPosRad, prog->uDlightColor,
++	                            &prog->uploadedDlightSerial, &prog->uploadedDlightArraysSerial,
++	                            &prog->uploadedDlightCount, g2.surfaceAllowDlights );
 +	return prog;
 +}
 +
@@ -7165,17 +7382,20 @@ index 0000000..8e0f333
 +		glUseProgram( prog->program );
 +		g2.currentProgram = prog->program;
 +	}
-+	if ( g2.mvpDirty ) {
-+		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
-+		g2.mvpDirty = 0;
++	GLES2_UpdateMVP();
++	if ( prog->uMVP >= 0 && prog->uploadedMvpSerial != g2.mvpSerial ) {
++		glUniformMatrix4fv( prog->uMVP, 1, GL_FALSE, g2.mvp );
++		prog->uploadedMvpSerial = g2.mvpSerial;
 +	}
-+	if ( prog->uMVP >= 0 ) glUniformMatrix4fv( prog->uMVP, 1, GL_FALSE, g2.mvp );
 +	if ( clipMode ) {
 +		if ( prog->uMV >= 0 ) glUniformMatrix4fv( prog->uMV, 1, GL_FALSE, g2.mvStack[g2.mvTop] );
 +		if ( prog->uClipPlane >= 0 ) glUniform4fv( prog->uClipPlane, 1, g2.clipPlaneEye );
 +	}
 +	if ( prog->uBacklerp >= 0 ) glUniform1f( prog->uBacklerp, backlerp );
-+	if ( prog->uXyzScale >= 0 ) glUniform1f( prog->uXyzScale, GLES2_MD3_XYZ_SCALE );
++	if ( prog->uXyzScale >= 0 && !prog->hasUploadedXyzScale ) {
++		glUniform1f( prog->uXyzScale, GLES2_MD3_XYZ_SCALE );
++		prog->hasUploadedXyzScale = 1;
++	}
 +	if ( prog->uAmbientLight >= 0 ) glUniform3fv( prog->uAmbientLight, 1, ambientLight );
 +	if ( prog->uDirectedLight >= 0 ) glUniform3fv( prog->uDirectedLight, 1, directedLight );
 +	if ( prog->uLightDir >= 0 ) glUniform3fv( prog->uLightDir, 1, lightDir );
@@ -7183,18 +7403,34 @@ index 0000000..8e0f333
 +	GLES2_BindAuxAndEnv();
 +	if ( prog->uModelOrigin >= 0 ) glUniform3fv( prog->uModelOrigin, 1, g2.modelOrigin );
 +	if ( prog->uModelAxis >= 0 ) glUniformMatrix3fv( prog->uModelAxis, 1, GL_FALSE, g2.modelAxis );
-+	if ( prog->uViewOrigin >= 0 ) glUniform3fv( prog->uViewOrigin, 1, g2.viewOrigin );
++	if ( prog->uViewOrigin >= 0 && prog->uploadedViewOriginSerial != g2.viewOriginSerial ) {
++		glUniform3fv( prog->uViewOrigin, 1, g2.viewOrigin );
++		prog->uploadedViewOriginSerial = g2.viewOriginSerial;
++	}
 +	if ( prog->uSurfaceParams >= 0 ) {
 +		GLfloat surfParams[4];
 +		surfParams[0] = g2.normalSpecEnabled ? 1.0f : 0.0f;
 +		surfParams[1] = g2.envReflectEnabled ? 1.0f : 0.0f;
 +		surfParams[2] = 0.0f; /* Parallax is strictly disabled on MD3 models */
 +		surfParams[3] = ( g2.currentAuxTex != 0 ) ? 1.0f : 0.0f;
-+		glUniform4fv( prog->uSurfaceParams, 1, surfParams );
++		if ( !prog->hasUploadedSurfParams ||
++		     prog->uploadedSurfParams[0] != surfParams[0] ||
++		     prog->uploadedSurfParams[1] != surfParams[1] ||
++		     prog->uploadedSurfParams[2] != surfParams[2] ||
++		     prog->uploadedSurfParams[3] != surfParams[3] ) {
++			glUniform4fv( prog->uSurfaceParams, 1, surfParams );
++			prog->uploadedSurfParams[0] = surfParams[0];
++			prog->uploadedSurfParams[1] = surfParams[1];
++			prog->uploadedSurfParams[2] = surfParams[2];
++			prog->uploadedSurfParams[3] = surfParams[3];
++			prog->hasUploadedSurfParams = 1;
++		}
 +	}
-+	GLES2_UploadShadowUniforms( prog->uLightVP, prog->uShadowParams, prog->uShadowLightDir );
-+	GLES2_UploadDlightUniforms( prog->uNumDlights, prog->uDlightPosRad,
-+	                            prog->uDlightColor, &prog->uploadedDlightSerial );
++	GLES2_UploadShadowUniforms( prog->uLightVP, prog->uShadowParams, prog->uShadowLightDir,
++	                            &prog->uploadedShadowSerial );
++	GLES2_UploadDlightUniforms( prog->uNumDlights, prog->uDlightPosRad, prog->uDlightColor,
++	                            &prog->uploadedDlightSerial, &prog->uploadedDlightArraysSerial,
++	                            &prog->uploadedDlightCount, 1 );
 +
 +	newFrameOff = (size_t)frame * (size_t)cache->numVerts * sizeof( gles2Md3Vert_t );
 +	oldFrameOff = (size_t)oldFrame * (size_t)cache->numVerts * sizeof( gles2Md3Vert_t );
@@ -7318,13 +7554,13 @@ index 0000000..8e0f333
 +		GLES2_Init();
 +	}
 +	if ( !lightVP || !lightDir || !GLES2_EnsureShadowFBO( resolution ) ) {
-+		g2.shadowActive = 0;
++		GLES2_Shadow_Disable();
 +		g2.shadowInPass = 0;
 +		return 0;
 +	}
 +	prog = GLES2_GetMd3ShadowProgram();
 +	if ( !prog || !prog->program ) {
-+		g2.shadowActive = 0;
++		GLES2_Shadow_Disable();
 +		g2.shadowInPass = 0;
 +		return 0;
 +	}
@@ -7437,6 +7673,10 @@ index 0000000..8e0f333
 +	}
 +	g2.shadowInPass = 0;
 +	g2.shadowActive = 1;
++	g2.shadowUniformSerial++;
++	if ( g2.shadowUniformSerial == 0 ) {
++		g2.shadowUniformSerial = 1;
++	}
 +
 +	glBindFramebuffer( GL_FRAMEBUFFER, g2.sceneActive ? g2.sceneFbo : 0 );
 +	if ( g2.sceneActive && g2.sceneW > 0 && g2.sceneH > 0 ) {
@@ -7457,7 +7697,13 @@ index 0000000..8e0f333
 +}
 +
 +void GLES2_Shadow_Disable( void ) {
-+	g2.shadowActive = 0;
++	if ( g2.shadowActive ) {
++		g2.shadowActive = 0;
++		g2.shadowUniformSerial++;
++		if ( g2.shadowUniformSerial == 0 ) {
++			g2.shadowUniformSerial = 1;
++		}
++	}
 +}
 +
 +int GLES2_Shadow_IsActive( void ) {
@@ -7501,10 +7747,7 @@ index 0000000..8e0f333
 +		glUseProgram( prog->program );
 +		g2.currentProgram = prog->program;
 +	}
-+	if ( g2.mvpDirty ) {
-+		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
-+		g2.mvpDirty = 0;
-+	}
++	GLES2_UpdateMVP();
 +	params[0] = opacityScale;
 +	params[1] = radiusScale;
 +	if ( prog->uMVP >= 0 ) glUniformMatrix4fv( prog->uMVP, 1, GL_FALSE, g2.mvp );
@@ -8350,10 +8593,7 @@ index 0000000..8e0f333
 +		glUseProgram( prog->program );
 +		g2.currentProgram = prog->program;
 +	}
-+	if ( g2.mvpDirty ) {
-+		GLES2_MatMul( g2.mvp, g2.projStack[g2.projTop], g2.mvStack[g2.mvTop] );
-+		g2.mvpDirty = 0;
-+	}
++	GLES2_UpdateMVP();
 +	invVp[0] = 1.0f / (GLfloat)( g2.sceneW > 0 ? g2.sceneW : 1 );
 +	invVp[1] = 1.0f / (GLfloat)( g2.sceneH > 0 ? g2.sceneH : 1 );
 +	if ( softRange < 4.0f ) softRange = 4.0f;
@@ -8412,10 +8652,10 @@ index 0000000..8e0f333
 +#endif /* USE_GLES2 */
 diff --git a/code/renderer/tr_gles2.h b/code/renderer/tr_gles2.h
 new file mode 100644
-index 0000000..69e89de
+index 0000000..e26cadb
 --- /dev/null
 +++ b/code/renderer/tr_gles2.h
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,345 @@
 +/*
 +===========================================================================
 +Copyright (C) 1999-2005 Id Software, Inc.
@@ -8640,6 +8880,7 @@ index 0000000..69e89de
 +/* Per-pixel dynamic lights in current object/model space */
 +void GLES2_SetDynamicLights( int count, const GLfloat *posInvRad4, const GLfloat *color4 );
 +int  GLES2_GetDynamicLightCount( void );
++void GLES2_SetSurfaceDlightMask( int allowDlights );
 +
 +/* Phase 7B surface depth, world-space cubemap reflections & parallax controls */
 +void   GLES2_SetSurfaceParams( int normalSpecEnabled, int envReflectEnabled, int parallaxMode );
@@ -9036,7 +9277,7 @@ index 8c0891f..e50298e 100644
  #	include <GLES/glext.h>
  typedef GLchar GLcharARB;
 diff --git a/code/renderer_oa/tr_backend.c b/code/renderer_oa/tr_backend.c
-index a3867f9..4107a13 100644
+index a3867f9..f154b8b 100644
 --- a/code/renderer_oa/tr_backend.c
 +++ b/code/renderer_oa/tr_backend.c
 @@ -460,10 +460,18 @@ static void SetViewportAndScissor( void ) {
@@ -9062,7 +9303,7 @@ index a3867f9..4107a13 100644
  	Matrix4Copy(backEnd.viewParms.projectionMatrix, glState.currentProjectionMatrix);
  	Matrix4Multiply(glState.currentProjectionMatrix, glState.currentModelViewMatrix, glState.currentModelViewProjectionMatrix);
  }
-@@ -555,11 +563,1128 @@ void RB_BeginDrawingView (void) {
+@@ -555,11 +563,1138 @@ void RB_BeginDrawingView (void) {
  	} else {
  		qglDisable (GL_CLIP_PLANE0);
  	}
@@ -9135,7 +9376,9 @@ index a3867f9..4107a13 100644
 +
 +	if ( !r_arbedePerPixelDlight || !r_arbedePerPixelDlight->integer ||
 +	     !r_dynamiclight->integer || numSrc <= 0 ) {
-+		GLES2_SetDynamicLights( 0, NULL, NULL );
++		if ( GLES2_GetDynamicLightCount() != 0 ) {
++			GLES2_SetDynamicLights( 0, NULL, NULL );
++		}
 +		return;
 +	}
 +
@@ -9234,6 +9477,7 @@ index a3867f9..4107a13 100644
 +static int s_wbUseLightmap = 1;
 +static int s_wbVertexLit = 0;
 +static int s_wbSinglePass = 0;
++static int s_wbDlighted = 0;
 +static float s_wbIdentityLight = 1.0f;
 +static unsigned long s_wbStateBits = GLS_DEFAULT;
 +static int s_wbSurfCount = 0;
@@ -9250,6 +9494,7 @@ index a3867f9..4107a13 100644
 +		s_wbShader = NULL;
 +		s_wbChunk = -1;
 +		s_wbFogNum = 0;
++		s_wbDlighted = 0;
 +		return;
 +	}
 +	pStage = s_wbShader->stages[0];
@@ -9284,12 +9529,14 @@ index a3867f9..4107a13 100644
 +		GLuint auxTex = ( !( s_wbStateBits & GLS_ATEST_BITS ) && img0 ) ? img0->auxTexnum : 0;
 +		GLES2_SetViewOrigin( backEnd.viewParms.or.origin );
 +		GLES2_SetAuxTexture( auxTex, auxTex != 0 ? 1 : 0 );
++		GLES2_SetSurfaceDlightMask( s_wbDlighted );
 +		RB_FillFogParams( s_wbFogNum, &fog );
 +		GLES2_WorldVBO_DrawSinglePass( s_wbChunk, s_wbIndices, s_wbNumIndices,
 +		                               s_wbSurfCount == 1, s_wbSingleFirstIndex,
 +		                               s_wbUseLightmap, s_wbVertexLit,
 +		                               1.0f, s_wbIdentityLight,
 +		                               fog.enabled ? &fog : NULL );
++		GLES2_SetSurfaceDlightMask( 1 );
 +	} else {
 +		GLES2_WorldVBO_DrawIndices( s_wbChunk, s_wbIndices, s_wbNumIndices,
 +		                            s_wbSurfCount == 1, s_wbSingleFirstIndex, s_wbVertexLit );
@@ -9309,6 +9556,7 @@ index a3867f9..4107a13 100644
 +	s_wbShader = NULL;
 +	s_wbChunk = -1;
 +	s_wbFogNum = 0;
++	s_wbDlighted = 0;
 +}
 +
 +static qboolean RB_TryBatchWorldVBO( surfaceType_t *surface, shader_t *shader,
@@ -9319,6 +9567,7 @@ index a3867f9..4107a13 100644
 +	qboolean perPixel = ( r_arbedePerPixelDlight && r_arbedePerPixelDlight->integer &&
 +	                      !r_lightmap->integer && !r_greyscale->value ) ? qtrue : qfalse;
 +	int effFogNum = ( fogNum && shader->fogPass ) ? fogNum : 0;
++	int effDlighted = dlighted ? 1 : 0;
 +	int useLightmap = 1;
 +	int vertexLit = 0;
 +	int singlePass = 0;
@@ -9446,6 +9695,7 @@ index a3867f9..4107a13 100644
 +	}
 +	if ( s_wbNumIndices && ( s_wbShader != shader || s_wbChunk != chunkPlus1 - 1 ||
 +	                         s_wbFogNum != effFogNum || s_wbSinglePass != singlePass ||
++	                         s_wbDlighted != effDlighted ||
 +	                         s_wbNumIndices + numIndices > WORLD_VBO_BATCH_MAX_INDICES ) ) {
 +		RB_FlushWorldVBOBatch();
 +	}
@@ -9456,6 +9706,7 @@ index a3867f9..4107a13 100644
 +		s_wbUseLightmap = useLightmap;
 +		s_wbVertexLit = vertexLit;
 +		s_wbSinglePass = singlePass;
++		s_wbDlighted = effDlighted;
 +		s_wbIdentityLight = identityLight;
 +		s_wbStateBits = stateBits;
 +		s_wbSingleFirstIndex = firstIndex;
@@ -10191,7 +10442,7 @@ index a3867f9..4107a13 100644
  /*
  ==================
  RB_RenderDrawSurfList
-@@ -575,10 +1700,65 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -575,10 +1710,65 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	drawSurf_t		*drawSurf;
  	int				oldSort;
  	float			originalTime;
@@ -10257,7 +10508,7 @@ index a3867f9..4107a13 100644
  	// clear the z buffer, set the modelview, etc
  	RB_BeginDrawingView ();
  
-@@ -598,18 +1778,74 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -598,18 +1788,74 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  	for (i = 0, drawSurf = drawSurfs ; i < numDrawSurfs ; i++, drawSurf++) {
  		if ( drawSurf->sort == oldSort ) {
  			// fast path, same as previous sort
@@ -10332,7 +10583,7 @@ index a3867f9..4107a13 100644
  			if (oldShader != NULL) {
  				RB_EndSurface();
  			}
-@@ -623,6 +1859,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -623,6 +1869,9 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		// change the modelview matrix if needed
  		//
  		if ( entityNum != oldEntityNum ) {
@@ -10342,7 +10593,7 @@ index a3867f9..4107a13 100644
  			depthRange = isCrosshair = qfalse;
  
  			if ( entityNum != REFENTITYNUM_WORLD ) {
-@@ -658,6 +1897,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -658,6 +1907,10 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  				R_TransformDlights( backEnd.refdef.num_dlights, backEnd.refdef.dlights, &backEnd.or );
  			}
  
@@ -10353,7 +10604,7 @@ index a3867f9..4107a13 100644
  			qglLoadMatrixf( backEnd.or.modelMatrix );
  
  			Matrix4Copy(backEnd.or.modelMatrix, glState.currentModelViewMatrix);
-@@ -724,12 +1967,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -724,12 +1977,24 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		}
  
  		// add the triangles for this surface
@@ -10378,7 +10629,7 @@ index a3867f9..4107a13 100644
  	if (oldShader != NULL) {
  		RB_EndSurface();
  	}
-@@ -742,6 +1997,20 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -742,6 +2007,20 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  		qglDepthRange (0, 1);
  	}
  
@@ -10399,7 +10650,7 @@ index a3867f9..4107a13 100644
  #if 0
  	RB_DrawSun();
  #endif
-@@ -750,6 +2019,28 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
+@@ -750,6 +2029,28 @@ void RB_RenderDrawSurfList( drawSurf_t *drawSurfs, int numDrawSurfs ) {
  
  	// add light flares on lights that aren't obscured
  	RB_RenderFlares();
@@ -10428,7 +10679,7 @@ index a3867f9..4107a13 100644
  }
  
  
-@@ -770,6 +2061,16 @@ RB_SetGL2D
+@@ -770,6 +2071,16 @@ RB_SetGL2D
  
  void	RB_SetGL2D (void) {
  	backEnd.projection2D = qtrue;
@@ -10445,7 +10696,7 @@ index a3867f9..4107a13 100644
  
  	// set 2D virtual screen size
  	qglViewport( 0, 0, glConfig.vidWidth, glConfig.vidHeight );
-@@ -876,6 +2177,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
+@@ -876,6 +2187,7 @@ void RE_StretchRaw (int x, int y, int w, int h, int cols, int rows, const byte *
  							( cols - 0.5f ) / cols, ( rows - 0.5f ) / rows,
  							0.5f / cols, ( rows - 0.5f ) / rows };
  	GLfloat vertices [] = { x, y, x+w, y, x+w, y+h, x, y+h };
@@ -10453,7 +10704,7 @@ index a3867f9..4107a13 100644
  	qglEnableClientState (GL_VERTEX_ARRAY);
  	qglEnableClientState (GL_TEXTURE_COORD_ARRAY);
  	qglVertexPointer ( 2, GL_FLOAT, 0, vertices );
-@@ -1106,12 +2408,13 @@ void RB_ShowImages( void ) {
+@@ -1106,12 +2418,13 @@ void RB_ShowImages( void ) {
  		qglVertex2f( x, y + h );
  		qglEnd();
  		*/
@@ -10469,7 +10720,7 @@ index a3867f9..4107a13 100644
  		qglDrawArrays( GL_TRIANGLE_FAN, 0, 4 );
  	}
  
-@@ -1203,7 +2506,7 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1203,7 +2516,7 @@ const void	*RB_SwapBuffers( const void *data ) {
  	}
  #endif
  
@@ -10478,7 +10729,7 @@ index a3867f9..4107a13 100644
  		qglFinish();
  	}
  
-@@ -1226,6 +2529,14 @@ const void	*RB_SwapBuffers( const void *data ) {
+@@ -1226,6 +2539,14 @@ const void	*RB_SwapBuffers( const void *data ) {
  	glState.texEnv[glState.currenttmu] = GL_MODULATE;
  	glState.glStateBits &= ~(GLS_SRCBLEND_BITS | GLS_DSTBLEND_BITS);
  	glState.glStateBits |= (GLS_SRCBLEND_SRC_ALPHA | GLS_DSTBLEND_ONE_MINUS_SRC_ALPHA);
@@ -10493,7 +10744,7 @@ index a3867f9..4107a13 100644
  #endif
  
  	backEnd.projection2D = qfalse;
-@@ -1266,7 +2577,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
+@@ -1266,7 +2587,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
  		case RC_STRETCH_PIC:
  			//Check if it's time for BLOOM!
  			R_PostprocessScreen();
@@ -10507,7 +10758,7 @@ index a3867f9..4107a13 100644
  			data = RB_StretchPic( data );
  			break;
  		case RC_DRAW_SURFS:
-@@ -1278,7 +2595,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
+@@ -1278,7 +2605,13 @@ void RB_ExecuteRenderCommands( const void *data ) {
  		case RC_SWAP_BUFFERS:
  			//Check if it's time for BLOOM!
  			R_PostprocessScreen();
@@ -11418,7 +11669,7 @@ index 30cc078..1a419ab 100644
  void RB_AddQuadStamp( vec3_t origin, vec3_t left, vec3_t up, byte *color );
  void RB_AddQuadStampExt( vec3_t origin, vec3_t left, vec3_t up, byte *color, float s1, float t1, float s2, float t2 );
 diff --git a/code/renderer_oa/tr_shade.c b/code/renderer_oa/tr_shade.c
-index 359e32d..4e9b227 100644
+index 359e32d..4beccfb 100644
 --- a/code/renderer_oa/tr_shade.c
 +++ b/code/renderer_oa/tr_shade.c
 @@ -211,9 +211,13 @@ instead of using the single glDrawElements call that may be inefficient
@@ -11471,7 +11722,7 @@ index 359e32d..4e9b227 100644
  {
  	int stage;
  
-@@ -1441,6 +1464,82 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
+@@ -1441,6 +1464,85 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
  			break;
  		}
  
@@ -11520,12 +11771,14 @@ index 359e32d..4e9b227 100644
 +			{
 +				image_t *img0 = RB_GetAnimatedImage( &pStage->bundle[0] );
 +				int isWorld = ( backEnd.currentEntity == &tr.worldEntity ) ? 1 : 0;
++				int allowDlights = isWorld ? ( tess.dlightBits != 0 ? 1 : 0 ) : 1;
 +				GLuint auxTex = ( !( pStage->stateBits & GLS_ATEST_BITS ) && img0 ) ? img0->auxTexnum : 0;
 +				int allowParallax = ( isWorld && auxTex != 0 &&
 +				                      pStage->bundle[0].tcGen == TCGEN_TEXTURE &&
 +				                      pStage->bundle[0].numTexMods == 0 ) ? 1 : 0;
 +				GLES2_SetViewOrigin( backEnd.or.viewOrigin );
 +				GLES2_SetAuxTexture( auxTex, allowParallax );
++				GLES2_SetSurfaceDlightMask( allowDlights );
 +			}
 +			RB_FillFogParams( foldFog ? tess.fogNum : 0, &fog );
 +			GLES2_DrawWorldLitElements( input->numIndexes, input->indexes, input->numVertexes,
@@ -11535,6 +11788,7 @@ index 359e32d..4e9b227 100644
 +			                            (const unsigned char *)input->svars.colors,
 +			                            useLm, 1, 1.0f, 1.0f,
 +			                            fog.enabled ? &fog : NULL );
++			GLES2_SetSurfaceDlightMask( 1 );
 +
 +			if ( useLm ) {
 +				qglDisable( GL_TEXTURE_2D );
@@ -11554,7 +11808,7 @@ index 359e32d..4e9b227 100644
  		ComputeColors( pStage );
  		ComputeTexCoords( pStage );
  
-@@ -1489,7 +1588,40 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
+@@ -1489,7 +1591,40 @@ static void RB_IterateStagesGeneric( shaderCommands_t *input )
  			//
  			// draw
  			//
@@ -11595,7 +11849,7 @@ index 359e32d..4e9b227 100644
  		}
  
  		// odin's patch adapted
-@@ -1520,6 +1652,8 @@ void RB_StageIteratorGeneric( void )
+@@ -1520,6 +1655,8 @@ void RB_StageIteratorGeneric( void )
  {
  	shaderCommands_t *input;
  	shader_t		*shader;
@@ -11604,7 +11858,7 @@ index 359e32d..4e9b227 100644
  
  	input = &tess;
  	shader = input->shader;
-@@ -1593,7 +1727,7 @@ void RB_StageIteratorGeneric( void )
+@@ -1593,7 +1730,7 @@ void RB_StageIteratorGeneric( void )
  	//
  	// call shader function
  	//
@@ -11613,7 +11867,7 @@ index 359e32d..4e9b227 100644
  
  	// 
  	// now do any dynamic lighting needed
-@@ -1601,7 +1735,7 @@ void RB_StageIteratorGeneric( void )
+@@ -1601,7 +1738,7 @@ void RB_StageIteratorGeneric( void )
  #ifndef GL_VERSION_ES_CM_1_0
  	if (vertexShaders) qglPushClientAttrib(GL_CLIENT_ALL_ATTRIB_BITS);
  #endif
@@ -11622,7 +11876,7 @@ index 359e32d..4e9b227 100644
  		&& !(tess.shader->surfaceFlags & (SURF_NODLIGHT | SURF_SKY) ) ) {
  		ProjectDlightTexture();
  	}
-@@ -1612,7 +1746,7 @@ void RB_StageIteratorGeneric( void )
+@@ -1612,7 +1749,7 @@ void RB_StageIteratorGeneric( void )
  	//
  	// now do fog
  	//
@@ -11631,7 +11885,7 @@ index 359e32d..4e9b227 100644
  		RB_FogPass();
  	}
  
-@@ -1646,6 +1780,53 @@ void RB_StageIteratorVertexLitTexture( void )
+@@ -1646,6 +1783,53 @@ void RB_StageIteratorVertexLitTexture( void )
  	input = &tess;
  	shader = input->shader;
  
@@ -11685,7 +11939,7 @@ index 359e32d..4e9b227 100644
  	//
  	// compute colors
  	//
-@@ -1722,6 +1903,43 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
+@@ -1722,6 +1906,43 @@ void RB_StageIteratorLightmappedMultitexture( void ) {
  	input = &tess;
  	shader = input->shader;
  
