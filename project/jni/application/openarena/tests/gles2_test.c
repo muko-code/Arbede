@@ -41,9 +41,11 @@ enum {
 	GL_LESS = 0x0201,
 	GL_GREATER = 0x0204,
 	GL_GEQUAL = 0x0206,
+	GL_ZERO = 0,
 	GL_ONE = 1,
 	GL_SRC_ALPHA = 0x0302,
 	GL_ONE_MINUS_SRC_ALPHA = 0x0303,
+	GL_DST_COLOR = 0x0306,
 	GL_CULL_FACE = 0x0B44,
 	GL_DEPTH_TEST = 0x0B71,
 	GL_DEPTH_WRITEMASK = 0x0B72,
@@ -58,10 +60,17 @@ enum {
 	GL_UNSIGNED_SHORT = 0x1403,
 	GL_UNSIGNED_INT = 0x1405,
 	GL_FLOAT = 0x1406,
+	GL_HALF_FLOAT = 0x140B,
 	GL_TEXTURE_2D = 0x0DE1,
 	GL_DEPTH_COMPONENT = 0x1902,
+	GL_RED = 0x1903,
+	GL_RGB = 0x1907,
 	GL_RGBA = 0x1908,
 	GL_RGBA8 = 0x8058,
+	GL_R8 = 0x8229,
+	GL_RGBA16F = 0x881A,
+	GL_R11F_G11F_B10F = 0x8C3A,
+	GL_UNSIGNED_INT_10F_11F_11F_REV = 0x8C3B,
 	GL_DEPTH_COMPONENT16 = 0x81A5,
 	GL_DEPTH_COMPONENT24 = 0x81A6,
 	GL_REPLACE = 0x1E01,
@@ -111,6 +120,7 @@ typedef struct {
 	int numBinaryFormats;
 	int rejectNextProgramBinary;
 	int failFboStatus;
+	int failR11FFbo;
 	int genBuffersCalls;
 	int deleteBuffersCalls;
 	int genTexturesCalls;
@@ -130,6 +140,7 @@ typedef struct {
 	GLenum lastInvalidatedAttachment;
 	GLint lastColorInternalFmt;
 	GLint lastDepthInternalFmt;
+	GLint lastTexInternalFmt;
 	int texImage2DCalls;
 	int cubeFacesUploaded;
 	int generateMipmapCalls;
@@ -162,6 +173,8 @@ typedef struct {
 	GLint scissorBox[4];
 	GLenum blendSrc;
 	GLenum blendDst;
+	int sawDstColorBlend;
+	int sawAdditiveOneBlend;
 	const void *lastDrawElementsIndices;
 	GLsizei lastDrawElementsCount;
 	GLenum lastDrawArraysMode;
@@ -189,12 +202,24 @@ typedef struct {
 	GLfloat lastContactParams[2];
 	GLfloat lastInvViewport[2];
 	GLfloat lastDepthParams[4];
+	GLfloat lastTexelSize[2];
+	GLfloat lastBlurDir[2];
+	GLfloat lastProjParams[2];
+	GLfloat lastSsaoStrength;
+	GLfloat lastBloomParams[4];
+	GLfloat lastPostParams[4];
 	char lastVertexSrc[2560];
 	char lastFragmentSrc[16384];
 	char lastWorldFragmentSrc[16384];
 	char lastMd3FragmentSrc[16384];
 	char lastSoftAlphaSrc[2048];
 	char lastSoftAddSrc[2048];
+	char lastSsaoRawSrc[4096];
+	char lastSsaoBlurSrc[4096];
+	char lastSsaoApplySrc[2048];
+	char lastBloomPreSrc[4096];
+	char lastCompositeSrc[4096];
+	char lastFxaaSrc[4096];
 	GLuint nextId;
 } MockGL;
 
@@ -255,7 +280,11 @@ static void glColorMask(GLboolean r, GLboolean g, GLboolean b, GLboolean a) {
 	mgl.colorMask[0] = r; mgl.colorMask[1] = g; mgl.colorMask[2] = b; mgl.colorMask[3] = a;
 }
 static void glDepthMask(GLboolean flag) { mgl.depthMask = flag; }
-static void glBlendFunc(GLenum s, GLenum d) { mgl.blendSrc = s; mgl.blendDst = d; }
+static void glBlendFunc(GLenum s, GLenum d) {
+	mgl.blendSrc = s; mgl.blendDst = d;
+	if (s == GL_DST_COLOR && d == GL_ZERO) mgl.sawDstColorBlend++;
+	if (s == GL_ONE && d == GL_ONE) mgl.sawAdditiveOneBlend++;
+}
 static void glClearColor(GLclampf r, GLclampf g, GLclampf b, GLclampf a) {
 	(void)r; (void)g; (void)b; (void)a;
 }
@@ -302,7 +331,9 @@ static void glFramebufferTexture2D(GLenum target, GLenum attachment, GLenum text
 }
 static GLenum glCheckFramebufferStatus(GLenum target) {
 	(void)target;
-	return mgl.failFboStatus ? GL_FRAMEBUFFER_UNSUPPORTED : GL_FRAMEBUFFER_COMPLETE;
+	if (mgl.failFboStatus) return GL_FRAMEBUFFER_UNSUPPORTED;
+	if (mgl.failR11FFbo && mgl.lastColorInternalFmt == GL_R11F_G11F_B10F) return GL_FRAMEBUFFER_UNSUPPORTED;
+	return GL_FRAMEBUFFER_COMPLETE;
 }
 static void glBlitFramebuffer(GLint sx0, GLint sy0, GLint sx1, GLint sy1,
                               GLint dx0, GLint dy0, GLint dx1, GLint dy1,
@@ -328,12 +359,17 @@ static void glTexImage2D(GLenum target, GLint level, GLint internalformat,
                          GLsizei width, GLsizei height, GLint border,
                          GLenum format, GLenum type, const void *pixels) {
 	(void)level; (void)width; (void)height; (void)border; (void)type;
-	if (format != GL_DEPTH_COMPONENT && internalformat != GL_RGBA8) {
+	if (format != GL_DEPTH_COMPONENT &&
+	    internalformat != GL_RGBA8 &&
+	    internalformat != GL_R8 &&
+	    internalformat != GL_R11F_G11F_B10F &&
+	    internalformat != GL_RGBA16F) {
 		assert(pixels != NULL);
 	}
+	mgl.lastTexInternalFmt = internalformat;
 	if (format == GL_DEPTH_COMPONENT) {
 		mgl.lastDepthInternalFmt = internalformat;
-	} else if (internalformat == GL_RGBA8) {
+	} else if (internalformat == GL_R11F_G11F_B10F || internalformat == GL_RGBA16F || internalformat == GL_RGBA8) {
 		mgl.lastColorInternalFmt = internalformat;
 	}
 	mgl.texImage2DCalls++;
@@ -396,6 +432,24 @@ static void glShaderSource(GLuint shader, GLsizei count, const GLchar *const *st
 		} else if (strstr(str[0], "u_DirectedLight")) {
 			strncpy(mgl.lastMd3FragmentSrc, str[0], sizeof(mgl.lastMd3FragmentSrc) - 1);
 			mgl.lastMd3FragmentSrc[sizeof(mgl.lastMd3FragmentSrc) - 1] = '\0';
+		} else if (strstr(str[0], "u_ProjParams")) {
+			strncpy(mgl.lastSsaoRawSrc, str[0], sizeof(mgl.lastSsaoRawSrc) - 1);
+			mgl.lastSsaoRawSrc[sizeof(mgl.lastSsaoRawSrc) - 1] = '\0';
+		} else if (strstr(str[0], "u_BlurDir")) {
+			strncpy(mgl.lastSsaoBlurSrc, str[0], sizeof(mgl.lastSsaoBlurSrc) - 1);
+			mgl.lastSsaoBlurSrc[sizeof(mgl.lastSsaoBlurSrc) - 1] = '\0';
+		} else if (strstr(str[0], "u_SsaoStrength")) {
+			strncpy(mgl.lastSsaoApplySrc, str[0], sizeof(mgl.lastSsaoApplySrc) - 1);
+			mgl.lastSsaoApplySrc[sizeof(mgl.lastSsaoApplySrc) - 1] = '\0';
+		} else if (strstr(str[0], "Arbede_KarisWeight")) {
+			strncpy(mgl.lastBloomPreSrc, str[0], sizeof(mgl.lastBloomPreSrc) - 1);
+			mgl.lastBloomPreSrc[sizeof(mgl.lastBloomPreSrc) - 1] = '\0';
+		} else if (strstr(str[0], "Arbede_FilmicToneMap")) {
+			strncpy(mgl.lastCompositeSrc, str[0], sizeof(mgl.lastCompositeSrc) - 1);
+			mgl.lastCompositeSrc[sizeof(mgl.lastCompositeSrc) - 1] = '\0';
+		} else if (strstr(str[0], "lumaM")) {
+			strncpy(mgl.lastFxaaSrc, str[0], sizeof(mgl.lastFxaaSrc) - 1);
+			mgl.lastFxaaSrc[sizeof(mgl.lastFxaaSrc) - 1] = '\0';
 		} else if (strstr(str[0], "Arbede_LinearDepth")) {
 			if (strstr(str[0], "color.rgb *= fade;")) {
 				strncpy(mgl.lastSoftAddSrc, str[0], sizeof(mgl.lastSoftAddSrc) - 1);
@@ -487,6 +541,12 @@ static GLint glGetUniformLocation(GLuint p, const GLchar *name) {
 	if (strcmp(name, "u_SceneDepth") == 0) return 33;
 	if (strcmp(name, "u_InvViewport") == 0) return 34;
 	if (strcmp(name, "u_DepthParams") == 0) return 35;
+	if (strcmp(name, "u_TexelSize") == 0) return 36;
+	if (strcmp(name, "u_BlurDir") == 0) return 37;
+	if (strcmp(name, "u_ProjParams") == 0) return 38;
+	if (strcmp(name, "u_SsaoStrength") == 0) return 39;
+	if (strcmp(name, "u_BloomParams") == 0) return 40;
+	if (strcmp(name, "u_PostParams") == 0) return 41;
 	return -1;
 }
 static void glUniform1i(GLint loc, GLint v) {
@@ -497,11 +557,15 @@ static void glUniform1f(GLint loc, GLfloat v) {
 	else if (loc == 12) mgl.lastLightmapScale = v;
 	else if (loc == 13) mgl.lastIdentityLight = v;
 	else if (loc == 17) mgl.lastFogEyeT = v;
+	else if (loc == 39) mgl.lastSsaoStrength = v;
 }
 static void glUniform2fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
 	if (loc == 32) memcpy(mgl.lastContactParams, v, 2 * sizeof(GLfloat));
 	else if (loc == 34) memcpy(mgl.lastInvViewport, v, 2 * sizeof(GLfloat));
+	else if (loc == 36) memcpy(mgl.lastTexelSize, v, 2 * sizeof(GLfloat));
+	else if (loc == 37) memcpy(mgl.lastBlurDir, v, 2 * sizeof(GLfloat));
+	else if (loc == 38) memcpy(mgl.lastProjParams, v, 2 * sizeof(GLfloat));
 }
 static void glUniform3fv(GLint loc, GLsizei count, const GLfloat *v) {
 	(void)count;
@@ -524,6 +588,10 @@ static void glUniform4fv(GLint loc, GLsizei count, const GLfloat *v) {
 		memcpy(mgl.lastShadowParams, v, 4 * sizeof(GLfloat));
 	} else if (loc == 35) {
 		memcpy(mgl.lastDepthParams, v, 4 * sizeof(GLfloat));
+	} else if (loc == 40) {
+		memcpy(mgl.lastBloomParams, v, 4 * sizeof(GLfloat));
+	} else if (loc == 41) {
+		memcpy(mgl.lastPostParams, v, 4 * sizeof(GLfloat));
 	}
 }
 static void glUniformMatrix3fv(GLint loc, GLsizei count, GLboolean transpose, const GLfloat *v) {
@@ -591,8 +659,9 @@ int main(void) {
 	snprintf(cacheDir, sizeof(cacheDir), "/tmp/arbede_gles2_cache_%d", (int)getpid());
 	GLES2_SetCacheDir(cacheDir);
 
-	// 1. GLES 3.0 + derivatives + depth texture detection, neutral aux + cubemap, warmup & binary cache v5 cold build.
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
+	// 1. GLES 3.0 + HDR color_buffer_float + derivatives + depth texture, warmup & binary cache v6 cold build.
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1,
+	           "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float");
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 1);
 	assert(GLES2_HasDerivatives() == 1);
@@ -603,11 +672,11 @@ int main(void) {
 	assert(mgl.cubeFacesUploaded == 6);
 	assert(mgl.generateMipmapCalls == 1);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 3.0") != NULL);
-	assert(strstr(GLES2_PipelineInfo(), "7C") != NULL);
+	assert(strstr(GLES2_PipelineInfo(), "7D") != NULL);
 	int cached = -1, compiled = -1, draws = -1;
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 26 && draws == 45);
-	assert(mgl.programBinarySaves == 26);
+	assert(cached == 0 && compiled == 35 && draws == 54);
+	assert(mgl.programBinarySaves == 35);
 	assert(mgl.colorMask[0] == GL_TRUE && mgl.depthMask == GL_TRUE);
 	assert(mgl.scissorEnabled == GL_FALSE && mgl.scissorBox[2] == 1920 && mgl.scissorBox[3] == 1080);
 	assert(strstr(mgl.lastWorldFragmentSrc, "#extension GL_OES_standard_derivatives : enable") != NULL);
@@ -627,6 +696,15 @@ int main(void) {
 	assert(strstr(mgl.lastSoftAddSrc, "Arbede_LinearDepth") != NULL);
 	assert(strstr(mgl.lastSoftAddSrc, "color.rgb *= fade;") != NULL);
 	assert(strstr(mgl.lastSoftAddSrc, "color.a *= fade;") != NULL);
+	// Phase 7D shader invariants: RF_DEPTHHACK (<= 0.305) & sky (>= 0.9995) rejection in SSAO raw, blur & apply; Karis/Sanitize; Filmic + dithering; FXAA 3.11.
+	assert(strstr(mgl.lastSsaoRawSrc, "0.305") != NULL && strstr(mgl.lastSsaoRawSrc, "0.9995") != NULL);
+	assert(strstr(mgl.lastSsaoBlurSrc, "0.305") != NULL && strstr(mgl.lastSsaoBlurSrc, "0.9995") != NULL);
+	assert(strstr(mgl.lastSsaoApplySrc, "0.305") != NULL && strstr(mgl.lastSsaoApplySrc, "0.9995") != NULL);
+	assert(strstr(mgl.lastBloomPreSrc, "Arbede_Sanitize") != NULL && strstr(mgl.lastBloomPreSrc, "Arbede_KarisWeight") != NULL);
+	assert(strstr(mgl.lastCompositeSrc, "Arbede_FilmicToneMap") != NULL
+	       && strstr(mgl.lastCompositeSrc, "float dither") != NULL
+	       && strstr(mgl.lastCompositeSrc, "float luma") != NULL);
+	assert(strstr(mgl.lastFxaaSrc, "lumaM") != NULL && strstr(mgl.lastFxaaSrc, "u_TexelSize") != NULL);
 
 	// 2. Matrix stack (Ortho + Push/Pop + Translatef) and eye-space portal clip plane.
 	GLES2_MatrixMode(GL_PROJECTION);
@@ -685,10 +763,11 @@ int main(void) {
 	GLES2_PopMatrix();
 
 	// 4. GL_SHORT vertex draw path (used by renderer_oa/tr_bloom.c) via streaming ring VBO.
+	int arraysBeforeShort = mgl.drawArraysCalls;
 	const GLshort quadVerts[8] = { 0, 0, 0, 480, 640, 480, 640, 0 };
 	GLES2_VertexPointer(2, GL_SHORT, 0, quadVerts);
 	GLES2_DrawArrays(GL_TRIANGLE_FAN, 0, 4);
-	assert(mgl.drawArraysCalls == 1);
+	assert(mgl.drawArraysCalls == arraysBeforeShort + 1);
 	assert(mgl.lastDrawArraysMode == GL_TRIANGLE_FAN);
 	assert(mgl.lastDrawArraysCount == 4);
 
@@ -702,12 +781,13 @@ int main(void) {
 	}
 	const int bspIdx[6] = { 0, 1, 2, 0, 2, 3 };
 	int chunk = -1, firstVert = -1, firstIndex = -1;
+	int staticBeforeWorld = mgl.bufferDataStaticCalls;
 	assert(GLES2_WorldVBO_BeginBuild() == 1);
 	assert(GLES2_WorldVBO_AddSurface(bspVerts, 4, bspIdx, 6, &chunk, &firstVert, &firstIndex) == 1);
 	assert(chunk == 0 && firstVert == 0 && firstIndex == 0);
 	GLES2_WorldVBO_EndBuild();
 	assert(GLES2_WorldVBO_ChunkCount() == 1);
-	assert(mgl.bufferDataStaticCalls == 2); // 1 VBO + 1 IBO
+	assert(mgl.bufferDataStaticCalls == staticBeforeWorld + 2); // 1 VBO + 1 IBO
 	assert(GLES2_WorldVBO_GetStaticIndices(0, 0) != NULL);
 
 	GLES2_ActiveTexture(GL_TEXTURE1);
@@ -894,11 +974,18 @@ int main(void) {
 	assert(fabsf(mgl.lastContactParams[0] - 0.44f) < 1e-5f);
 	assert(fabsf(mgl.lastContactParams[1] - 1.32f) < 1e-5f);
 
-	// 6d. Phase 7C 7D-ready SDR GL_RGBA8 Scene FBO, matched-format glBlitFramebuffer depth copy & Soft Particles.
-	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 4.0f, 4096.0f) == 1);
+	// 6d. Phase 7D HDR Scene FBO (GL_R11F_G11F_B10F), Half-Res SSAO + Bilateral Blur, Soft Particles, Dual-Kawase Bloom, Filmic & FXAA 3.11.
+	const GLfloat perspProj[16] = {
+		1.0f, 0, 0, 0,
+		0, 1.7778f, 0, 0,
+		0, 0, -1.002f, -1.0f,
+		0, 0, -8.008f, 0
+	};
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 1, 4.0f, 4096.0f, perspProj) == 1);
 	assert(GLES2_SceneFBO_IsActive() == 1 && GLES2_SceneFBO_IsDepthReady() == 0);
+	assert(GLES2_SceneFBO_IsHDR() == 1);
+	assert(GLES2_SceneFBO_ColorFormat() == GL_R11F_G11F_B10F);
 	assert(mgl.boundFramebuffer == g2.sceneFbo);
-	assert(mgl.lastColorInternalFmt == GL_RGBA8);
 	assert(mgl.lastDepthInternalFmt == GL_DEPTH_COMPONENT24);
 	assert((mgl.lastClearMask & (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT)) ==
 	       (GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT));
@@ -906,7 +993,7 @@ int main(void) {
 	// Portal pause preserves color on resume (clearColor=0 clears only depth).
 	GLES2_SceneFBO_PauseForPortal();
 	assert(GLES2_SceneFBO_IsActive() == 0 && mgl.boundFramebuffer == 0);
-	assert(GLES2_SceneFBO_Begin(1280, 720, 0, 4.0f, 4096.0f) == 1);
+	assert(GLES2_SceneFBO_Begin(1280, 720, 0, 1, 4.0f, 4096.0f, perspProj) == 1);
 	assert(mgl.lastClearMask == GL_DEPTH_BUFFER_BIT);
 
 	// Opaque depth snapshot via exact-format glBlitFramebuffer (zero feedback loop).
@@ -915,6 +1002,18 @@ int main(void) {
 	assert(mgl.blitFramebufferCalls == 1);
 	assert(mgl.lastBlitMask == GL_DEPTH_BUFFER_BIT && mgl.lastBlitFilter == GL_NEAREST);
 	assert(mgl.boundFramebuffer == g2.sceneFbo);
+
+	// Pre-transparent Half-Res SSAO + Bilateral H+V Blur + GL_DST_COLOR apply onto Scene FBO.
+	int fsDrawsBeforeSsao = mgl.drawArraysCalls;
+	mgl.sawDstColorBlend = 0;
+	GLES2_SceneFBO_ApplySSAO(1); // High (8-tap)
+	assert(g2.ssaoW == 640 && g2.ssaoH == 360);
+	assert(mgl.drawArraysCalls == fsDrawsBeforeSsao + 4); // raw + H blur + V blur + full-res apply
+	assert(mgl.sawDstColorBlend == 1);
+	assert(mgl.boundFramebuffer == g2.sceneFbo); // restored cleanly to Scene FBO for transparents!
+	assert(mgl.viewportBox[2] == 1280 && mgl.viewportBox[3] == 720);
+	assert(fabsf(mgl.lastProjParams[0] - 1.0f) < 1e-4f && fabsf(mgl.lastProjParams[1] - (1.0f / 1.7778f)) < 1e-3f);
+	assert(fabsf(mgl.lastSsaoStrength - 0.70f) < 1e-4f);
 
 	// Alpha-blended & additive soft particle draws bind TMU 6 depth copy and upload active zNear/zFar.
 	int spDrawsBefore = mgl.drawElementsCalls;
@@ -929,39 +1028,97 @@ int main(void) {
 	GLES2_DrawSoftParticleElements(6, idx, 4, dynXyz, dynSt, dynRgba, 2, 22.0f);
 	assert(mgl.drawElementsCalls == spDrawsBefore + 2);
 
-	// End & blit invalidates unused depth attachment on TBDR GPU and restores FBO 0 cleanly.
-	GLES2_SceneFBO_EndAndBlit(0, 0, 1280, 720);
+	// End & Full Post-Processing (High: 4-level Bloom + Filmic ToneMap + FXAA 3.11 -> FBO 0).
+	gles2PostParams_t post;
+	memset(&post, 0, sizeof(post));
+	post.bloomEnabled = 1;
+	post.bloomUltra = 0;
+	post.bloomIntensity = 0.28f;
+	post.bloomThreshold = 1.05f;
+	post.toneMapEnabled = 1;
+	post.exposure = 1.0f;
+	post.fxaaEnabled = 1;
+	int fsDrawsBeforePost = mgl.drawArraysCalls;
+	int invBeforePost = mgl.invalidateFramebufferCalls;
+	mgl.sawAdditiveOneBlend = 0;
+	GLES2_SceneFBO_EndAndPostProcess(0, 0, 1280, 720, &post);
 	assert(GLES2_SceneFBO_IsActive() == 0 && GLES2_SceneFBO_IsDepthReady() == 0);
+	assert(g2.bloomMipCount == 4);
+	assert(g2.ldrFbo != 0);
+	// 1 prefilter + 3 downsample + 3 additive upsample + 1 composite + 1 FXAA = 9 fullscreen passes
+	assert(mgl.drawArraysCalls == fsDrawsBeforePost + 9);
+	assert(mgl.sawAdditiveOneBlend == 1);
+	assert(fabsf(mgl.lastBloomParams[0] - 1.05f) < 1e-4f); // HDR threshold preserved (not capped at 0.85)
+	assert(fabsf(mgl.lastPostParams[0] - 1.0f) < 1e-4f);
+	assert(fabsf(mgl.lastPostParams[1] - 0.28f) < 1e-4f);
+	assert(fabsf(mgl.lastPostParams[3] - 1.0f) < 1e-4f);
 	assert(mgl.boundFramebuffer == 0);
-	assert(mgl.invalidateFramebufferCalls == 1);
-	assert(mgl.lastInvalidatedAttachment == GL_DEPTH_ATTACHMENT);
+	// Invalidated: scene depth (1) + 4 bloom mips (4) + ldrFbo (1) = 6
+	assert(mgl.invalidateFramebufferCalls == invBeforePost + 6);
 
-	// Viewport resize cleanly recreates Scene FBO without leaks.
-	int delFboResize = mgl.deleteFramebuffersCalls;
-	assert(GLES2_SceneFBO_Begin(1920, 1080, 1, 4.0f, 8192.0f) == 1);
-	assert(mgl.deleteFramebuffersCalls == delFboResize + 2); // old sceneFbo + sceneDepthCopyFbo deleted
-	GLES2_SceneFBO_EndAndBlit(0, 0, 1920, 1080);
+	// 6e. Ultra 5-level Bloom + Ultra SSAO (2) + FXAA disabled draws Composite directly to FBO 0 (zero extra copy).
+	GLES2_ReleasePostProcessFBOs();
+	assert(g2.ldrFbo == 0 && g2.bloomMipCount == 0);
+	assert(GLES2_SceneFBO_Begin(1281, 721, 1, 1, 4.0f, 8192.0f, perspProj) == 1); // Odd resolution safety!
+	assert(GLES2_SceneFBO_CopyDepth() == 1);
+	GLES2_SceneFBO_ApplySSAO(2); // Ultra (12-tap)
+	assert(g2.ssaoW == 640 && g2.ssaoH == 360);
+	assert(fabsf(mgl.lastSsaoStrength - 0.78f) < 1e-4f);
+	post.bloomUltra = 1;
+	post.fxaaEnabled = 0;
+	fsDrawsBeforePost = mgl.drawArraysCalls;
+	GLES2_SceneFBO_EndAndPostProcess(0, 0, 1281, 721, &post);
+	assert(g2.bloomMipCount == 5);
+	assert(g2.ldrFbo == 0); // FXAA off => never allocates ldrFbo
+	// 1 prefilter + 4 downsample + 4 upsample + 1 composite directly to FBO 0 = 10 fullscreen passes
+	assert(mgl.drawArraysCalls == fsDrawsBeforePost + 10);
+	assert(mgl.boundFramebuffer == 0);
+
+	// 6f. HDR fallback hierarchy: R11F fails -> RGBA16F succeeds; wantHdr=0 -> RGBA8 + adaptive bloom threshold cap (0.85).
+	GLES2_ReleaseSceneFBO();
+	mgl.failR11FFbo = 1;
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 1, 4.0f, 4096.0f, perspProj) == 1);
+	assert(GLES2_SceneFBO_IsHDR() == 1 && GLES2_SceneFBO_ColorFormat() == GL_RGBA16F);
+	GLES2_SceneFBO_EndAndBlit(0, 0, 1280, 720);
+	mgl.failR11FFbo = 0;
+
+	// SDR (wantHdr=0 -> GL_RGBA8) caps bloom threshold at 0.85 so bloom still works cleanly on LDR targets.
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 0, 4.0f, 4096.0f, perspProj) == 1);
+	assert(GLES2_SceneFBO_IsHDR() == 0 && GLES2_SceneFBO_ColorFormat() == GL_RGBA8);
+	post.bloomUltra = 0;
+	post.bloomThreshold = 1.10f;
+	GLES2_SceneFBO_EndAndPostProcess(0, 0, 1280, 720, &post);
+	assert(fabsf(mgl.lastBloomParams[0] - 0.85f) < 1e-4f);
+
+	// Immediate VRAM release helpers (called by R_ApplyArbedeQualityProfile when switching to Hafif/Orta).
+	GLES2_ReleaseShadowFBO();
+	GLES2_ReleaseSSAOFBOs();
+	GLES2_ReleasePostProcessFBOs();
+	GLES2_ReleaseSceneFBO();
+	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
 
 	int delBeforeClear = mgl.deleteBuffersCalls;
 	GLES2_MD3_ClearCache();
 	assert(GLES2_MD3_CacheCount() == 0);
 	assert(mgl.deleteBuffersCalls == delBeforeClear + 3);
 
-	// 7. Lifecycle shutdown cleans up ALL programs, VBOs, FBOs & textures (zero leaks); warm restart hits cache v5 (26/26).
+	// 7. Lifecycle shutdown cleans up ALL programs, VBOs, FBOs & textures (zero leaks); warm restart hits cache v6 (35/35).
 	int createdBeforeShutdown = mgl.programsCreated;
 	GLES2_Shutdown();
 	assert(mgl.programsDeleted == createdBeforeShutdown);
+	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
 	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
 	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 	assert(GLES2_WorldVBO_ChunkCount() == 0);
 
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1,
+	           "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float");
 	GLES2_Init();
 	assert(GLES2_GetNeutralAuxTexture() != 0);
 	assert(GLES2_GetEnvCubemapTexture() != 0);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 26 && compiled == 0 && draws == 45);
-	assert(mgl.programBinaryLoads == 26);
+	assert(cached == 35 && compiled == 0 && draws == 54);
+	assert(mgl.programBinaryLoads == 35);
 	GLES2_Shutdown();
 
 	// 8. Corrupted binary cache file falls back silently to source compilation and heals cache.
@@ -972,36 +1129,40 @@ int main(void) {
 	fwrite("CORRUPT!", 1, 8, cf);
 	fclose(cf);
 
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1, "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic");
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 1,
+	           "GL_OES_standard_derivatives GL_EXT_texture_filter_anisotropic GL_EXT_color_buffer_float GL_EXT_color_buffer_half_float");
 	GLES2_Init();
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 25 && compiled == 1 && draws == 45);
+	assert(cached == 34 && compiled == 1 && draws == 54);
 	GLES2_Shutdown();
 
-	// 9. GLES 2.0 without derivatives or depth texture falls back gracefully (no shadow FBO, no Scene FBO, zero crash).
+	// 9. GLES 2.0 without derivatives, HDR or depth texture falls back gracefully (no shadow/Scene FBO, zero crash).
 	reset_mock("OpenGL ES 2.0 Mali-400 MP", "Mali-400 MP", 0, "");
 	GLES2_Init();
 	assert(GLES2_IsGLES3() == 0);
 	assert(GLES2_HasDerivatives() == 0);
 	assert(GLES2_Shadow_IsSupported() == 0);
 	assert(GLES2_Shadow_BeginPass(1024, lightVP, sLightDir, 1) == 0);
-	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 4.0f, 4096.0f) == 0);
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 1, 4.0f, 4096.0f, perspProj) == 0);
 	assert(strstr(GLES2_PipelineInfo(), "GLES 2.0") != NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "GL_OES_standard_derivatives") == NULL);
 	assert(strstr(mgl.lastWorldFragmentSrc, "Arbede_EvalParallax") == NULL);
 	GLES2_WarmupStats(&cached, &compiled, &draws);
-	assert(cached == 0 && compiled == 26 && draws == 45);
+	assert(cached == 0 && compiled == 35 && draws == 54);
 	GLES2_Shutdown();
+	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
 	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 
 	// 10. Incomplete FBO status triggers clean fallback & deletes partial FBO/textures without leaking.
-	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 0, "GL_OES_standard_derivatives");
+	reset_mock("OpenGL ES 3.2 V@0530.0 (Adreno)", "Adreno 740", 0,
+	           "GL_OES_standard_derivatives GL_EXT_color_buffer_float");
 	mgl.failFboStatus = 1;
 	GLES2_Init();
 	assert(GLES2_Shadow_BeginPass(1024, lightVP, sLightDir, 1) == 0);
 	assert(GLES2_Shadow_IsSupported() == 0);
-	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 4.0f, 4096.0f) == 0);
+	assert(GLES2_SceneFBO_Begin(1280, 720, 1, 1, 4.0f, 4096.0f, perspProj) == 0);
 	GLES2_Shutdown();
+	assert(mgl.deleteBuffersCalls == mgl.genBuffersCalls);
 	assert(mgl.deleteFramebuffersCalls == mgl.genFramebuffersCalls);
 	assert(mgl.deleteTexturesCalls == mgl.genTexturesCalls);
 

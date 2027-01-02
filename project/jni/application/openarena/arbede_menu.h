@@ -19,6 +19,7 @@ static int statPendingMatches, statPendingWins, statPendingScore, statPendingDea
 static int statLiveActive, statLiveReported, statLiveScore, statLiveDeaths, statLiveRank;
 static int pendingFps = 60, pendingFpsDirty = 0;
 static float pendingDisplayHz = 60.0f;
+static int pendingQuality = 2, pendingQualityDirty = 0;
 
 JNIEXPORT jint JNICALL Java_com_mukocode_arbede_TouchOverlay_menuPage(JNIEnv *env, jclass type) {
     pthread_mutex_lock(&menuLock);
@@ -41,6 +42,15 @@ JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(
     pendingFps = normalized;
     pendingDisplayHz = hz;
     pendingFpsDirty = 1;
+    pthread_mutex_unlock(&menuLock);
+}
+
+JNIEXPORT void JNICALL Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(
+        JNIEnv *env, jclass type, jint level) {
+    int normalized = (level >= 0 && level <= 3) ? level : 2;
+    pthread_mutex_lock(&menuLock);
+    pendingQuality = normalized;
+    pendingQualityDirty = 1;
     pthread_mutex_unlock(&menuLock);
 }
 
@@ -192,6 +202,9 @@ static void Arbede_MenuFrame(int page) {
     int fpsVal = pendingFps;
     float hzVal = pendingDisplayHz;
     pendingFpsDirty = 0;
+    int applyQuality = pendingQualityDirty;
+    int qualityVal = pendingQuality;
+    pendingQualityDirty = 0;
     int action = page == menuPage ? menuRequest : 0;
     if (action == MENU_READ || (action == MENU_SERVERS && page == MENU_HOME))
         Menu_Snapshot(action);
@@ -208,6 +221,9 @@ static void Arbede_MenuFrame(int page) {
     if (applyFps) {
         Cvar_SetValue("com_maxfps", fpsVal);
         Sys_ADPF_SetTargetFps(fpsVal, hzVal);
+    }
+    if (applyQuality) {
+        Cvar_SetValue("r_arbedeQuality", qualityVal);
     }
     if (action == MENU_APPLY && (page == MENU_HOME || page == MENU_PAUSE || clc.state == CA_ACTIVE)) {
         Cbuf_AddText(command);

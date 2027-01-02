@@ -9,7 +9,7 @@ static struct { int numlocalservers; serverInfo_t localServers[2]; } cls;
 static struct { int state; } clc;
 static struct { struct { int valid; struct { int pm_type; int persistant[16]; } ps; } snap; } cl;
 static struct { int integer; } server, *com_sv_running = &server;
-static int uivm = 1, catcher = KEYCATCH_UI, resumed, top, maxfps = -1, adpfFps = -1;
+static int uivm = 1, catcher = KEYCATCH_UI, resumed, top, maxfps = -1, adpfFps = -1, quality = -1;
 static float adpfHz = 0.0f;
 static char queued[4096];
 static int Key_GetCatcher(void) { return catcher; }
@@ -20,6 +20,8 @@ static void Cvar_SetValue(const char *key, float value) {
         top = (int)value;
     } else if (!strcmp(key, "com_maxfps")) {
         maxfps = (int)value;
+    } else if (!strcmp(key, "r_arbedeQuality")) {
+        quality = (int)value;
     } else {
         assert(0 && "Unexpected Cvar_SetValue key");
     }
@@ -45,15 +47,21 @@ int main(void) {
     Java_com_mukocode_arbede_TouchOverlay_safeTop(NULL, NULL, 88);
     assert(Java_com_mukocode_arbede_TouchOverlay_hasStats(NULL, NULL) == JNI_FALSE);
     Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 120, 120.0f);
+    Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(NULL, NULL, 0);
     Arbede_MenuFrame(MENU_HOME);
     assert(top == 88);
     assert(maxfps == 120 && adpfFps == 120 && adpfHz == 120.0f);
+    assert(quality == 0);
     Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 0, 144.0f);
+    Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(NULL, NULL, 3);
     Arbede_MenuFrame(MENU_HOME);
     assert(maxfps == 0 && adpfFps == 0 && adpfHz == 144.0f);
+    assert(quality == 3);
     Java_com_mukocode_arbede_TouchOverlay_setDisplayFps(NULL, NULL, 77, 10.0f);
+    Java_com_mukocode_arbede_TouchOverlay_setGraphicsQuality(NULL, NULL, 99);
     Arbede_MenuFrame(MENU_HOME);
     assert(maxfps == 60 && adpfFps == 60 && adpfHz == 60.0f);
+    assert(quality == 2);
     request(MENU_HOME, MENU_READ);
     assert(ARBEDE_STEP > ARBEDE_TEXT + 2);
     assert(top + ARBEDE_LINES * ARBEDE_STEP + 18 < ARBEDE_STATUS(top));

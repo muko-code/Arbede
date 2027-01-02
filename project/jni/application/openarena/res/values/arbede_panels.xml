@@ -70,6 +70,7 @@
     <string name="arb_flares">Işık hüzmeleri</string>
     <string name="arb_fps">Kare hızını göster (FPS)</string>
     <string name="arb_fps_limit">FPS limiti</string>
+    <string name="arb_graphics_quality">Grafik kalitesi</string>
     <string name="arb_geometry">Geometri ayrıntısı</string>
     <string name="arb_texture">Doku ayrıntısı</string>
     <string name="arb_texture_filter">Doku filtresi</string>
@@ -152,5 +153,6 @@
     <string-array name="arb_aniso"><item>Kapalı</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
     <string-array name="arb_rates"><item>10 kB/sn</item><item>25 kB/sn</item><item>50 kB/sn</item></string-array>
     <string-array name="arb_fps_limits"><item>60 FPS</item><item>90 FPS</item><item>120 FPS</item><item>Sınırsız</item></string-array>
+    <string-array name="arb_graphics_qualities"><item>Hafif</item><item>Orta</item><item>Yüksek</item><item>Ultra</item></string-array>
     <string-array name="arb_languages"><item>Türkçe</item><item>English</item></string-array>
 </resources>

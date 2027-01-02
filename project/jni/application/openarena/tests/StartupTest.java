@@ -341,7 +341,7 @@ public final class StartupTest {
         String enginePatch = Files.readString(Path.of("arbede-engine.patch"));
         assert enginePatch.contains("GLES2_MD3_DrawSurface") && enginePatch.contains("GLES2_MD3_ClearCache");
         assert enginePatch.contains("RB_TryDrawMD3GPU") && enginePatch.contains("RB_CanMergeSpriteEntities");
-        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION 5u");
+        assert enginePatch.contains("GLES2_RingUploadVerts") && enginePatch.contains("GLES2_BIN_CACHE_VERSION  6u");
         assert enginePatch.contains("(2 * srcCount) / 3") && enginePatch.contains("burstCount >= 4");
         String vmPatch = Files.readString(Path.of("arbede-vm.patch"));
         assert vmPatch.contains("WP_GAUNTLET") && vmPatch.contains("WP_BFG") && vmPatch.contains("CG_RegisterWeapon");
@@ -363,7 +363,7 @@ public final class StartupTest {
                 && inputHdr.contains("GYRO_MAX_PITCH_PER_FRAME");
         assert enginePatch.contains("Cvar_Get (\"in_gyroscope\", \"0\", CVAR_ROM)");
         String verifyPy = Files.readString(Path.of("verify_native.py"));
-        assert verifyPy.contains("\"submitGyro\"");
+        assert verifyPy.contains("\"submitGyro\"") && verifyPy.contains("\"setGraphicsQuality\"");
 
         // Phase 7A: Trilinear + Anisotropic Filtering (safe scope), per-pixel dlights (world + MD3), single-pass world.
         assert enginePatch.contains("r_arbedeAniso")
@@ -415,6 +415,37 @@ public final class StartupTest {
                 && enginePatch.contains("RB_CollectAllContactShadows")
                 && enginePatch.contains("RB_DrawContactShadows")
                 && enginePatch.contains("RB_SyncGLStateAfterFBO");
+
+        // Phase 7D: HDR Scene FBO, Half-res SSAO + bilateral blur, Dual-Kawase Karis Bloom, Filmic + FXAA 3.11 & Quality Profiles.
+        android.content.SharedPreferences qualPrefs = new android.content.SharedPreferences();
+        assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.HIGH;
+        assert GameSettings.Quality.save(qualPrefs, GameSettings.Quality.LOW) == GameSettings.Quality.LOW;
+        assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.LOW;
+        assert GameSettings.Quality.save(qualPrefs, GameSettings.Quality.ULTRA) == GameSettings.Quality.ULTRA;
+        assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.ULTRA;
+        assert GameSettings.Quality.normalize(-1) == GameSettings.Quality.HIGH;
+        assert GameSettings.Quality.normalize(99) == GameSettings.Quality.HIGH;
+        assert GameSettings.Quality.indexOf(GameSettings.Quality.MEDIUM) == 1
+                && GameSettings.Quality.fromIndex(3) == GameSettings.Quality.ULTRA;
+        assert controlSrc.contains("arb_graphics_quality") && controlSrc.contains("arb_graphics_qualities")
+                && controlSrc.contains("applyGraphicsQuality");
+        assert overlaySrc.contains("setGraphicsQuality") && overlaySrc.contains("applyGraphicsQuality");
+        assert enginePatch.contains("r_arbedeQuality")
+                && enginePatch.contains("r_arbedeSSAO")
+                && enginePatch.contains("r_arbedeBloom")
+                && enginePatch.contains("r_arbedeBloomIntensity")
+                && enginePatch.contains("r_arbedeBloomThreshold")
+                && enginePatch.contains("r_arbedeToneMap")
+                && enginePatch.contains("r_arbedeExposure")
+                && enginePatch.contains("r_arbedeFXAA")
+                && enginePatch.contains("R_ApplyArbedeQualityProfile")
+                && enginePatch.contains("GL_R11F_G11F_B10F")
+                && enginePatch.contains("GL_RGBA16F")
+                && enginePatch.contains("Arbede_FilmicToneMap")
+                && enginePatch.contains("Arbede_KarisWeight")
+                && enginePatch.contains("GLES2_SceneFBO_ApplySSAO")
+                && enginePatch.contains("GLES2_SceneFBO_EndAndPostProcess")
+                && enginePatch.contains("GLES2_ReleasePostProcessFBOs");
     }
 
     public static void main(String[] args) throws Exception {
@@ -423,6 +454,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D and catalog checks passed");
     }
 }

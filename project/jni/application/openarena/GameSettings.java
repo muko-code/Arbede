@@ -1,5 +1,6 @@
 package com.mukocode.arbede;
 
+import android.content.SharedPreferences;
 import java.util.EnumMap;
 import java.util.Map;
 
@@ -26,6 +27,44 @@ enum GameSettings {
         StringBuilder list = new StringBuilder();
         for (GameSettings setting : values()) list.append(setting.key).append('\n');
         return list.toString();
+    }
+
+    /** Persistent 4-tier graphics quality profile (0=Low, 1=Medium, 2=High default, 3=Ultra). */
+    static final class Quality {
+        static final String PREFS = DisplayFps.PREFS;
+        static final String KEY = "graphics_quality";
+        static final int LOW = 0;
+        static final int MEDIUM = 1;
+        static final int HIGH = 2;
+        static final int ULTRA = 3;
+        static final int DEFAULT = HIGH;
+
+        private Quality() {}
+
+        static int normalize(int level) {
+            return (level >= LOW && level <= ULTRA) ? level : DEFAULT;
+        }
+
+        static int indexOf(int level) {
+            return normalize(level);
+        }
+
+        static int fromIndex(int index) {
+            return normalize(index);
+        }
+
+        static int load(SharedPreferences prefs) {
+            if (prefs == null) return DEFAULT;
+            return normalize(prefs.getInt(KEY, DEFAULT));
+        }
+
+        static int save(SharedPreferences prefs, int level) {
+            int normalized = normalize(level);
+            if (prefs != null) {
+                prefs.edit().putInt(KEY, normalized).apply();
+            }
+            return normalized;
+        }
     }
 
     static final class Draft {
