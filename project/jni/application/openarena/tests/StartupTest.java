@@ -416,21 +416,44 @@ public final class StartupTest {
                 && enginePatch.contains("RB_DrawContactShadows")
                 && enginePatch.contains("RB_SyncGLStateAfterFBO");
 
-        // Phase 7D: HDR Scene FBO, Half-res SSAO + bilateral blur, Dual-Kawase Karis Bloom, Filmic + FXAA 3.11 & Quality Profiles.
+        // Phase 7D + V71: 5-tier unified Graphics profiles (Standart default + Custom), zero-caster shadow skip, zero per-frame GL queries.
         android.content.SharedPreferences qualPrefs = new android.content.SharedPreferences();
-        assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.HIGH;
-        assert GameSettings.Quality.save(qualPrefs, GameSettings.Quality.LOW) == GameSettings.Quality.LOW;
+        assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.STANDARD;
+        GameSettings.Quality.GraphicsConfig defCfg = GameSettings.Quality.loadConfig(qualPrefs);
+        assert defCfg.quality == GameSettings.Quality.STANDARD && defCfg.aniso == 4
+                && defCfg.shadows == 1 && defCfg.ssao == 0 && defCfg.parallax == 0 && defCfg.bloomTone == 1;
+        GameSettings.Quality.GraphicsConfig lowCfg = GameSettings.Quality.savePreset(qualPrefs, GameSettings.Quality.LOW);
+        assert lowCfg.quality == GameSettings.Quality.LOW && lowCfg.shadows == 0
+                && lowCfg.aniso == 2 && lowCfg.dlight == 0 && lowCfg.softParticles == 0 && lowCfg.fxaa == 0;
         assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.LOW;
-        assert GameSettings.Quality.save(qualPrefs, GameSettings.Quality.ULTRA) == GameSettings.Quality.ULTRA;
+        GameSettings.Quality.GraphicsConfig ultraCfg = GameSettings.Quality.savePreset(qualPrefs, GameSettings.Quality.ULTRA);
+        assert ultraCfg.quality == GameSettings.Quality.ULTRA && ultraCfg.aniso == 16
+                && ultraCfg.shadows == 3 && ultraCfg.ssao == 2 && ultraCfg.parallax == 2;
         assert GameSettings.Quality.load(qualPrefs) == GameSettings.Quality.ULTRA;
-        assert GameSettings.Quality.normalize(-1) == GameSettings.Quality.HIGH;
-        assert GameSettings.Quality.normalize(99) == GameSettings.Quality.HIGH;
+        // Custom persistence round-trip
+        ultraCfg.shadows = 0;
+        ultraCfg.ssao = 0;
+        GameSettings.Quality.saveCustom(qualPrefs, ultraCfg);
+        GameSettings.Quality.GraphicsConfig customReload = GameSettings.Quality.loadConfig(qualPrefs);
+        assert customReload.quality == GameSettings.Quality.CUSTOM
+                && customReload.shadows == 0 && customReload.ssao == 0 && customReload.aniso == 16;
+        assert GameSettings.Quality.normalize(-1) == GameSettings.Quality.STANDARD;
+        assert GameSettings.Quality.normalize(99) == GameSettings.Quality.STANDARD;
         assert GameSettings.Quality.indexOf(GameSettings.Quality.MEDIUM) == 1
-                && GameSettings.Quality.fromIndex(3) == GameSettings.Quality.ULTRA;
+                && GameSettings.Quality.fromIndex(3) == GameSettings.Quality.ULTRA
+                && GameSettings.Quality.fromIndex(4) == GameSettings.Quality.CUSTOM;
         assert controlSrc.contains("arb_graphics_quality") && controlSrc.contains("arb_graphics_qualities")
-                && controlSrc.contains("applyGraphicsQuality");
-        assert overlaySrc.contains("setGraphicsQuality") && overlaySrc.contains("applyGraphicsQuality");
+                && controlSrc.contains("applyGraphicsConfig")
+                && controlSrc.contains("arb_gfx_shadows")
+                && controlSrc.contains("arb_gfx_ssao")
+                && !controlSrc.contains("flag(BLOOM,")
+                && !controlSrc.contains("select(FILTER,")
+                && !controlSrc.contains("select(ANISO,");
+        assert overlaySrc.contains("setGraphicsQuality") && overlaySrc.contains("applyGraphicsQuality")
+                && overlaySrc.contains("setGraphicsConfig") && overlaySrc.contains("applyGraphicsConfig");
+        assert verifyPy.contains("\"setGraphicsConfig\"");
         assert enginePatch.contains("r_arbedeQuality")
+                && enginePatch.contains("r_arbedeConfigSync")
                 && enginePatch.contains("r_arbedeSSAO")
                 && enginePatch.contains("r_arbedeBloom")
                 && enginePatch.contains("r_arbedeBloomIntensity")
@@ -439,6 +462,12 @@ public final class StartupTest {
                 && enginePatch.contains("r_arbedeExposure")
                 && enginePatch.contains("r_arbedeFXAA")
                 && enginePatch.contains("R_ApplyArbedeQualityProfile")
+                && enginePatch.contains("R_SyncArbedeGraphicsState")
+                && enginePatch.contains("arbedeInitialSyncDone")
+                && enginePatch.contains("ARBEDE_MAX_SHADOW_CASTERS")
+                && enginePatch.contains("GLES2_SyncAfterFBO")
+                && enginePatch.contains("GLES2_ReleaseBloomFBOs")
+                && enginePatch.contains("GLES2_ReleaseLdrFBO")
                 && enginePatch.contains("GL_R11F_G11F_B10F")
                 && enginePatch.contains("GL_RGBA16F")
                 && enginePatch.contains("Arbede_FilmicToneMap")
@@ -454,6 +483,6 @@ public final class StartupTest {
         catalog();
         creativeVisibilityAndBack();
         careerBrandAndLocalization();
-        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D and catalog checks passed");
+        System.out.println("Menu, startup, tiers, creative visibility, predictive back, career, i18n, GLES2/3, 6B, 6C, 6D, gyro, 7A, 7B, 7C, 7D, V71 and catalog checks passed");
     }
 }

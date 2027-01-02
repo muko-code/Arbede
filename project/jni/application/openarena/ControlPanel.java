@@ -29,10 +29,13 @@ final class ControlPanel extends TacticalPanel {
     private TextView selection;
     private Dock dock;
     private SeekBar size, opacity;
+    private ScrollView settingsScroll;
     private LinearLayout content;
     private EditText player;
     private String[] models;
     private int tab;
+    private GameSettings.Quality.GraphicsConfig gfxConfig;
+    private boolean isApplyingPreset;
 
     ControlPanel(MainActivity host, TouchOverlay touch, MenuState state, Runnable close) {
         super(host, touch, state, close);
@@ -74,11 +77,11 @@ final class ControlPanel extends TacticalPanel {
         tabScroll.addView(tabs, WRAP_CONTENT, WRAP_CONTENT);
         divider(root);
 
-        ScrollView scroll = new ScrollView(getContext());
-        root.addView(scroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
+        settingsScroll = new ScrollView(getContext());
+        root.addView(settingsScroll, new LinearLayout.LayoutParams(MATCH_PARENT, 0, 1));
         content = column();
         content.setPadding(dp(20), dp(10), dp(20), dp(20));
-        scroll.addView(content, MATCH_PARENT, WRAP_CONTENT);
+        settingsScroll.addView(content, MATCH_PARENT, WRAP_CONTENT);
 
         dock = addDock(root, text(R.string.arb_settings_ready), text(R.string.arb_apply), this::save);
 
@@ -90,7 +93,7 @@ final class ControlPanel extends TacticalPanel {
                 tab = index;
                 for (int j = 0; j < tabViews.length; j++) styleTab(tabViews[j], j == tab);
                 showTab();
-                scroll.scrollTo(0, 0);
+                settingsScroll.scrollTo(0, 0);
             });
         }
         showTab();
@@ -117,6 +120,25 @@ final class ControlPanel extends TacticalPanel {
         dock.summary.setText(text(restart ? R.string.arb_settings_restart_note : R.string.arb_settings_ready));
     }
 
+    private void refreshGraphicsTabKeepingScroll() {
+        int scrollY = settingsScroll != null ? settingsScroll.getScrollY() : 0;
+        showTab();
+        if (settingsScroll != null) {
+            settingsScroll.post(() -> settingsScroll.scrollTo(0, scrollY));
+        }
+    }
+
+    private void applyCustomChange(SharedPreferences displayPrefs, Runnable mutate) {
+        if (isApplyingPreset) return;
+        boolean wasCustom = gfxConfig.quality == GameSettings.Quality.CUSTOM;
+        mutate.run();
+        gfxConfig = GameSettings.Quality.saveCustom(displayPrefs, gfxConfig);
+        touch.applyGraphicsConfig(gfxConfig);
+        if (!wasCustom) {
+            refreshGraphicsTabKeepingScroll();
+        }
+    }
+
     private void showTab() {
         if (player != null) values.put(PLAYER, player.getText().toString());
         player = null;
@@ -124,34 +146,63 @@ final class ControlPanel extends TacticalPanel {
         updateApply();
         switch (tab) {
             case 0:
-                int savedFps = DisplayFps.load(getContext().getSharedPreferences(DisplayFps.PREFS, 0));
+                SharedPreferences displayPrefs = getContext().getSharedPreferences(DisplayFps.PREFS, 0);
+                int savedFps = DisplayFps.load(displayPrefs);
                 pillGroup(content, text(R.string.arb_fps_limit), labels(R.array.arb_fps_limits),
                         DisplayFps.indexOf(savedFps), idx -> {
-                            int chosen = DisplayFps.save(
-                                    getContext().getSharedPreferences(DisplayFps.PREFS, 0),
-                                    DisplayFps.fromIndex(idx));
+                            int chosen = DisplayFps.save(displayPrefs, DisplayFps.fromIndex(idx));
                             touch.applyDisplayFps(chosen);
                         });
-                int savedQuality = GameSettings.Quality.load(
-                        getContext().getSharedPreferences(GameSettings.Quality.PREFS, 0));
+                gfxConfig = GameSettings.Quality.loadConfig(displayPrefs);
                 pillGroup(content, text(R.string.arb_graphics_quality), labels(R.array.arb_graphics_qualities),
-                        GameSettings.Quality.indexOf(savedQuality), idx -> {
-                            int chosen = GameSettings.Quality.save(
-                                    getContext().getSharedPreferences(GameSettings.Quality.PREFS, 0),
-                                    GameSettings.Quality.fromIndex(idx));
-                            touch.applyGraphicsQuality(chosen);
+                        GameSettings.Quality.indexOf(gfxConfig.quality), idx -> {
+                            int level = GameSettings.Quality.fromIndex(idx);
+                            isApplyingPreset = true;
+                            try {
+                                if (level < GameSettings.Quality.CUSTOM) {
+                                    gfxConfig = GameSettings.Quality.savePreset(displayPrefs, level);
+                                } else {
+                                    gfxConfig = GameSettings.Quality.saveCustom(displayPrefs, gfxConfig);
+                                }
+                                touch.applyGraphicsConfig(gfxConfig);
+                                refreshGraphicsTabKeepingScroll();
+                            } finally {
+                                isApplyingPreset = false;
+                            }
                         });
                 divider(content);
+                sectionLabel(content, text(R.string.arb_gfx_custom_section));
+                pillGroup(content, text(R.string.arb_gfx_shadows), labels(R.array.arb_gfx_shadows_opts),
+                        GameSettings.Quality.clamp(gfxConfig.shadows, 0, 3),
+                        idx -> applyCustomChange(displayPrefs, () -> gfxConfig.shadows = idx));
+                toggleRow(content, text(R.string.arb_gfx_soft_particles), gfxConfig.softParticles != 0,
+                        on -> applyCustomChange(displayPrefs, () -> gfxConfig.softParticles = on ? 1 : 0));
+                toggleRow(content, text(R.string.arb_gfx_surface_detail), gfxConfig.surfaceDetail != 0,
+                        on -> applyCustomChange(displayPrefs, () -> gfxConfig.surfaceDetail = on ? 1 : 0));
+                pillGroup(content, text(R.string.arb_gfx_parallax), labels(R.array.arb_gfx_parallax_opts),
+                        GameSettings.Quality.clamp(gfxConfig.parallax, 0, 2),
+                        idx -> applyCustomChange(displayPrefs, () -> gfxConfig.parallax = idx));
+                toggleRow(content, text(R.string.arb_gfx_dlight), gfxConfig.dlight != 0,
+                        on -> applyCustomChange(displayPrefs, () -> gfxConfig.dlight = on ? 1 : 0));
+                pillGroup(content, text(R.string.arb_gfx_aniso), labels(R.array.arb_gfx_aniso_opts),
+                        GameSettings.Quality.anisoIndex(gfxConfig.aniso),
+                        idx -> applyCustomChange(displayPrefs, () ->
+                                gfxConfig.aniso = GameSettings.Quality.ANISO_VALUES[
+                                        GameSettings.Quality.clamp(idx, 0, GameSettings.Quality.ANISO_VALUES.length - 1)]));
+                pillGroup(content, text(R.string.arb_gfx_ssao), labels(R.array.arb_gfx_ssao_opts),
+                        GameSettings.Quality.clamp(gfxConfig.ssao, 0, 2),
+                        idx -> applyCustomChange(displayPrefs, () -> gfxConfig.ssao = idx));
+                toggleRow(content, text(R.string.arb_gfx_bloom_tone), gfxConfig.bloomTone != 0,
+                        on -> applyCustomChange(displayPrefs, () -> gfxConfig.bloomTone = on ? 1 : 0));
+                toggleRow(content, text(R.string.arb_gfx_fxaa), gfxConfig.fxaa != 0,
+                        on -> applyCustomChange(displayPrefs, () -> gfxConfig.fxaa = on ? 1 : 0));
+                divider(content);
+                sectionLabel(content, text(R.string.arb_gfx_display_section));
                 select(LIGHT, R.string.arb_lighting, labels(R.array.arb_lighting), "0", "1");
                 select(DETAIL, R.string.arb_geometry, labels(R.array.arb_detail), "0", "1", "2");
                 select(TEXTURES, R.string.arb_texture, labels(R.array.arb_detail), "0", "1", "2");
-                select(FILTER, R.string.arb_texture_filter, labels(R.array.arb_texture_filter),
-                        "GL_LINEAR_MIPMAP_NEAREST", "GL_LINEAR_MIPMAP_LINEAR");
-                select(ANISO, R.string.arb_aniso, labels(R.array.arb_aniso), "1", "2", "4", "8", "16");
                 sliderRow(content, text(R.string.arb_fov), 80, 120, Math.round(values.number(FOV)),
                         v -> text(R.string.arb_degrees, v), v -> values.put(FOV, Integer.toString(v)));
-                divider(content);
-                flag(BLOOM, R.string.arb_bloom);
                 flag(FLARES, R.string.arb_flares);
                 flag(FPS, R.string.arb_fps);
                 break;

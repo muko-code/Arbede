@@ -70,7 +70,18 @@
     <string name="arb_flares">Işık hüzmeleri</string>
     <string name="arb_fps">Kare hızını göster (FPS)</string>
     <string name="arb_fps_limit">FPS limiti</string>
-    <string name="arb_graphics_quality">Grafik kalitesi</string>
+    <string name="arb_graphics_quality">Grafik profili</string>
+    <string name="arb_gfx_custom_section">ÖZEL GRAFİK AYARLARI</string>
+    <string name="arb_gfx_display_section">EKRAN VE GENEL</string>
+    <string name="arb_gfx_shadows">Gölgeler</string>
+    <string name="arb_gfx_soft_particles">Yumuşak parçacıklar</string>
+    <string name="arb_gfx_surface_detail">Kabartma ve yansıma</string>
+    <string name="arb_gfx_parallax">Parallax derinlik</string>
+    <string name="arb_gfx_dlight">Dinamik patlama ışığı</string>
+    <string name="arb_gfx_aniso">Doku keskinliği</string>
+    <string name="arb_gfx_ssao">Ortam karartması (SSAO)</string>
+    <string name="arb_gfx_bloom_tone">Parlama ve tonlama</string>
+    <string name="arb_gfx_fxaa">Kenar yumuşatma (FXAA)</string>
     <string name="arb_geometry">Geometri ayrıntısı</string>
     <string name="arb_texture">Doku ayrıntısı</string>
     <string name="arb_texture_filter">Doku filtresi</string>
@@ -145,7 +156,7 @@
         <item>0</item><item>5</item><item>10</item><item>15</item><item>30</item>
     </integer-array>
     <string-array name="arb_tabs">
-        <item>GRAFİK VE EKRAN</item><item>SES</item><item>KONTROLLER VE HUD</item><item>OYUNCU VE AĞ</item>
+        <item>GRAFİK</item><item>SES</item><item>KONTROLLER VE HUD</item><item>OYUNCU VE AĞ</item>
     </string-array>
     <string-array name="arb_lighting"><item>Işık haritası</item><item>Köşe aydınlatması</item></string-array>
     <string-array name="arb_texture_filter"><item>İki doğrusal</item><item>Üç doğrusal</item></string-array>
@@ -153,6 +164,10 @@
     <string-array name="arb_aniso"><item>Kapalı</item><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
     <string-array name="arb_rates"><item>10 kB/sn</item><item>25 kB/sn</item><item>50 kB/sn</item></string-array>
     <string-array name="arb_fps_limits"><item>60 FPS</item><item>90 FPS</item><item>120 FPS</item><item>Sınırsız</item></string-array>
-    <string-array name="arb_graphics_qualities"><item>Hafif</item><item>Orta</item><item>Yüksek</item><item>Ultra</item></string-array>
+    <string-array name="arb_graphics_qualities"><item>Düşük</item><item>Standart</item><item>Yüksek</item><item>Ultra</item><item>Özel</item></string-array>
+    <string-array name="arb_gfx_shadows_opts"><item>Kapalı</item><item>Temas</item><item>Yüksek (1024)</item><item>Ultra (2048)</item></string-array>
+    <string-array name="arb_gfx_parallax_opts"><item>Kapalı</item><item>Orta</item><item>Yüksek</item></string-array>
+    <string-array name="arb_gfx_aniso_opts"><item>2×</item><item>4×</item><item>8×</item><item>16×</item></string-array>
+    <string-array name="arb_gfx_ssao_opts"><item>Kapalı</item><item>Orta</item><item>Yüksek</item></string-array>
     <string-array name="arb_languages"><item>Türkçe</item><item>English</item></string-array>
 </resources>
